@@ -1124,6 +1124,23 @@ def m086_read_api_logbook(db, log):
         log.info("Migration: read_api_keys.logbook_edit added")
 
 
+def m087_route_plans(db, log):
+    """Route planner (L-017): the trips planned on the route tab, the last one
+    per vehicle sent to the display app (Mate takes it over in the car)."""
+    if "route_plans" not in _tables(db):
+        db.execute("""CREATE TABLE route_plans (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            vehicle_id  INTEGER NOT NULL,
+            created_at  TEXT NOT NULL,
+            request     TEXT NOT NULL,
+            result      TEXT NOT NULL,
+            sent_at     TEXT,
+            taken_at    TEXT
+        )""")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_route_plans_vehicle ON route_plans(vehicle_id, created_at)")
+        log.info("Migration: route_plans added")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1211,6 +1228,7 @@ MIGRATIONS = [
     (84, "trip_rain_checked",      m084_trip_rain_checked),
     (85, "api_usage",              m085_api_usage),
     (86, "read_api_logbook",       m086_read_api_logbook),
+    (87, "route_plans",            m087_route_plans),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

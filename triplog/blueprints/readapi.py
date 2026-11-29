@@ -277,6 +277,7 @@ def capabilities():
         "trip": {"list": 0},
         "charge": {"list": 0},
         "logbook": {"list": 0, "edit": bool(v["logbook_edit"])},
+        "route_plan": {"list": 0},
     }))
 
 
@@ -631,6 +632,50 @@ def energy_model():
     finally:
         db.close()
     return jsonify(_telegram(v["device"], "energy_model", data))
+
+
+@readapi_bp.route("/route-plan")
+def route_plan():
+    """The trip planned on the route tab and sent to the car (L-017): Mate Navi
+    takes route and charging stops over. Empty data when none waits (none
+    sent, taken over already, or older than a day)."""
+    from blueprints.route import sent_plan
+    db = get_db()
+    v = _vehicle_for_request(db)
+    try:
+        row = sent_plan(db, v["id"])
+    finally:
+        db.close()
+    if row is None:
+        return jsonify(_telegram(v["device"], "route_plan", {}))
+    req, res = json.loads(row["request"]), json.loads(row["result"])
+    pts = (res.get("route") or {}).get("points") or []
+    step = max(1, len(pts) // 600)              # the line for ordering the stops, a few hundred points
+    data = _clean({
+        "id": row["id"], "sent": row["sent_at"],
+        "from": req.get("from"), "to": req.get("to"), "via": req.get("via") or None, "kind": req.get("kind"),
+        "soc": req.get("soc"), "rules": req.get("rules"),
+        "stops": [_clean({k: s.get(k) for k in ("name", "operator", "network", "kw", "points", "lat", "lon", "at_m",
+                                                "arrive_pct", "leave_pct", "charge_min", "leg_kmh")}) for s in res.get("stops") or []],
+        "arrive_pct": res.get("arrive_pct"), "trip_min": res.get("trip_min"),
+        "speed": (res.get("speed") or {}).get("kmh"),
+        "line": [[round(p[0], 5), round(p[1], 5)] for p in pts[::step]] + ([[round(pts[-1][0], 5), round(pts[-1][1], 5)]] if pts else []),
+    })
+    return jsonify(_telegram(v["device"], "route_plan", data))
+
+
+@readapi_bp.route("/route-plan/<int:plan_id>/taken", methods=["POST"])
+@csrf.exempt
+def route_plan_taken(plan_id):
+    """The car took the plan over: it is no longer offered."""
+    db = get_db()
+    v = _vehicle_for_request(db)
+    try:
+        db.execute("UPDATE route_plans SET taken_at = ? WHERE id = ? AND vehicle_id = ?", (_now_iso(), plan_id, v["id"]))
+        db.commit()
+    finally:
+        db.close()
+    return jsonify({"ok": True})
 
 
 @readapi_bp.route("/rain")

@@ -32,8 +32,12 @@
   .tab-bar a:active { color: var(--text-1); }
   .tab-bar a:hover { text-decoration: none; }
   .tab-bar svg { width: 22px; height: 22px; flex-shrink: 0; }
+  /* Six tabs since the route planner (L-017): the labels a little smaller on a phone, cut rather than wrapped */
+  @media (max-width: 430px) {
+    .tab-bar a { font-size: 0.64rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  }
   @media (max-width: 360px) {
-    .tab-bar a { font-size: 0.62rem; }
+    .tab-bar a { font-size: 0.58rem; }
     .tab-bar svg { width: 20px; height: 20px; }
   }
   /* Desktop / iPad (≥ 768 px): per Apple HIG iOS 18 / iPadOS 18, tab bar
@@ -77,6 +81,11 @@
   <a href="/journeys" class="{% if _p.startswith('/journeys') %}active{% endif %}" aria-label="{{ t.nav_journeys }}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3V6M9 3v15M15 6v15"/></svg>
     {{ t.nav_journeys }}
+  </a>
+  {# L-017: the route planner (Mate Navi's charging plan, on the server) #}
+  <a href="/route" class="{% if _p.startswith('/route') %}active{% endif %}" aria-label="{{ t.nav_route }}">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="2"/><path d="M18 9.5c0 2.6-3 5.5-3 5.5s-3-2.9-3-5.5a3 3 0 0 1 6 0z"/><circle cx="15" cy="9.5" r="0.9" fill="currentColor" stroke="none"/><path d="M8 19h5.5a3 3 0 0 0 0-6H11"/></svg>
+    {{ t.nav_route }}
   </a>
   <a href="/analysis" class="{% if _p.startswith('/analysis') %}active{% endif %}" aria-label="{{ t.nav_analysis }}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V3M3 21h18M7 17V11M12 17V6M17 17V13"/></svg>

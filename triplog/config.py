@@ -138,6 +138,9 @@ DB_PATH = os.environ.get("DB_PATH", "/data/triplog.db")
 GEOCODE_URL = os.environ.get("GEOCODE_URL", "https://nominatim.openstreetmap.org/reverse")
 GEOCODE_USER_AGENT = "IDMate/1.0"
 GEOCODE_RATE_LIMIT = 2.0  # Seconds between requests (Nominatim: min 1/s)
+# Route planner (L-017): the place search. An own Photon (as the map server's /suche/api) when set,
+# else Nominatim's search beside GEOCODE_URL.
+PHOTON_URL = os.environ.get("PHOTON_URL", "").strip().rstrip("/")
 # Backfill mode: slower interval used while bulk-imports/large catch-ups run,
 # extended automatically by import jobs and the "fill gaps" button.
 GEOCODE_BACKFILL_INTERVAL = float(os.environ.get("GEOCODE_BACKFILL_INTERVAL", "5.0"))

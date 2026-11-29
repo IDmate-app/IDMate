@@ -7202,6 +7202,7 @@ from blueprints.model import model_bp  # noqa: E402
 from blueprints.report import report_bp  # noqa: E402
 from blueprints.bms import bms_bp  # noqa: E402
 from blueprints.readapi import readapi_admin_bp, readapi_bp  # noqa: E402
+from blueprints.route import route_bp  # noqa: E402
 app.register_blueprint(auth_bp)
 app.register_blueprint(journeys_bp)
 app.register_blueprint(charges_bp)
@@ -7215,6 +7216,7 @@ app.register_blueprint(bms_bp)
 app.register_blueprint(model_bp)
 app.register_blueprint(report_bp)
 app.register_blueprint(readapi_bp)
+app.register_blueprint(route_bp)
 app.register_blueprint(readapi_admin_bp)
 
 
