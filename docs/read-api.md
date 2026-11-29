@@ -44,6 +44,8 @@ QR content (JSON):
 | `GET /api/v1/charging?limit=n` | telegram `charge`: the last *n* charges |
 | `GET /api/v1/energy-model` | telegram `energy_model`: the vehicle's own consumption by speed |
 | `GET /api/v1/rain` | telegram `rain`: rain around the vehicle's range, now and two hours ahead (see below) |
+| `GET /api/v1/route-plan` | telegram `route_plan`: the trip planned on the route tab and sent to the car, empty `data` when none waits (see below) |
+| `POST /api/v1/route-plan/<id>/taken` | the car took the plan over (or turned it down): it is no longer offered |
 
 | `GET /api/v1/display` | opens a **display session** and redirects to the dashboard, which then shows only its map (see below) |
 
@@ -193,6 +195,25 @@ the same way: "Deutscher Wetterdienst" and "RainViewer".
 ```
 
 Radar data: Deutscher Wetterdienst (dwd.de, GeoNutzV), RainViewer (rainviewer.com).
+
+## Route plan
+
+The route tab (`/route`) plans a trip with its charging stops on the server: the route over IDmate's own Valhalla
+(`VALHALLA_URL`), the vehicle's consumption model, heights, weather, speed limits and the speed worth driving per
+stretch. "Send to Mate" keeps the plan for the car; `GET /api/v1/route-plan` hands it to the display app for one day,
+until it is marked taken:
+
+```json
+{"id": 42, "sent": "2026-11-29T10:00:00Z", "from": {"lat": 52.0, "lon": 13.0}, "to": {"lat": 54.0, "lon": 13.0, "name": "Ziel"},
+ "kind": "fast", "soc": 80, "rules": {"at_charger": 10, "at_destination": 15, "charge_up_to": 80, "min_kw": 100},
+ "stops": [{"name": "…", "operator": "…", "network": "ionity", "kw": 350, "points": 6, "lat": 52.9, "lon": 13.0,
+            "at_m": 100000, "arrive_pct": 12, "leave_pct": 60, "charge_min": 18, "leg_kmh": 140}],
+ "arrive_pct": 30, "trip_min": 95, "speed": [140, 130], "line": [[52.0, 13.0], "…", [54.0, 13.0]]}
+```
+
+`speed` is the advised speed per stretch (to each stop, then to the destination); `line` the route, thinned to a few
+hundred points, for putting the stops in order. Place search for the tab: an own Photon when `PHOTON_URL` is set, else
+Nominatim beside `GEOCODE_URL`. Charger list: OpenStreetMap (ODbL), `triplog/routeplan/data/schnelllader.tsv`.
 
 ## Modules
 
