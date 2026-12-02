@@ -28,6 +28,16 @@ def _setup(app_module, db, monkeypatch):
     bms._model_cache.clear(); model_data._cache.clear(); charge_profile._cache.clear()
     c = _client(app_module, db)
     _seed_trips(db)
+    recent = (datetime.now() - timedelta(days=20)).replace(hour=18, minute=0, second=0, microsecond=0)
+    def at(minutes):
+        return (recent + timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%S")
+    db.execute("INSERT INTO charge_sessions (session_number, is_external, vehicle_plate, start_time, end_time, total_kwh, avg_kw, soc_start, soc_end, "
+               "location_name, lat, lon) VALUES ('W-1', 0, 'NOX', ?, ?, 40.0, 10.5, 30, 80, 'Secret Charger', 53.5, 10.0)", (at(0), at(240)))
+    db.execute("INSERT INTO charge_sessions (session_number, is_external, vehicle_plate, start_time, end_time, total_kwh, avg_kw, soc_start, soc_end, "
+               "cost_total, operator, location_name) VALUES ('E-1', 1, 'NOX', ?, ?, 55.0, 110.0, 20, 85, 12.34, 'IONITY', 'Secret Charger')", (at(1500), at(1530)))
+    db.execute("INSERT INTO charges (device, start_time, end_time, lat, lon, address, type, soc_start, soc_end, energy_kwh, max_power_kw) "
+               "VALUES ('dev1', ?, ?, 53.5, 10.0, 'Secret Street 1', 'dc', 20, 70, 42.0, 180.0)", (at(3000), at(3025)))
+    db.commit()
     return c
 
 
@@ -82,6 +92,16 @@ def test_every_figure_of_the_fit_can_be_recomputed_from_the_file(app_module, db,
         assert [p["level_pct"] for p in curve][:3] == [20, 21, 22] and all(p["kw"] == 150.0 for p in curve) and curve[0]["s"] == 60
         assert curve[0]["batt_c"] < curve[-1]["batt_c"]
         assert x["charging"]["built_in_dc_curve"]["rows"][3] == [20.0, 200.0] and x["charging"]["profile_dc"]["charges"] == 1
+        # every charge of the year, also those the stick sent no rows for (I-004) - without where and what it cost
+        book = x["charging"]["book"]
+        rows = [dict(zip(book["charges"]["columns"], r)) for r in book["charges"]["rows"]]
+        assert [(r["where"], r["dc"], r["grid_kwh"], r["level_to_pct"]) for r in rows] == [("wallbox", False, 40.0, 80.0), ("outside", True, 55.0, 85.0)]
+        assert rows[0]["battery_kwh"] < 40.0 and rows[0]["start_utc"].endswith("Z") and rows[1]["min"] == 30.0
+        seen = [dict(zip(book["seen_by_the_car"]["columns"], r)) for r in book["seen_by_the_car"]["rows"]]
+        assert seen == [{"start_utc": seen[0]["start_utc"], "min": 25.0, "type": "dc", "level_from_pct": 20.0, "level_to_pct": 70.0, "energy_kwh": 42.0, "max_kw": 180.0}]
+        assert x["summary"]["charges_in_the_book"] == 2 and x["summary"]["charges_seen_by_the_car"] == 1 and ch["fragments_left_out"] == 0
+        for word in ("Secret Charger", "IONITY", "12.34"):
+            assert word not in raw, word
         # nothing that says where the car was or which car it is
         for word in ("NOX", "dev1", "Secret", "start_lat", "53.5", "start_address", "Bearer"):
             assert word not in raw, word
@@ -111,6 +131,22 @@ def test_the_app_gets_it_with_the_vehicles_token(app_module, db, monkeypatch):
     finally:
         app_module._login_attempts.clear()
         bms._model_cache.clear(); model_data._cache.clear(); charge_profile._cache.clear()
+
+
+def test_fragments_and_rows_without_a_power_field(monkeypatch):
+    """I-004: the stick's rows of a few minutes without energy are no charge; an older stick's rows carry no power
+    field (voltage x current then) and lie minutes apart."""
+    import charge_profile
+    t0 = datetime(2026, 4, 5, 13, 49, tzinfo=timezone.utc)
+    old = [{"_time": t0 + timedelta(minutes=3 * k), "p": None, "i": -250.0, "u": 400.0, "bt": 35.0 + k, "s": 40.0 + 4 * k, "c": 1, "dc": 1, "v": 0.0}
+           for k in range(6)]                                               # 15 min, 100 kW, rows 3 min apart
+    scrap = [{"_time": t0 + timedelta(hours=5, seconds=20 * k), "p": -110.0, "i": -280.0, "u": 395.0, "bt": 30.0, "s": 65.9, "c": 1, "dc": 1, "v": 0.0}
+             for k in range(4)]                                             # one minute of it: a fragment
+    t = charge_profile.session_table(old + scrap, "dc", 60)
+    assert t["fragments_left_out"] == 1 and len(t["list"]["rows"]) == 1
+    head = dict(zip(t["list"]["columns"], t["list"]["rows"][0]))
+    assert head["max_kw"] == 100.0 and abs(head["kwh"] - 25.0) < 0.1 and head["level_from_pct"] == 40.0 and head["level_to_pct"] == 60.0
+    assert [r[2] for r in t["by_level"]["rows"]] == [100.0] * 5
 
 
 def test_a_part_that_fails_leaves_the_rest(app_module, db, monkeypatch):

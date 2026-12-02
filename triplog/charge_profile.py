@@ -298,27 +298,40 @@ def fetch_rows(device, windows, client=None):
     return out
 
 
-SESSION_GAP_KWH_S = 60.0      # between two rows further apart no energy is counted (the stick was silent)
+# A charge worth showing one by one (I-004): the stick's rows of a few minutes without energy or level are fragments
+SESSION_MIN_MIN = 3.0
+SESSION_MIN_KWH = 1.0
+SESSION_MIN_GAIN_PCT = 2.0
+
+
+def _power_kw(r):
+    """Power into the battery of one row: the power field, else voltage x current (rows of an older stick carry no power)."""
+    p = _value(r, "p")
+    if p is not None:
+        return p
+    u, i = _value(r, "u"), _value(r, "i")
+    return u * i / 1000.0 if u is not None and i is not None else None
 
 
 def session_table(rows, kind, limit):
     """The newest [limit] charges of a kind one by one (model data, AARE-Mate-System L-128): a list of them and, per
     whole percent of level, what each did - the raw matter a charging curve by level and battery temperature can be
-    read from. Times UTC to the minute."""
-    chosen = [s for s in split_sessions(rows) if session_type(s) == kind][-limit:]
-    head, curve = [], []
-    for n, s in enumerate(chosen):
+    read from. Times UTC to the minute. Rows of one charge lie at most SESSION_GAP_S apart (else it is two), so the
+    power of a row holds until the next one; fragments (I-004) are left out and counted."""
+    head, curve, fragments = [], [], 0
+    built = []
+    for s in (s for s in split_sessions(rows) if session_type(s) == kind):
         t0, t1 = s[0]["_time"], s[-1]["_time"]
         socs = [v for v in (_value(r, "s") for r in s) if v is not None and 0 <= v <= 100]
         temps = [v for v in (_value(r, "bt") for r in s) if v is not None]
-        kwh, peak, acc = 0.0, 0.0, {}
+        powers = [v for v in (_power_kw(r) for r in s) if v is not None]
+        kwh, acc = 0.0, {}
         for a, b in zip(s, s[1:]):
             dt = (b["_time"] - a["_time"]).total_seconds()
-            p = _value(a, "p")
-            if p is None or dt <= 0 or dt > SESSION_GAP_KWH_S:
+            p = _power_kw(a)
+            if p is None or dt <= 0 or dt > SESSION_GAP_S:
                 continue
             kwh += p * dt / 3600.0
-            peak = max(peak, p)
             level = _value(a, "s")
             if level is None or level < 0 or level > 100:
                 continue
@@ -329,9 +342,17 @@ def session_table(rows, kind, limit):
                 v = _value(a, m)
                 if v is not None:
                     slot[m].append(v)
+        minutes = (t1 - t0).total_seconds() / 60.0
+        gain = socs[-1] - socs[0] if socs else 0.0
+        if minutes < SESSION_MIN_MIN or (kwh < SESSION_MIN_KWH and gain < SESSION_MIN_GAIN_PCT):
+            fragments += 1
+            continue
+        built.append((t0, minutes, socs, temps, kwh, max(powers) if powers else None, acc))
+    for n, (t0, minutes, socs, temps, kwh, peak, acc) in enumerate(built[-limit:]):
         start = t0.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
-        head.append([n, start, round((t1 - t0).total_seconds() / 60.0, 1), socs[0] if socs else None, socs[-1] if socs else None,
-                     round(kwh, 2), round(peak, 1), round(temps[0], 1) if temps else None, round(temps[-1], 1) if temps else None])
+        head.append([n, start, round(minutes, 1), round(socs[0], 1) if socs else None, round(socs[-1], 1) if socs else None,
+                     round(kwh, 2), round(peak, 1) if peak is not None else None,
+                     round(temps[0], 1) if temps else None, round(temps[-1], 1) if temps else None])
         mean = lambda vs: round(sum(vs) / len(vs), 1) if vs else None
         for level in sorted(acc):
             slot = acc[level]
@@ -339,12 +360,15 @@ def session_table(rows, kind, limit):
                 continue
             curve.append([n, level, round(slot["p"] / slot["s"], 1), mean(slot["bt"]), mean(slot["i"]), mean(slot["u"]), round(slot["s"])])
     return {
+        "fragments_left_out": fragments,
         "list": {"columns": ["charge", "start_utc", "min", "level_from_pct", "level_to_pct", "kwh", "max_kw", "batt_c_start", "batt_c_end"],
                  "rows": head},
         "by_level": {"columns": ["charge", "level_pct", "kw", "batt_c", "current_a", "voltage_v", "s"], "rows": curve},
-        "note": "kw: mean power into the battery while the level stood at that percent (time-weighted), s: seconds spent there; "
-                "kwh: power summed over time (rows more than a minute apart are not counted). The charger's own power is not "
-                "known here: a flat stretch below the car's curve can be the charger's limit.",
+        "note": "only the charges the stick sent rows for (the complete list is charging.book); kw: mean power into the battery "
+                "while the level stood at that percent (time-weighted), s: seconds spent there; kwh: power summed over time, a row's "
+                "power holding until the next; rows without a power field: voltage x current. Fragments (under %d min, or under "
+                "%d kWh with under %d %% gained) are left out and counted. The charger's own power is not known here: a flat stretch "
+                "below the car's curve can be the charger's limit." % (SESSION_MIN_MIN, SESSION_MIN_KWH, SESSION_MIN_GAIN_PCT),
     }
 
 

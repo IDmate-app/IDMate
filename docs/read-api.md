@@ -254,7 +254,7 @@ unit, tables are `{"columns": [...], "rows": [[...]]}`.
 | `consumption.served_to_the_app` | exactly what `/energy-model` serves now |
 | `capacity` | the capacity points with their source, the trend per battery, energy per percent by level band, charging efficiency |
 | `level_display` | the display-against-bus level model with its learning points |
-| `charging` | the profile over all charges, the newest 60 DC charges one by one (per percent of level: power, battery temperature, current, voltage, seconds), the planner's built-in curve |
+| `charging` | `book`: every charge of the last year from the charging book (energy at the wall and in the battery, levels, mean power – not where) and the charges the car's telemetry saw; `charges`: the fast charges the stick sent rows for, one by one (per percent of level: power, battery temperature, current, voltage, seconds; fragments left out); the profile over all charges; the planner's built-in curve |
 | `plans` | what the route planner said for the last 30 plans (levels, minutes, speeds – not where) |
 
 The build reads the trip table and InfluxDB and can take a while on the first call; the answer is kept for ten

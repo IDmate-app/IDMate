@@ -120,7 +120,8 @@ ABOUT = {
          "use": "capacity.points, capacity.soc_profile, capacity.dc_offset, capacity.efficiency"},
         {"id": "C7", "question": "Does the real charging power follow the built-in curve; where not, is it the charger, "
                                  "the level or the battery temperature?",
-         "use": "charging.charges (per percent: kw, batt_c) against charging.built_in_dc_curve"},
+         "use": "charging.charges (per percent: kw, batt_c; only charges the stick sent rows for) against "
+                "charging.built_in_dc_curve; charging.book for every charge of the year (energy, levels, mean power)"},
         {"id": "C8", "question": "Which trips were left out, and should they be?", "use": "consumption.excluded; trips with used = false"},
     ],
 }
@@ -297,7 +298,7 @@ def _consumption(db, v, now):
 def _capacity(db, v):
     from app import _capacity_trend, _get_charge_efficiency, get_bat_kwh
     tr = _capacity_trend(db, v["plate"])
-    pts = [{"date_utc": _utc_minute(p.get("date")), "capacity_kwh": _r(p.get("cap")), "energy_kwh": p.get("kwh"),
+    pts = [{"date_utc": _utc_minute(p.get("date")), "capacity_kwh": _r(p.get("cap")), "energy_kwh": _r(p.get("kwh")),
             "level_gain_pct": p.get("dsoc"), "level_from_pct": p.get("s0"), "level_to_pct": p.get("s1"), "dc": p.get("dc")}
            for p in tr.get("points") or []]
     eff = None
@@ -341,7 +342,43 @@ def _charging(db, v):
                                   "by_level": p.get("by_soc"), "note": "p in kW, i in A, u in V, bt battery temperature in C; "
                                   "each: mean, std, min, max over the charges that touched the band"}
     out["charges"] = charge_profile.sessions_for(db, device, plate, "dc", CHARGES_MAX)
+    out["book"] = _section("charging.book", lambda: _charge_book(db, v))
     return out
+
+
+def _charge_book(db, v):
+    """Every charge of the last year the server knows, without where (I-004: the charges one by one above are only
+    those the stick sent rows for): the charging book - wallbox and outside charges - and the charges the car's own
+    telemetry saw."""
+    from app import _get_charge_efficiency
+    since = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
+    eff_ac, eff_dc = _get_charge_efficiency(db, v["plate"]), _get_charge_efficiency(db, v["plate"], dc=True)
+
+    def minutes(a, b, known=None):
+        from blueprints import bms
+        t0, t1 = bms._utc(a), bms._utc(b)
+        return _r((t1 - t0).total_seconds() / 60.0, 0) if t0 and t1 and t1 > t0 else (known if known else None)
+    book = []
+    for r in db.execute("SELECT session_number, is_external, start_time, end_time, total_kwh, duration_minutes, avg_kw, soc_start, soc_end, "
+                        "cost_total, note FROM charge_sessions WHERE vehicle_plate = ? AND start_time >= ? ORDER BY datetime(start_time)",
+                        (v["plate"], since)):
+        s = dict(r)
+        e = fm.session_energy(s, eff_ac, eff_dc) or {}
+        dc = False if not s["is_external"] else (fm.is_dc(s) if s["avg_kw"] is not None else None)
+        book.append([_utc_minute(s["start_time"]), minutes(s["start_time"], s["end_time"], s["duration_minutes"]),
+                     "wallbox" if not s["is_external"] else "outside", dc, _r(s["soc_start"], 1), _r(s["soc_end"], 1),
+                     _r(e.get("grid")), _r(e.get("batt")), e.get("source"), _r(s["avg_kw"], 1)])
+    seen = [[_utc_minute(r["start_time"]), minutes(r["start_time"], r["end_time"]), r["type"], _r(r["soc_start"], 1), _r(r["soc_end"], 1),
+             _r(r["energy_kwh"]), _r(r["max_power_kw"], 1)]
+            for r in db.execute("SELECT start_time, end_time, type, soc_start, soc_end, energy_kwh, max_power_kw FROM charges "
+                                "WHERE device = ? AND start_time >= ? ORDER BY start_time", (v["device"], since))]
+    return {
+        "charges": _table(("start_utc", "min", "where", "dc", "level_from_pct", "level_to_pct", "grid_kwh", "battery_kwh", "energy_source", "avg_kw"), book),
+        "seen_by_the_car": _table(("start_utc", "min", "type", "level_from_pct", "level_to_pct", "energy_kwh", "max_kw"), seen),
+        "note": "charges: the charging book of the last 365 days (wallbox: metered at the wall; outside: from a receipt, an import or "
+                "level x capacity - see energy_source); grid and battery side differ by capacity.charge_efficiency. seen_by_the_car: "
+                "what the car's telemetry itself recognised as a charge. The same charge can stand in both lists.",
+    }
 
 
 def _plans(db, v):
@@ -382,6 +419,8 @@ def _summary(data):
         "trips_in_the_file": len((c.get("trips") or {}).get("rows") or []),
         "capacity_now_kwh": cap.get("capacity_now_kwh"), "capacity_points": len(cap.get("points") or []),
         "dc_charges_with_curve": len(((ch.get("list") or {}).get("rows")) or []) if isinstance(ch, dict) else 0,
+        "charges_in_the_book": len(((((data.get("charging") or {}).get("book") or {}).get("charges") or {}).get("rows")) or []),
+        "charges_seen_by_the_car": len(((((data.get("charging") or {}).get("book") or {}).get("seen_by_the_car") or {}).get("rows")) or []),
         "plans": len((data.get("plans") or {}).get("plans") or []),
     }
 
