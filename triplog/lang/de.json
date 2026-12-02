@@ -1839,5 +1839,14 @@
   "route_err_places": "Bitte Ziel aus der Liste wählen (und Start, wenn der Standort des Autos fehlt).",
   "route_err_soc": "Kein Akkustand bekannt – bitte eintragen.",
   "route_err_plan": "Die Route ließ sich nicht planen.",
-  "route_no_valhalla": "Kein Routenserver eingerichtet (VALHALLA_URL)."
+  "route_no_valhalla": "Kein Routenserver eingerichtet (VALHALLA_URL).",
+  "route_mate_places": "Orte vom Tablet",
+  "route_mate_home": "Zuhause",
+  "route_mate_from": "Gesendet von Mate, Stand {at}",
+  "route_map_search": "Auf der Karte suchen",
+  "route_go_here": "Hierhin – jetzt planen",
+  "route_as_start": "Als Start",
+  "route_long_press": "Lange auf die Karte drücken (am PC Rechtsklick): Ziel setzen und gleich planen.",
+  "route_pin": "Punkt auf der Karte",
+  "route_from_tablet": "Tablet"
 }

@@ -1141,6 +1141,19 @@ def m087_route_plans(db, log):
         log.info("Migration: route_plans added")
 
 
+def m088_mate_places(db, log):
+    """Mate's places (IDMate L-018): the places the display app keeps on the
+    tablet (home, its lists), sent through the read API, one set per vehicle,
+    for the route tab."""
+    if "mate_places" not in _tables(db):
+        db.execute("""CREATE TABLE mate_places (
+            vehicle_id  INTEGER PRIMARY KEY,
+            updated_at  TEXT NOT NULL,
+            data        TEXT NOT NULL
+        )""")
+        log.info("Migration: mate_places added")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1229,6 +1242,7 @@ MIGRATIONS = [
     (85, "api_usage",              m085_api_usage),
     (86, "read_api_logbook",       m086_read_api_logbook),
     (87, "route_plans",            m087_route_plans),
+    (88, "mate_places",            m088_mate_places),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

@@ -15,9 +15,11 @@ A field the server has no value for is left out, never sent as null or 0.
 The read API does not poll InfluxDB or Traccar on behalf of the client: it
 serves what the dashboard already has (state cache) and the trip and charge
 tables. One exception, asked for one trip when the app opens it: the way the
-trip went (GET /trips/<id>/route, L-013), which only InfluxDB holds. It writes in one place only, and only where the admin allowed it for
-the vehicle: purpose, partner, occasion and note of a trip in the logbook
-(L-012, POST /trips/<id>). The server's own logbook stays as it is.
+trip went (GET /trips/<id>/route, L-013), which only InfluxDB holds. It writes in few places: where the admin allowed it for
+the vehicle, purpose, partner, occasion and note of a trip in the logbook
+(L-012, POST /trips/<id>; the server's own logbook stays as it is); that the
+car took a route plan over (POST /route-plan/<id>/taken); and the app's own
+places for the route tab (POST /places, L-018).
 """
 
 import base64
@@ -278,6 +280,7 @@ def capabilities():
         "charge": {"list": 0},
         "logbook": {"list": 0, "edit": bool(v["logbook_edit"])},
         "route_plan": {"list": 0},
+        "places": {"send": 0},
     }))
 
 
@@ -676,6 +679,24 @@ def route_plan_taken(plan_id):
     finally:
         db.close()
     return jsonify({"ok": True})
+
+
+@readapi_bp.route("/places", methods=["POST"])
+@csrf.exempt
+def places():
+    """The places the app keeps (Mate: home, its lists, L-018), for the route tab. Each call replaces what the
+    vehicle sent before; an empty list clears them."""
+    from blueprints.route import clean_places, save_mate_places
+    db = get_db()
+    v = _vehicle_for_request(db)
+    try:
+        clean = clean_places(request.get_json(silent=True))
+        if clean is None:
+            return jsonify({"error": "no_places"}), 400
+        save_mate_places(db, v["id"], clean)
+    finally:
+        db.close()
+    return jsonify({"ok": True, "places": len(clean["places"])})
 
 
 @readapi_bp.route("/rain")

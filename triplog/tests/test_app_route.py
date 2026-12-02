@@ -83,3 +83,50 @@ def test_plan_needs_places_and_a_level(env):
     assert adm.post("/api/route/plan", json={"to": {"lat": 53.0, "lon": 13.0}}).status_code == 400  # no start: car unknown
     r = adm.post("/api/route/plan", json={"from": {"lat": 52.0, "lon": 13.0}, "to": {"lat": 53.0, "lon": 13.0}})
     assert r.status_code == 400 and r.get_json()["error"] == "no_soc"
+
+
+def test_mate_places_sent_and_offered(env):
+    """L-018: Mate sends its places through the read API; the route tab offers them (home first, then pinned, used)."""
+    app_module, db, adm, tok, calls = env
+    c = app_module.app.test_client()
+    assert c.post("/api/v1/places", json={"places": []}).status_code == 401          # without the token
+    assert c.post("/api/v1/places", headers=_hdr(tok), json={"nope": 1}).status_code == 400
+    body = {"categories": [{"id": "w", "name": "Arbeit"}, {"id": "p", "name": "Privat"}, {"id": "e", "name": "Leer"}],
+            "places": [{"name": "Bäcker", "address": "Hauptstr. 1", "lat": 52.1, "lon": 13.1, "category": "p", "uses": 9},
+                       {"name": "Büro", "lat": 52.2, "lon": 13.2, "category": "w", "pinned": True},
+                       {"name": "Daheim", "address": "Weg 2", "lat": 52.3, "lon": 13.3, "category": "p", "home": True},
+                       {"name": "Kaputt", "lat": 123, "lon": 13.0, "category": "p"},
+                       {"name": "", "lat": 52.0, "lon": 13.0},
+                       {"name": "X" * 300, "address": "<b>", "lat": 52.4, "lon": 13.4, "category": "p", "uses": "viel"}]}
+    r = c.post("/api/v1/places", headers=_hdr(tok), json=body)
+    assert r.status_code == 200 and r.get_json() == {"ok": True, "places": 4}
+    assert "places" in c.get("/api/v1/capabilities", headers=_hdr(tok)).get_json()["data"]
+    from blueprints.route import mate_places
+    vid = db.execute("SELECT id FROM vehicles").fetchone()[0]
+    m = mate_places(db, vid)
+    assert [p["name"] for p in m["places"]][:3] == ["Daheim", "Büro", "Bäcker"]
+    assert len(m["places"][3]["name"]) == 100 and m["places"][3]["uses"] == 0
+    assert [cat["name"] for cat in m["categories"]] == ["Arbeit", "Privat"]          # the empty list is left out
+    html = adm.get("/route").get_data(as_text=True)
+    assert 'id="mateCats"' in html and "Daheim" in html and "Hauptstr. 1" in html and "<b>" not in html.split("const MATE")[1][:2000]
+    # a new list replaces the old one; an empty one clears it
+    c.post("/api/v1/places", headers=_hdr(tok), json={"places": [{"name": "Neu", "lat": 50.0, "lon": 8.0}]})
+    assert [p["name"] for p in mate_places(db, vid)["places"]] == ["Neu"]
+    c.post("/api/v1/places", headers=_hdr(tok), json={"places": []})
+    assert 'id="mateCats"' not in adm.get("/route").get_data(as_text=True)
+
+
+def test_reverse_names_the_pressed_point(env, monkeypatch):
+    """L-018: a point pressed long on the map gets the address as its name."""
+    app_module, db, adm, tok, calls = env
+    import config
+    import geocoder
+    monkeypatch.setattr(config, "GEOCODE_URL", "http://geo.test/reverse")
+    monkeypatch.setattr(geocoder, "reverse_geocode", lambda lat, lon: ("DE - 12345 Stadt - Straße 1", "DE"))
+    assert adm.get("/api/route/reverse?lat=52.1&lon=13.1").get_json() == {"name": "Straße 1, 12345 Stadt"}
+    assert adm.get("/api/route/reverse?lat=x&lon=13.1").status_code == 400
+
+    def broken(lat, lon):
+        raise OSError("down")
+    monkeypatch.setattr(geocoder, "reverse_geocode", broken)
+    assert adm.get("/api/route/reverse?lat=52.1&lon=13.1").get_json() == {"name": ""}

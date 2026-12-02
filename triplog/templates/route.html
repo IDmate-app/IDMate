@@ -50,6 +50,16 @@
   .plan .time{font-weight:600;color:var(--accent);font-size:0.9rem;text-align:right}
   .notes{font-size:0.7rem;color:var(--text-2);margin-top:0.6rem}
   .err{color:var(--danger);font-size:0.85rem;margin-top:0.5rem}
+  .chip.on{color:var(--text-1);border-color:var(--text-1)}
+  .chip.mark{color:var(--accent);border-color:var(--accent)}
+  .hint{font-size:0.72rem;color:var(--text-2);margin-top:0.5rem}
+  /* L-018: search on the map, and what a point offers */
+  .map-search{width:min(320px,62vw);margin:0}
+  .map-search input{padding:0.45rem 0.6rem;border-radius:6px;border:1px solid var(--border-soft);background:var(--bg);color:var(--text-1);font-size:0.85rem;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+  .pop-detail{font-size:0.75rem;opacity:0.75;margin-top:0.15rem}
+  .pop-btns{display:flex;flex-direction:column;gap:0.3rem;margin-top:0.5rem}
+  .pop-btns .btn{font-size:0.8rem;padding:0.35rem 0.6rem}
+  .pop-btns .btn.ghost{margin-top:0}
 </style>
 {% endblock %}
 
@@ -73,6 +83,11 @@
             {% for p in places[:12] %}<span class="chip" data-lat="{{ p.lat }}" data-lon="{{ p.lon }}">{{ p.name }}</span>{% endfor %}
           </div>{% endif %}
         </div>
+        {% if mate and mate.places %}<div class="field">
+          <label id="mateLabel">{{ t.route_mate_places }}</label>
+          <div class="chips" id="mateCats"></div>
+          <div class="chips" id="matePlaces"></div>
+        </div>{% endif %}
         <div class="field">
           <label for="socInput">{{ t.route_soc }}{% if soc is not none %} · {{ t.route_soc_car }} {{ soc | round | int }} %{% endif %}</label>
           <input type="number" id="socInput" min="1" max="100" step="1" value="{{ (soc | round | int) if soc is not none else '' }}">
@@ -96,6 +111,7 @@
         </details>
         <button class="btn" id="planBtn" {% if not planner_ready %}disabled{% endif %}>{{ t.route_plan }}</button>
         <div class="err" id="planErr" style="display:none"></div>
+        <div class="hint">{{ t.route_long_press }}</div>
       </div>
 
       <div class="card" id="resultCard" style="display:none;margin-top:0.8rem">
@@ -126,52 +142,138 @@
     "car": t.route_from_car, "charge": t.route_charge_min, "leg": t.route_leg, "advised": t.route_advised,
     "adviceText": t.route_advice, "faster": t.route_faster, "stops": t.route_stops_word, "sent": t.route_sent,
     "errPlaces": t.route_err_places, "errSoc": t.route_err_soc, "errPlan": t.route_err_plan, "start": t.route_start,
-    "arrive": t.route_arrive_short, "leave": t.route_leave_short, "dest": t.route_to
+    "arrive": t.route_arrive_short, "leave": t.route_leave_short, "dest": t.route_to,
+    "home": t.route_mate_home, "mateFrom": t.route_mate_from, "mapSearch": t.route_map_search, "goHere": t.route_go_here,
+    "asStart": t.route_as_start, "pin": t.route_pin, "tablet": t.route_from_tablet
   } | tojson }};
   const CAR = {{ car_pos | tojson }};
+  const MATE = {{ mate | tojson }};
+  const PLACES = {{ places | tojson }};
   const map = L.map('routeMap', { zoomControl: true, attributionControl: false });
   IDmateMap.baseLayer('{{ map_tile_url }}', { maxZoom: 17 }).addTo(map);
   if (CAR) map.setView(CAR, 9); else map.setView([51.2, 10.4], 6);
+  const mateLayer = L.layerGroup().addTo(map);       // Mate's places (L-018)
   const layer = L.layerGroup().addTo(map);
+  const pinLayer = L.layerGroup().addTo(map);        // the point chosen on the map or in a list
+  const fromInput = document.getElementById('fromInput'), toInput = document.getElementById('toInput');
   let from = null, to = null, planId = null;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const setTo = p => { to = p; toInput.value = p.name; };
+  const setFrom = p => { from = p; fromInput.value = p.name; };
+
+  // Own places first when typing (L-018): Mate's from the tablet, then IDmate's
+  const own = [];
+  ((MATE && MATE.places) || []).forEach(p => own.push({ name: p.name, detail: [p.address, T.tablet].filter(Boolean).join(' · '),
+    lat: p.lat, lon: p.lon, hay: (p.name + ' ' + (p.address || '')).toLowerCase() }));
+  (PLACES || []).forEach(p => own.push({ name: p.name, detail: 'IDmate', lat: p.lat, lon: p.lon, hay: String(p.name).toLowerCase() }));
+  const ownMatches = q => { q = q.toLowerCase(); return own.filter(p => p.hay.includes(q)).slice(0, 5); };
 
   function pick(inputId, boxId, set) {
     const input = document.getElementById(inputId), box = document.getElementById(boxId);
-    let timer = null;
+    let timer = null, asked = 0;
+    function list(items) {
+      box.innerHTML = '';
+      items.forEach(it => {
+        const d = el('div', null, it.name);
+        d.appendChild(el('small', null, it.detail || ''));
+        d.addEventListener('click', () => { input.value = it.name; set(it); box.style.display = 'none'; });
+        box.appendChild(d);
+      });
+      box.style.display = items.length ? 'block' : 'none';
+    }
     input.addEventListener('input', () => {
       set(null);
       clearTimeout(timer);
-      const q = input.value.trim();
-      if (q.length < 3) { box.style.display = 'none'; return; }
+      const q = input.value.trim(), mine = q.length >= 2 ? ownMatches(q) : [];
+      list(mine);
+      if (q.length < 3) return;
+      const n = ++asked;
       timer = setTimeout(async () => {
         const r = await fetch('/api/route/search?q=' + encodeURIComponent(q)).then(x => x.json()).catch(() => ({items: []}));
-        box.innerHTML = '';
-        (r.items || []).forEach(it => {
-          const d = document.createElement('div');
-          d.textContent = it.name;
-          const s = document.createElement('small'); s.textContent = it.detail || ''; d.appendChild(s);
-          d.addEventListener('click', () => { input.value = it.name; set(it); box.style.display = 'none'; });
-          box.appendChild(d);
-        });
-        box.style.display = (r.items || []).length ? 'block' : 'none';
+        if (n === asked) list(mine.concat(r.items || []));
       }, 400);
     });
     document.addEventListener('click', e => { if (!box.contains(e.target) && e.target !== input) box.style.display = 'none'; });
   }
   pick('fromInput', 'fromSuggest', v => from = v);
   pick('toInput', 'toSuggest', v => to = v);
-  document.querySelectorAll('#placeChips .chip').forEach(c => c.addEventListener('click', () => {
-    to = { name: c.textContent, lat: +c.dataset.lat, lon: +c.dataset.lon };
-    document.getElementById('toInput').value = c.textContent;
-  }));
+
+  // A point offers: go there now, or start from there
+  function offer(p) {
+    const d = el('div'); d.appendChild(el('b', null, p.name));
+    if (p.detail) d.appendChild(el('div', 'pop-detail', p.detail));
+    const b = el('div', 'pop-btns');
+    const go = el('button', 'btn', T.goHere); go.addEventListener('click', () => { map.closePopup(); setTo(p); showPoint(p); plan(); });
+    const st = el('button', 'btn ghost', T.asStart); st.addEventListener('click', () => { map.closePopup(); setFrom(p); });
+    b.appendChild(go); b.appendChild(st); d.appendChild(b);
+    return d;
+  }
+  function showPoint(p, open) {
+    pinLayer.clearLayers();
+    const m = L.circleMarker([p.lat, p.lon], { radius: 9, color: '#fff', weight: 2, fillColor: '#e05050', fillOpacity: 1 }).addTo(pinLayer);
+    m.bindPopup(() => offer(p));
+    if (!map.getBounds().pad(-0.1).contains([p.lat, p.lon])) map.setView([p.lat, p.lon], Math.max(map.getZoom(), 12));
+    if (open) m.openPopup();
+  }
+  const placeOf = p => ({ name: p.name, detail: p.address || '', lat: p.lat, lon: p.lon });
+  const choose = p => { setTo(p); showPoint(p); };
+
+  document.querySelectorAll('#placeChips .chip').forEach(c => c.addEventListener('click', () =>
+    choose({ name: c.textContent, lat: +c.dataset.lat, lon: +c.dataset.lon })));
+
+  // Mate's places (L-018): home, then the lists as Mate has them; a list opens its places
+  if (MATE && MATE.places && MATE.places.length) {
+    const cats = document.getElementById('mateCats'), box = document.getElementById('matePlaces');
+    const chip = (text, cls, on) => { const c = el('span', 'chip' + (cls ? ' ' + cls : ''), text); c.addEventListener('click', on); return c; };
+    const home = MATE.places.find(p => p.home);
+    if (home) cats.appendChild(chip(T.home, 'mark', () => choose(placeOf(home))));
+    let open = null;
+    MATE.categories.forEach(c => {
+      const k = chip(c.name, '', () => {
+        box.innerHTML = '';
+        cats.querySelectorAll('.chip').forEach(x => x.classList.remove('on'));
+        if (open === c.id) { open = null; return; }
+        open = c.id; k.classList.add('on');
+        MATE.places.filter(p => p.category === c.id).slice(0, 40)
+          .forEach(p => box.appendChild(chip(p.name, p.pinned ? 'mark' : '', () => choose(placeOf(p)))));
+      });
+      cats.appendChild(k);
+    });
+    if (MATE.updated_at) document.getElementById('mateLabel').title = T.mateFrom.replace('{at}', new Date(MATE.updated_at).toLocaleString());
+    MATE.places.forEach(p => L.circleMarker([p.lat, p.lon], { radius: p.home ? 7 : 5, color: '#fff', weight: 1.5, fillColor: '#8e6cf0', fillOpacity: 0.9 })
+      .bindTooltip(p.name).bindPopup(() => offer(placeOf(p))).addTo(mateLayer));
+  }
+
+  // Search on the map itself
+  const Search = L.Control.extend({ options: { position: 'topright' }, onAdd() {
+    const d = L.DomUtil.create('div', 'field map-search');
+    const i = el('input'); i.type = 'text'; i.id = 'mapSearch'; i.autocomplete = 'off'; i.placeholder = T.mapSearch;
+    const s = el('div', 'suggest'); s.id = 'mapSuggest';
+    d.appendChild(i); d.appendChild(s);
+    L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
+    return d;
+  } });
+  new Search().addTo(map);
+  pick('mapSearch', 'mapSuggest', it => { if (it) showPoint(it, true); });
+
+  // Pressed long (right-click on a PC): "I want to go there now" - destination there, planned at once
+  map.on('contextmenu', async e => {
+    const p = { name: T.pin, lat: +e.latlng.lat.toFixed(6), lon: +e.latlng.lng.toFixed(6) };
+    setTo(p); showPoint(p);
+    const name = await Promise.race([
+      fetch('/api/route/reverse?lat=' + p.lat + '&lon=' + p.lon).then(x => x.json()).then(j => j.name || '').catch(() => ''),
+      new Promise(r => setTimeout(() => r(''), 3000))]);
+    if (to !== p) return;                      // another destination was chosen meanwhile
+    if (name) { p.name = name; toInput.value = name; }
+    plan();
+  });
 
   const clock = s => new Date(Date.now() + s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const dur = m => { m = Math.round(m); return m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : m + ' min'; };
   const pct = p => (p == null ? '–' : Math.round(p) + ' %');
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 
   function show(d) {
-    layer.clearLayers();
+    layer.clearLayers(); pinLayer.clearLayers();
     const pts = (d.route && d.route.points) || [];
     if (pts.length) {
       const line = L.polyline(pts, { color: getComputedStyle(document.body).getPropertyValue('--accent') || '#2ec4b6', weight: 5, opacity: 0.85 }).addTo(layer);
@@ -224,10 +326,12 @@
     document.getElementById('resultCard').style.display = '';
   }
 
-  document.getElementById('planBtn').addEventListener('click', async () => {
+  async function plan() {
     const err = document.getElementById('planErr'); err.style.display = 'none';
     if (!to || (!from && !CAR)) { err.textContent = T.errPlaces; err.style.display = ''; return; }
-    const btn = document.getElementById('planBtn'); btn.disabled = true;
+    const btn = document.getElementById('planBtn');
+    if (btn.disabled) return;
+    btn.disabled = true;
     const body = {
       from: from, to: to, soc: document.getElementById('socInput').value,
       at_charger: document.getElementById('atCharger').value, at_destination: document.getElementById('atDest').value,
@@ -242,7 +346,8 @@
       planId = d.id; show(d);
     } catch (e) { err.textContent = T.errPlan; err.style.display = ''; }
     finally { btn.disabled = false; }
-  });
+  }
+  document.getElementById('planBtn').addEventListener('click', plan);
 
   document.getElementById('sendBtn').addEventListener('click', async () => {
     if (!planId) return;

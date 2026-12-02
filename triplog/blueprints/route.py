@@ -4,8 +4,10 @@ route over IDmate's own Valhalla, the car's own consumption model and level,
 heights, weather and the speed worth driving per stretch. A plan can be sent
 to the display app: Mate takes route and stops over in the car.
 
-Pages: /route. JSON: /api/route/search, /api/route/plan, /api/route/send.
-The display app fetches what was sent through the read API (/api/v1/route-plan).
+Pages: /route. JSON: /api/route/search, /api/route/reverse, /api/route/plan,
+/api/route/send. The display app fetches what was sent through the read API
+(/api/v1/route-plan) and sends its own places there (/api/v1/places, L-018):
+the tab offers them beside IDmate's.
 """
 import json
 import time
@@ -26,10 +28,23 @@ SENT_KEEP_H = 24
 # Plans kept per vehicle (the newest).
 KEEP_PLANS = 30
 SEARCH_MAX = 8
+# Mate's places (L-018): at most this many lists and places, names and addresses this long.
+MATE_CATEGORIES_MAX = 50
+MATE_PLACES_MAX = 500
+MATE_NAME_MAX = 100
+MATE_ADDRESS_MAX = 200
 # Defaults as Mate Navi's (Settings): least level at a charger and at the destination, charged up to.
 DEFAULT_RULES = {"at_charger": 10.0, "at_destination": 15.0, "charge_up_to": 80.0, "min_kw": 100}
 
 _last_search = [0.0]
+
+
+def _turn():
+    """The public Nominatim takes at most one request a second (search and reverse share it)."""
+    wait = 1.1 - (time.time() - _last_search[0])
+    if wait > 0:
+        time.sleep(wait)
+    _last_search[0] = time.time()
 
 
 def _now_iso():
@@ -79,10 +94,71 @@ def route_page():
             pos = _car_position(v["device"])
         places = [dict(r) for r in db.execute(
             "SELECT name, lat, lon, category FROM locations ORDER BY name").fetchall()]
+        mate = mate_places(db, v["id"]) if v is not None else None
     finally:
         db.close()
-    return render_template("route.html", soc=soc, car_pos=pos, places=places, rules=DEFAULT_RULES,
+    return render_template("route.html", soc=soc, car_pos=pos, places=places, mate=mate, rules=DEFAULT_RULES,
                            planner_ready=bool(config.VALHALLA_URL))
+
+
+def _text(v, most):
+    return v.strip()[:most] if isinstance(v, str) else ""
+
+
+def clean_places(body):
+    """Mate's places as the read API takes them (L-018), checked and cut to size; None when it is no such list.
+    {"categories": [{"id", "name"}], "places": [{"name", "address", "lat", "lon", "category", "home", "pinned", "uses"}]}"""
+    if not isinstance(body, dict) or not isinstance(body.get("places"), list):
+        return None
+    cats = []
+    for c in (body.get("categories") or [])[:MATE_CATEGORIES_MAX]:
+        if isinstance(c, dict) and _text(c.get("id"), 40) and _text(c.get("name"), MATE_NAME_MAX):
+            cats.append({"id": _text(c["id"], 40), "name": _text(c["name"], MATE_NAME_MAX)})
+    places = []
+    for p in body["places"][:MATE_PLACES_MAX]:
+        at = _point(p)
+        name = _text(p.get("name"), MATE_NAME_MAX) if isinstance(p, dict) else ""
+        if not at or not name:
+            continue
+        try:
+            uses = max(0, min(10000, int(p.get("uses") or 0)))
+        except (TypeError, ValueError):
+            uses = 0
+        places.append({"name": name, "address": _text(p.get("address"), MATE_ADDRESS_MAX), "lat": at[0], "lon": at[1],
+                       "category": _text(p.get("category"), 40), "home": p.get("home") is True,
+                       "pinned": p.get("pinned") is True, "uses": uses})
+    return {"categories": cats, "places": places}
+
+
+def save_mate_places(db, vehicle_id, clean):
+    db.execute("INSERT OR REPLACE INTO mate_places (vehicle_id, updated_at, data) VALUES (?, ?, ?)",
+               (vehicle_id, _now_iso(), json.dumps(clean)))
+    db.commit()
+
+
+def mate_places(db, vehicle_id):
+    """The places Mate sent for the vehicle, for the tab: home first, then the pinned ones, then by how often used
+    lately, then A-Z; the lists in Mate's order, only those with places. None while Mate sent none."""
+    row = db.execute("SELECT updated_at, data FROM mate_places WHERE vehicle_id = ?", (vehicle_id,)).fetchone()
+    if row is None:
+        return None
+    try:
+        d = json.loads(row["data"])
+    except ValueError:
+        return None
+    places = sorted(d.get("places") or [], key=lambda p: (not p.get("home"), not p.get("pinned"), -(p.get("uses") or 0),
+                                                           (p.get("name") or "").casefold()))
+    used = {p.get("category") for p in places}
+    return {"updated_at": row["updated_at"], "places": places,
+            "categories": [c for c in d.get("categories") or [] if c.get("id") in used]}
+
+
+def _short_address(text):
+    """The geocoder's "DE - 12345 Stadt - Straße 1" as "Straße 1, 12345 Stadt"."""
+    parts = [x.strip() for x in (text or "").split(" - ") if x.strip()]
+    if len(parts) > 1 and len(parts[0]) == 2 and parts[0].isupper():
+        parts = parts[1:]
+    return ", ".join(reversed(parts))
 
 
 def _search(q):
@@ -100,10 +176,7 @@ def _search(q):
                                           " ".join(y for y in (p.get("postcode"), p.get("city")) if y)) if x)
             out.append({"name": p.get("name") or line2 or p.get("city") or "?", "detail": line2, "lat": lat, "lon": lon})
         return out
-    wait = 1.1 - (time.time() - _last_search[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last_search[0] = time.time()
+    _turn()
     base = config.GEOCODE_URL.rsplit("/", 1)[0] + "/search"
     url = base + "?" + urllib.parse.urlencode({"q": q, "format": "jsonv2", "limit": SEARCH_MAX, "addressdetails": 1})
     req = urllib.request.Request(url, headers={"User-Agent": config.GEOCODE_USER_AGENT})
@@ -127,6 +200,24 @@ def search():
     except Exception as e:
         log.warning("route: search failed: %s", e)
         return jsonify({"items": [], "error": "search"}), 502
+
+
+@route_bp.route("/api/route/reverse")
+@login_required
+def reverse():
+    """The address of a point pressed long on the tab's map (L-018), for the destination's name. Empty when unknown."""
+    at = _point({"lat": request.args.get("lat"), "lon": request.args.get("lon")})
+    if not at:
+        return jsonify({"name": ""}), 400
+    try:
+        import geocoder
+        if "openstreetmap.org" in config.GEOCODE_URL:
+            _turn()
+        name, _cc = geocoder.reverse_geocode(at[0], at[1])
+    except Exception as e:
+        log.warning("route: reverse geocoding failed: %s", e)
+        name = ""
+    return jsonify({"name": _short_address(name)})
 
 
 def _point(d):

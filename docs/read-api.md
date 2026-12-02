@@ -46,6 +46,7 @@ QR content (JSON):
 | `GET /api/v1/rain` | telegram `rain`: rain around the vehicle's range, now and two hours ahead (see below) |
 | `GET /api/v1/route-plan` | telegram `route_plan`: the trip planned on the route tab and sent to the car, empty `data` when none waits (see below) |
 | `POST /api/v1/route-plan/<id>/taken` | the car took the plan over (or turned it down): it is no longer offered |
+| `POST /api/v1/places` | the app's own places (Mate: home, its lists) for the route tab; each call replaces the last, an empty list clears them (see below) |
 
 | `GET /api/v1/display` | opens a **display session** and redirects to the dashboard, which then shows only its map (see below) |
 
@@ -214,6 +215,22 @@ until it is marked taken:
 `speed` is the advised speed per stretch (to each stop, then to the destination); `line` the route, thinned to a few
 hundred points, for putting the stops in order. Place search for the tab: an own Photon when `PHOTON_URL` is set, else
 Nominatim beside `GEOCODE_URL`. Charger list: OpenStreetMap (ODbL), `triplog/routeplan/data/schnelllader.tsv`.
+
+### The app's places (L-018)
+
+`POST /api/v1/places` with the places the app keeps, so the route tab offers them beside IDmate's own: as chips by
+list (home first), as dots on the map, and first in the search while typing.
+
+```json
+{"categories": [{"id": "w", "name": "Arbeit"}],
+ "places": [{"name": "Büro", "address": "Hafen 3, Hamburg", "lat": 53.54, "lon": 9.98, "category": "w",
+             "home": false, "pinned": true, "uses": 4}]}
+```
+
+At most 50 lists and 500 places; names are cut at 100 characters, addresses at 200; places without a name or with a
+point off the globe are left out. `uses` is how often the place was visited lately (sorts the chips). Answer:
+`{"ok": true, "places": <kept>}`, `400` without a `places` list. On the tab, a point pressed long on the map (right-click
+on a PC) becomes the destination and is planned at once; its name comes from the reverse geocoder (`/api/route/reverse`).
 
 ## Modules
 

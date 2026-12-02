@@ -1839,5 +1839,14 @@
   "route_err_places": "Please pick the destination from the list (and the start when the car's position is missing).",
   "route_err_soc": "No battery level known – please enter one.",
   "route_err_plan": "The route could not be planned.",
-  "route_no_valhalla": "No routing server set up (VALHALLA_URL)."
+  "route_no_valhalla": "No routing server set up (VALHALLA_URL).",
+  "route_mate_places": "Places from the tablet",
+  "route_mate_home": "Home",
+  "route_mate_from": "Sent by Mate, as of {at}",
+  "route_map_search": "Search the map",
+  "route_go_here": "Go here – plan now",
+  "route_as_start": "As start",
+  "route_long_press": "Press the map long (right-click on a PC): set the destination and plan at once.",
+  "route_pin": "Point on the map",
+  "route_from_tablet": "Tablet"
 }
