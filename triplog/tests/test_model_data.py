@@ -1,0 +1,129 @@
+"""Model data for analysis (AARE-Mate-System L-128): one JSON file with everything the learned models rest on - each
+trip with what the model says for it, so that the fit can be recomputed from the file alone; the charges one by one;
+nothing that says where the car was or which car it is."""
+import json
+from datetime import datetime, timedelta, timezone
+
+import bms_learn as bl
+from test_range_model import _client, _seed_trips, _temp_of
+
+
+def _charge_rows():
+    """A DC charge of 40 minutes: 20 -> 60 %, 150 kW into the battery (the stick sends it negative), battery 25 -> 35 C."""
+    t0 = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
+    return [{"_time": t0 + timedelta(seconds=10 * k), "p": -150.0, "i": -380.0, "u": 395.0, "bt": 25.0 + k / 24.0,
+             "s": 20.0 + k / 6.0, "c": 1, "dc": 1, "v": 0.0} for k in range(241)]
+
+
+def _setup(app_module, db, monkeypatch):
+    import blueprints.bms as bms
+    import charge_profile
+    import model_data
+    monkeypatch.setattr(bms, "_series", lambda device, hours=36: [])
+    monkeypatch.setattr(bms, "_hourly", lambda device, field="et": {"x": 2.0} if field == "et" else {})
+    monkeypatch.setattr(bl, "trip_temp", lambda hourly, a, b: _temp_of(a) if hourly else None)
+    t0 = datetime(2026, 11, 20, 11, 50, tzinfo=timezone.utc)
+    monkeypatch.setattr(charge_profile, "charge_windows", lambda db, device, plate: [(t0, t0 + timedelta(hours=1))])
+    monkeypatch.setattr(charge_profile, "fetch_rows", lambda device, windows, client=None: _charge_rows())
+    bms._model_cache.clear(); model_data._cache.clear(); charge_profile._cache.clear()
+    c = _client(app_module, db)
+    _seed_trips(db)
+    return c
+
+
+def test_every_figure_of_the_fit_can_be_recomputed_from_the_file(app_module, db, monkeypatch):
+    import blueprints.bms as bms
+    import charge_profile
+    import model_data
+    c = _setup(app_module, db, monkeypatch)
+    try:
+        r = c.get("/api/model-data")
+        assert r.status_code == 200 and "idmate-modelldaten-1-" in r.headers["Content-Disposition"]
+        raw = r.get_data(as_text=True)
+        x = json.loads(raw)
+        assert x["format"] == "idmate-model-data/1" and "consumption" in x["sections"] and x["about"]["checks"][0]["id"] == "C1"
+        cons, k = x["consumption"], x["constants"]
+        m = cons["model"]
+        assert m["form"] == "km" and x["summary"]["consumption_model"]["a"] == m["a"]
+        rows = [dict(zip(cons["trips"]["columns"], row)) for row in cons["trips"]["rows"]]
+        assert len(rows) == 90 and x["summary"]["trips_in_the_file"] == 90
+        used = [t for t in rows if t["used"]]
+        assert len(used) == m["n"] == cons["excluded"]["points_of_the_fit"]
+        for t in used:
+            # the model's figure from the formula, the coefficients and the constants in the file - nothing else
+            cold = max(0.0, k["COLD_C"] - t["temp_c"])
+            assert cold == t["cold_k"]
+            pred = m["a"] + m["b"] * (t["kmh"] / 100) ** 2 + m["c"] * cold + m["p"] * cold * 100 / max(t["kmh"], k["HEAT_V_MIN"]) \
+                + m["e_start"] * t["start_w"] * 100 / t["km"]
+            assert abs(pred - t["pred_kwh100"]) < 0.05, t
+            assert abs(t["kwh100"] - t["pred_kwh100"] - t["resid_kwh100"]) < 0.02
+            assert 0 < t["weight"] <= 1 and t["fold"] in range(k["CV_FOLDS"]) and t["why_not"] is None
+            assert t["start_utc"].endswith("Z") and len(t["start_utc"]) == 17
+        # what was left out, and why
+        short = [t for t in rows if not t["used"]]
+        assert short and all(t["why_not"] == "short" and t["km"] < k["MIN_CONS_KM"] for t in short)
+        assert cons["excluded"]["by_reason"]["short"] == len(short) and cons["excluded"]["window_trips"] == 90
+        # the forms with every fold, the quality of the fit by band
+        assert set(cons["forms"]) == {"km", "hour", "flat"} and len(cons["forms"]["km"]["folds"]) == k["CV_FOLDS"]
+        assert cons["forms"]["km"]["cv_kwh100"] == m["cv"]["km"]
+        q = cons["fit_quality"]
+        assert abs(q["bias_kwh100"]) < 0.3 and q["mae_kwh100"] < 1.0 and sum(b["n"] for b in q["by_speed"]) == q["n"]
+        # the start energy with the trips it was measured on
+        st = cons["start_energy"]
+        assert st["n"] == len(st["samples"]) >= k["START_MIN_TRIPS"] and abs(st["e_start_kwh"] - 0.4) < 0.1
+        assert all(rows[s["n"]]["start_sample"] for s in st["samples"])
+        # what the app is served ties the server's model to the app's copy
+        assert cons["served_to_the_app"]["consumption"][0]["v"] == 30
+        # the charge one by one: per percent of level the power and the battery temperature
+        ch = x["charging"]["charges"]
+        head = dict(zip(ch["list"]["columns"], ch["list"]["rows"][0]))
+        assert head["level_from_pct"] == 20.0 and head["max_kw"] == 150.0 and abs(head["kwh"] - 100.0) < 1.0 and head["start_utc"] == "2026-11-20T12:00Z"
+        curve = [dict(zip(ch["by_level"]["columns"], row)) for row in ch["by_level"]["rows"]]
+        assert [p["level_pct"] for p in curve][:3] == [20, 21, 22] and all(p["kw"] == 150.0 for p in curve) and curve[0]["s"] == 60
+        assert curve[0]["batt_c"] < curve[-1]["batt_c"]
+        assert x["charging"]["built_in_dc_curve"]["rows"][3] == [20.0, 200.0] and x["charging"]["profile_dc"]["charges"] == 1
+        # nothing that says where the car was or which car it is
+        for word in ("NOX", "dev1", "Secret", "start_lat", "53.5", "start_address", "Bearer"):
+            assert word not in raw, word
+        # the same answer for a while (the build asks InfluxDB), and the link on the admin page
+        assert c.get("/api/model-data").get_data(as_text=True) == raw
+        assert 'id="mdlData"' in c.get("/admin").get_data(as_text=True)
+    finally:
+        bms._model_cache.clear(); model_data._cache.clear(); charge_profile._cache.clear()
+
+
+def test_the_app_gets_it_with_the_vehicles_token(app_module, db, monkeypatch):
+    import blueprints.bms as bms
+    import charge_profile
+    import model_data
+    c = _setup(app_module, db, monkeypatch)
+    try:
+        app_module._login_attempts.clear()
+        other = app_module.app.test_client()
+        assert other.get("/api/v1/model-data").status_code == 404                       # the read API is off
+        c.post("/api/admin/read-api", json={"enabled": True})
+        tok = c.post("/api/admin/read-api/1/key", json={}).get_json()["token"]
+        assert other.get("/api/v1/model-data").status_code == 401
+        t = other.get("/api/v1/model-data", headers={"Authorization": f"Bearer {tok}"}).get_json()
+        assert t["type"] == "model_data" and t["data"]["format"] == "idmate-model-data/1"
+        assert t["data"]["consumption"]["model"]["form"] == "km" and len(t["data"]["consumption"]["trips"]["rows"]) == 90
+        assert "model_data" in other.get("/api/v1/capabilities", headers={"Authorization": f"Bearer {tok}"}).get_json()["data"]
+    finally:
+        app_module._login_attempts.clear()
+        bms._model_cache.clear(); model_data._cache.clear(); charge_profile._cache.clear()
+
+
+def test_a_part_that_fails_leaves_the_rest(app_module, db, monkeypatch):
+    import blueprints.bms as bms
+    import charge_profile
+    import model_data
+    c = _setup(app_module, db, monkeypatch)
+    try:
+        def broken(db, device, plate):
+            raise OSError("influx down")
+        monkeypatch.setattr(charge_profile, "charge_windows", broken)
+        x = json.loads(c.get("/api/model-data").get_data(as_text=True))
+        assert x["charging"]["error"].startswith("OSError") and x["consumption"]["model"]["form"] == "km"
+        assert x["summary"]["dc_charges_with_curve"] == 0
+    finally:
+        bms._model_cache.clear(); model_data._cache.clear(); charge_profile._cache.clear()

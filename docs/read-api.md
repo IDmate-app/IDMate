@@ -47,6 +47,7 @@ QR content (JSON):
 | `GET /api/v1/route-plan` | telegram `route_plan`: the trip planned on the route tab and sent to the car, empty `data` when none waits (see below) |
 | `POST /api/v1/route-plan/<id>/taken` | the car took the plan over (or turned it down): it is no longer offered |
 | `POST /api/v1/places` | the app's own places (Mate: home, its lists) for the route tab; each call replaces the last, an empty list clears them (see below) |
+| `GET /api/v1/model-data` | telegram `model_data`: everything the vehicle's learned models rest on, for analysis (see below) |
 
 | `GET /api/v1/display` | opens a **display session** and redirects to the dashboard, which then shows only its map (see below) |
 
@@ -231,6 +232,33 @@ At most 50 lists and 500 places; names are cut at 100 characters, addresses at 2
 point off the globe are left out. `uses` is how often the place was visited lately (sorts the chips). Answer:
 `{"ok": true, "places": <kept>}`, `400` without a `places` list. On the tab, a point pressed long on the map (right-click
 on a PC) becomes the destination and is planned at once; its name comes from the reverse geocoder (`/api/route/reverse`).
+
+## Model data for analysis
+
+`GET /api/v1/model-data` (and, for a logged-in user, the download `GET /api/model-data[?vehicle=id]`, linked on
+Admin → Interfaces → consumption model) gives one JSON structure with everything the learned models rest on, made to
+be recomputed: an analyst – a program or a person – shall be able to follow each step and to find where a model is
+wrong and why. No positions, addresses, names, plate or tokens. Times are UTC to the minute, every key carries its
+unit, tables are `{"columns": [...], "rows": [[...]]}`.
+
+| part | holds |
+|---|---|
+| `about` | conventions, the model's formula and how it is fitted, what is **not** learned (wind, height, charging power), a list of checks with the fields each needs |
+| `summary` | the model in one glance and how many rows each part has |
+| `constants` | every constant of the fit |
+| `consumption.model` | the fitted coefficients |
+| `consumption.forms` | each form fitted on its own, with the coefficients and the error per fold of the cross validation |
+| `consumption.fit_quality` | bias, mean absolute and root mean square residual, also by speed, temperature and trip length |
+| `consumption.trips` | one row per trip of the last year: inputs, features, used or why not, robust weight, the model's figure, the residual, the fold |
+| `consumption.start_energy`, `.rain`, `.recent` | the samples behind the start energy, the rain residuals per grade before the cut, the trips behind the figure of the last hours |
+| `consumption.served_to_the_app` | exactly what `/energy-model` serves now |
+| `capacity` | the capacity points with their source, the trend per battery, energy per percent by level band, charging efficiency |
+| `level_display` | the display-against-bus level model with its learning points |
+| `charging` | the profile over all charges, the newest 60 DC charges one by one (per percent of level: power, battery temperature, current, voltage, seconds), the planner's built-in curve |
+| `plans` | what the route planner said for the last 30 plans (levels, minutes, speeds – not where) |
+
+The build reads the trip table and InfluxDB and can take a while on the first call; the answer is kept for ten
+minutes. A part that fails says so (`{"error": ...}`) and leaves the rest.
 
 ## Modules
 

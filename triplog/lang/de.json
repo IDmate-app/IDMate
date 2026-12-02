@@ -1735,6 +1735,8 @@
   "mdl_title": "Verbrauchsmodell",
   "mdl_desc": "Wie weit das Modell je Fahrzeug gelernt hat, was es sagt und worauf es beruht. Daraus rechnen Reichweite, Umkreis-Karte und die Lese-API. Die Abschnitte öffnen sich per Klick.",
   "mdl_export": "Lerndaten herunterladen (JSON)",
+  "mdl_data": "Modelldaten (zum Nachrechnen)",
+  "mdl_data_hint": "Alles, worauf die gelernten Modelle beruhen: jede Fahrt mit Vorhersage und Abweichung, Güte der Anpassung, Kapazität, Ladekurven. Ohne Orte, Adressen und Kennzeichen.",
   "mdl_no_vehicle": "Kein Fahrzeug mit Fahrtdaten.",
   "mdl_loading": "Wird geladen …",
   "mdl_error": "Konnte nicht geladen werden.",

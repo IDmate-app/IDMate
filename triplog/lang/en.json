@@ -1735,6 +1735,8 @@
   "mdl_title": "Consumption model",
   "mdl_desc": "How far the model of each vehicle has learned, what it says and what it rests on. Range, range map and the read API are computed with it. Click a section to open it.",
   "mdl_export": "Download learning data (JSON)",
+  "mdl_data": "Model data (for analysis)",
+  "mdl_data_hint": "Everything the learned models rest on: each trip with the model's figure and how far it is off, the fit's quality, capacity, charging curves. No positions, addresses or plate.",
   "mdl_no_vehicle": "No vehicle with trip data.",
   "mdl_loading": "Loading …",
   "mdl_error": "Could not be loaded.",

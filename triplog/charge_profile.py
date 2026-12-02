@@ -298,18 +298,88 @@ def fetch_rows(device, windows, client=None):
     return out
 
 
-def profile_for(db, device, plate, kind):
-    """Cached profile of one vehicle (30 min, or until a new charge is known)."""
+SESSION_GAP_KWH_S = 60.0      # between two rows further apart no energy is counted (the stick was silent)
+
+
+def session_table(rows, kind, limit):
+    """The newest [limit] charges of a kind one by one (model data, AARE-Mate-System L-128): a list of them and, per
+    whole percent of level, what each did - the raw matter a charging curve by level and battery temperature can be
+    read from. Times UTC to the minute."""
+    chosen = [s for s in split_sessions(rows) if session_type(s) == kind][-limit:]
+    head, curve = [], []
+    for n, s in enumerate(chosen):
+        t0, t1 = s[0]["_time"], s[-1]["_time"]
+        socs = [v for v in (_value(r, "s") for r in s) if v is not None and 0 <= v <= 100]
+        temps = [v for v in (_value(r, "bt") for r in s) if v is not None]
+        kwh, peak, acc = 0.0, 0.0, {}
+        for a, b in zip(s, s[1:]):
+            dt = (b["_time"] - a["_time"]).total_seconds()
+            p = _value(a, "p")
+            if p is None or dt <= 0 or dt > SESSION_GAP_KWH_S:
+                continue
+            kwh += p * dt / 3600.0
+            peak = max(peak, p)
+            level = _value(a, "s")
+            if level is None or level < 0 or level > 100:
+                continue
+            slot = acc.setdefault(int(level), {"s": 0.0, "p": 0.0, "bt": [], "i": [], "u": []})
+            slot["s"] += dt
+            slot["p"] += p * dt
+            for m in ("bt", "i", "u"):
+                v = _value(a, m)
+                if v is not None:
+                    slot[m].append(v)
+        start = t0.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+        head.append([n, start, round((t1 - t0).total_seconds() / 60.0, 1), socs[0] if socs else None, socs[-1] if socs else None,
+                     round(kwh, 2), round(peak, 1), round(temps[0], 1) if temps else None, round(temps[-1], 1) if temps else None])
+        mean = lambda vs: round(sum(vs) / len(vs), 1) if vs else None
+        for level in sorted(acc):
+            slot = acc[level]
+            if slot["s"] <= 0:
+                continue
+            curve.append([n, level, round(slot["p"] / slot["s"], 1), mean(slot["bt"]), mean(slot["i"]), mean(slot["u"]), round(slot["s"])])
+    return {
+        "list": {"columns": ["charge", "start_utc", "min", "level_from_pct", "level_to_pct", "kwh", "max_kw", "batt_c_start", "batt_c_end"],
+                 "rows": head},
+        "by_level": {"columns": ["charge", "level_pct", "kw", "batt_c", "current_a", "voltage_v", "s"], "rows": curve},
+        "note": "kw: mean power into the battery while the level stood at that percent (time-weighted), s: seconds spent there; "
+                "kwh: power summed over time (rows more than a minute apart are not counted). The charger's own power is not "
+                "known here: a flat stretch below the car's curve can be the charger's limit.",
+    }
+
+
+def _built(db, device, plate):
+    """Both profiles and the DC charges one by one from one pass over the rows (cached 30 min, or until a new
+    charge is known) - the rows themselves are not kept."""
     windows = charge_windows(db, device, plate)
     sig = (len(windows), windows[-1][1].isoformat() if windows else "")
-    key = (device, kind)
     with _cache_lock:
-        hit = _cache.get(key)
+        hit = _cache.get(device)
         if hit and hit[1] == sig and time.time() - hit[0] < CACHE_TTL_S:
             return hit[2]
     rows = fetch_rows(device, windows) if windows else []
-    result = build_profile(rows, kind)
-    result["windows"] = len(windows)
+    result = {"sessions_dc": session_table(rows, "dc", SESSIONS_MAX)}
+    for kind in ("dc", "ac"):
+        result[kind] = build_profile(rows, kind)
+        result[kind]["windows"] = len(windows)
     with _cache_lock:
-        _cache[key] = (time.time(), sig, result)
+        _cache[device] = (time.time(), sig, result)
     return result
+
+
+SESSIONS_MAX = 60
+
+
+def profile_for(db, device, plate, kind):
+    """Cached profile of one vehicle (30 min, or until a new charge is known)."""
+    return _built(db, device, plate)[kind]
+
+
+def sessions_for(db, device, plate, kind="dc", limit=SESSIONS_MAX):
+    """The newest DC charges one by one ([session_table]), from the same pass as the profile."""
+    table = _built(db, device, plate)["sessions_dc"]
+    if limit >= SESSIONS_MAX or kind != "dc":
+        return table
+    keep = {r[0] for r in table["list"]["rows"][-limit:]}
+    return {**table, "list": {**table["list"], "rows": [r for r in table["list"]["rows"] if r[0] in keep]},
+            "by_level": {**table["by_level"], "rows": [r for r in table["by_level"]["rows"] if r[0] in keep]}}

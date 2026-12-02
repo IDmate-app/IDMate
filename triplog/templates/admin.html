@@ -1086,6 +1086,7 @@
     <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.6rem">
       <select id="mdlVehicle" data-onchange="loadModelView" style="background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.3rem 0.4rem;color:var(--text-1);font-size:0.82rem"></select>
       <a id="mdlExport" class="btn-sm" href="#" download>{{ t.mdl_export }}</a>
+      <a id="mdlData" class="btn-sm" href="#" download title="{{ t.mdl_data_hint }}">{{ t.mdl_data }}</a>
     </div>
     <div id="mdlBody" class="mdl"></div>
 
@@ -1189,6 +1190,7 @@
       const id = document.getElementById('mdlVehicle').value, body = document.getElementById('mdlBody');
       if (!id) return;
       document.getElementById('mdlExport').href = '/api/bms-learn/export?vehicle=' + id;
+      document.getElementById('mdlData').href = '/api/model-data?vehicle=' + id;
       body.textContent = MDL_T.loading;
       let d;
       try { d = await (await fetch('/api/admin/consumption-model/' + id)).json(); } catch (e) { body.textContent = MDL_T.error; return; }

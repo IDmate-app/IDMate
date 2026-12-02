@@ -479,6 +479,30 @@ def bms_export():
                     headers={"Content-Disposition": 'attachment; filename="%s"' % name})
 
 
+@bms_bp.route("/api/model-data")
+def model_data_download():
+    """The model data for analysis (AARE-Mate-System L-128, model_data.py): everything the learned models rest on,
+    each trip with what the model says for it and how far it is off, as one JSON file. The active vehicle; an admin
+    may name another (?vehicle=id). No positions, addresses, plate or device name."""
+    import model_data
+    from flask_login import current_user
+    db = get_db()
+    try:
+        v = active_vehicle(db)
+        vid = request.args.get("vehicle", type=int)
+        if vid and current_user.is_authenticated and current_user.is_admin:
+            row = db.execute("SELECT id FROM vehicles WHERE id = ?", (vid,)).fetchone()
+            v = dict(row) if row else None
+        data = model_data.build(db, v["id"]) if v else None
+        if data is None:
+            return jsonify({"error": _t()["err_not_found"]}), 404
+    finally:
+        db.close()
+    name = "idmate-modelldaten-%s-%s.json" % (v["id"], datetime.now().strftime("%Y-%m-%d"))
+    return Response(model_data.dumps(data), mimetype="application/json",
+                    headers={"Content-Disposition": 'attachment; filename="%s"' % name})
+
+
 # ── Admin → Interfaces: the consumption model per vehicle ────────────────────
 
 MODEL_VIEW_SPEEDS = list(range(30, 161, 10))

@@ -19,7 +19,9 @@ trip went (GET /trips/<id>/route, L-013), which only InfluxDB holds. It writes i
 the vehicle, purpose, partner, occasion and note of a trip in the logbook
 (L-012, POST /trips/<id>; the server's own logbook stays as it is); that the
 car took a route plan over (POST /route-plan/<id>/taken); and the app's own
-places for the route tab (POST /places, L-018).
+places for the route tab (POST /places, L-018). A second exception to
+"serves what it has": the model data for analysis (GET /model-data), built
+from the trips and InfluxDB when asked.
 """
 
 import base64
@@ -33,7 +35,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from flask import Blueprint, abort, jsonify, redirect, request, session, url_for
+from flask import Blueprint, Response, abort, jsonify, redirect, request, session, url_for
 from flask_login import login_user
 
 import bms_learn as bl
@@ -281,6 +283,7 @@ def capabilities():
         "logbook": {"list": 0, "edit": bool(v["logbook_edit"])},
         "route_plan": {"list": 0},
         "places": {"send": 0},
+        "model_data": {"get": 0},
     }))
 
 
@@ -635,6 +638,23 @@ def energy_model():
     finally:
         db.close()
     return jsonify(_telegram(v["device"], "energy_model", data))
+
+
+@readapi_bp.route("/model-data")
+def model_data_():
+    """The model data for analysis (AARE-Mate-System L-128, model_data.py): everything the vehicle's learned models
+    rest on, to be recomputed - the display app puts it into the file it saves from its vehicle page. Built from the
+    trip table and InfluxDB, so it can take a while; the same answer for ten minutes."""
+    import model_data
+    db = get_db()
+    v = _vehicle_for_request(db)
+    try:
+        data = model_data.build(db, v["id"])
+    finally:
+        db.close()
+    if data is None:
+        abort(404)
+    return Response(model_data.dumps(_telegram(v["device"], "model_data", data)), mimetype="application/json")
 
 
 @readapi_bp.route("/route-plan")
