@@ -27,7 +27,8 @@ def trips(n, truth, seed=1, noise=0.05, outliers=0, start=0.0):
                           (r.uniform(80, 300), r.uniform(90, 120))])
         stood = r.choice([0.3, 1, 4, 9, 14, 40])
         cold = max(0, 15 - temp)
-        cons = truth["a"] + truth["b"] * (v / 100) ** 2 + truth.get("c", 0) * cold + truth.get("p", 0) * cold * 100 / v \
+        # the drag in the air of the trip's temperature (L-020): b holds for 20 °C
+        cons = truth["a"] + truth["b"] * (v / 100) ** 2 * bl.air(temp) + truth.get("c", 0) * cold + truth.get("p", 0) * cold * 100 / v \
             + start * (1 - math.exp(-stood / 2)) * 100 / km
         cons *= (1 + r.gauss(0, noise)) * (1.9 if i < outliers else 1)
         out.append({"km": km, "v": v, "temp": temp, "stood_h": stood, "kwh": cons * km / 100,
@@ -46,10 +47,29 @@ def test_heating_as_power_has_to_earn_its_place():
     m = bl.speed_model(trips(400, HOUR, noise=0.02))
     assert m["form"] == "hour" and m["c"] == 0 and abs(m["p"] - 0.25) < 0.03
     assert m["cv"]["hour"] <= m["cv"]["km"] * (1 - bl.CV_GAIN)
-    assert abs(bl.consumption(m, 25, 2) - (13 + 7.5 * 0.0625 + 0.25 * 13 * 4)) < 1.0
+    assert abs(bl.consumption(m, 25, 2) - (13 + 7.5 * 0.0625 * bl.air(2) + 0.25 * 13 * 4)) < 1.0
     # a truth in between, with the scatter of real trips: no clear winner, the simple form stays
     mixed = bl.speed_model(trips(300, {"a": 13.0, "b": 7.5, "c": 0.2, "p": 0.08}, noise=0.10))
     assert mixed["form"] == "km" and mixed["p"] == 0
+
+
+def test_the_drag_goes_with_the_airs_density():
+    """L-020 (02.12.2026: "die Temperaturen und die Dichte der Luft bei Temperatur X"): cold air is denser - the
+    drag term counts it, in the fit and in what the model says."""
+    assert bl.air(20) == 1.0 and bl.air(None) == 1.0
+    assert abs(bl.air(0) - 293.15 / 273.15) < 1e-12 and abs(bl.air(0) - 1.0732) < 1e-4 and bl.air(30) < 1.0
+    m = bl.speed_model(trips(400, KM, noise=0.02))
+    assert m["air"] is True and abs(m["b"] - 7.5) < 0.4 and abs(m["c"] - 0.3) < 0.03
+    # warmer than 15 °C nothing but the air changes: at 110 km/h 30 °C costs less than 20 °C, by the drag's 3.3 %
+    warm, hot = bl.consumption(m, 110, 20), bl.consumption(m, 110, 30)
+    assert abs((warm - hot) - m["b"] * 1.21 * (1 - bl.air(30))) < 1e-9 and 0.2 < warm - hot < 0.4
+    # a head wind blows in the same air
+    still, wind = bl.consumption(m, 110, 0), bl.consumption(m, 110, 0, v_air=130)
+    assert abs((wind - still) - m["b"] * (1.69 - 1.21) * bl.air(0)) < 1e-9
+    # trips without a temperature: no density in the fit and none in what it says
+    flat = bl.speed_model([{**t, "temp": None} for t in trips(400, {"a": 13.0, "b": 7.5}, noise=0.02)])
+    assert flat["form"] == "flat" and flat["air"] is False
+    assert bl.consumption(flat, 110, 0) == bl.consumption(flat, 110, 30)
 
 
 def test_the_start_after_standing_is_measured_on_short_trips():

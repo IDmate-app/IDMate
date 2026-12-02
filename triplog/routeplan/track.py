@@ -130,9 +130,11 @@ def piece_wh(kmh, metres, climb_m, head_ms, celsius, rain_kwh100_, car, parts=No
     drive = memo.trip_w(kmh) * sec / 3600.0
     lift = car.mass_kg * 9.81 * climb_m / 3600.0
     climb = lift / car.efficiency if climb_m >= 0 else lift * REGEN
+    # L-020: the air of the piece's temperature - denser when cold - for the head wind and for the drag itself
+    air = car.outside_celsius if celsius is None else celsius
     # without wind its term is nought
-    wind = energy.wind_w(kmh, head_ms, car) * sec / 3600.0 if head_ms != 0.0 else 0.0
-    climate = memo.climate_delta_w(celsius) * sec / 3600.0 if celsius is not None else 0.0
+    wind = energy.wind_w(kmh, head_ms, car, air) * sec / 3600.0 if head_ms != 0.0 else 0.0
+    climate = ((memo.climate_delta_w(celsius) if celsius is not None else 0.0) + energy.air_delta_w(kmh, air, car)) * sec / 3600.0
     rain = rain_kwh100_ * metres / 100.0
     if parts is not None:
         parts.drive += drive

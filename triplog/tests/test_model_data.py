@@ -63,7 +63,9 @@ def test_every_figure_of_the_fit_can_be_recomputed_from_the_file(app_module, db,
             # the model's figure from the formula, the coefficients and the constants in the file - nothing else
             cold = max(0.0, k["COLD_C"] - t["temp_c"])
             assert cold == t["cold_k"]
-            pred = m["a"] + m["b"] * (t["kmh"] / 100) ** 2 + m["c"] * cold + m["p"] * cold * 100 / max(t["kmh"], k["HEAT_V_MIN"]) \
+            air = (273.15 + k["AIR_REF_C"]) / (273.15 + t["temp_c"]) if m["air"] else 1.0
+            assert abs(air - t["air"]) < 1e-4
+            pred = m["a"] + m["b"] * (t["kmh"] / 100) ** 2 * air + m["c"] * cold + m["p"] * cold * 100 / max(t["kmh"], k["HEAT_V_MIN"]) \
                 + m["e_start"] * t["start_w"] * 100 / t["km"]
             assert abs(pred - t["pred_kwh100"]) < 0.05, t
             assert abs(t["kwh100"] - t["pred_kwh100"] - t["resid_kwh100"]) < 0.02

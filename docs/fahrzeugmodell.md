@@ -218,6 +218,7 @@ auf widersprüchlichen Zielwerten lernt die Widersprüche mit.
   `trips.rain_mmh`, `rain_level`). Beim ersten Lauf werden einmalig alle Fahrten
   der letzten `RAIN_BACKFILL_DAYS` Tage (Standard 365) nachgetragen; jede Fahrt
   wird nur einmal abgefragt (`trips.rain_checked`), danach nur noch neue.
+- Luftdichte (L-020, 1.2.366): Der Luftwiderstand im Verbrauchsmodell (`b`) gilt für Luft von 20 °C und wird mit der Dichte bei der Außentemperatur der Fahrt gerechnet (`bms_learn.air()`: 293,15 ÷ (273,15 + T); bei 0 °C 7 % mehr, bei 30 °C 3 % weniger) – beim Anpassen, in der ausgelieferten Kurve, bei Gegenwind in der Reichweite und im Routenplaner je Abschnitt (`routeplan.energy.air_delta_w`). Luftdruck nach Höhe und Wetter zählt nicht. An 513 echten Fahrten bleibt der Fehler gleich (2,10 kWh/100 km); bei Autobahntempo ändert sich die Vorhersage um 0,2 bis 0,4 kWh/100 km.
 - `bms_learn.rain_effect()`: Mehrverbrauch je Stufe = km-gewichteter Mittelwert,
   wie weit die Fahrten dieser Stufe über dem Modell liegen, minus derselbe Wert
   der trockenen Fahrten. Eine Stufe zählt ab 8 Fahrten und 150 km. Ergebnis im

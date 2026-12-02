@@ -115,7 +115,7 @@ know are left out; while the car has fewer than 20 usable trips there is no `con
 
 | Field | Unit | Meaning |
 |---|---|---|
-| `consumption` | list of `{"v": km/h, "kwh100": kWh/100 km}` | consumption of the warm car by speed, 30 to 160 km/h in steps of 10, at `t_ext`, heating included |
+| `consumption` | list of `{"v": km/h, "kwh100": kWh/100 km}` | consumption of the warm car by speed, 30 to 160 km/h in steps of 10, at `t_ext`: heating included, and the drag in the air's density at that temperature (cold air is denser: at 0 °C 7 % more drag than at 20 °C) |
 | `t_ext` | °C | outside temperature `consumption` holds for: the car's sensor on the road; standing, the forecast at the car's place |
 | `capacity` | kWh | usable battery capacity as IDmate learned it from the charges |
 | `start` | kWh | energy of one start after standing long (measured on short trips) |

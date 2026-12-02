@@ -75,9 +75,10 @@ ABOUT = {
         "privacy": "no positions, addresses, names, plate or tokens",
     },
     "consumption_model": {
-        "formula": "kwh100 = a + b*(kmh/100)^2 + c*cold_k + p*cold_k*100/max(kmh, HEAT_V_MIN), plus once per trip "
+        "formula": "kwh100 = a + b*(kmh/100)^2*air + c*cold_k + p*cold_k*100/max(kmh, HEAT_V_MIN), plus once per trip "
                    "e_start*start_w kWh; cold_k = max(0, COLD_C - temp_c); start_w = 1 - exp(-stood_h/COOL_H) "
-                   "(1 when the standing time is unknown)",
+                   "(1 when the standing time is unknown); air = (273.15 + AIR_REF_C)/(273.15 + temp_c) when model.air "
+                   "is true (the air's density against that at AIR_REF_C: the drag goes with it), else 1",
         "forms": "'km': c is fitted, p = 0 (cold costs per km); 'hour': p is fitted, c = 0 (cold costs per hour, so more "
                  "per km when slow); 'flat': neither (too few trips with a temperature)",
         "fit": "one point per trip of the last 365 days with 25 <= kmh <= 125, 5 <= kwh100 <= 60 and km >= MIN_CONS_KM; "
@@ -95,6 +96,7 @@ ABOUT = {
     },
     "not_learned": [
         "wind: no wind is stored per trip; the range applies head wind physically through b (all of b taken as air drag)",
+        "air pressure: the air's density is counted by temperature only - not by height or the weather's pressure",
         "height: climbs and descents are not in the model",
         "charging power: nothing is fitted. charging.profile is a description of the charges seen, "
         "charging.built_in_dc_curve is the fixed curve the route planner uses",
@@ -128,7 +130,7 @@ ABOUT = {
 
 
 def _constants():
-    names = ("FIT_MIN_TRIPS", "FIT_MIN_KM", "FIT_MIN_FAST_KM", "COLD_C", "COOL_H", "HEAT_V_MIN", "FORMS", "CV_FOLDS", "CV_GAIN",
+    names = ("FIT_MIN_TRIPS", "FIT_MIN_KM", "FIT_MIN_FAST_KM", "COLD_C", "AIR_REF_C", "COOL_H", "HEAT_V_MIN", "FORMS", "CV_FOLDS", "CV_GAIN",
              "START_KM", "START_STOOD_H", "START_V_MIN", "START_MIN_TRIPS", "HUBER_K", "HUBER_ROUNDS", "RAIN_MIN_TRIPS",
              "RAIN_MIN_KM", "RAIN_MAX_EXTRA", "CRUISE_KMH", "CRUISE_AVG_KMH", "DRIVE_MIN_KM", "FRESH_TRIP_KM")
     out = {n: (list(getattr(bl, n)) if isinstance(getattr(bl, n), tuple) else getattr(bl, n)) for n in names if hasattr(bl, n)}
@@ -216,7 +218,7 @@ def _consumption(db, v, now):
     sigma = 1.4826 * (fm.mad(res_used) or 0) if res_used else 0
     excluded = {"no energy or distance": total - len(trips)}
     cols = ("n", "start_utc", "min", "km", "kwh", "kwh100", "kmh", "temp_c", "temp_src", "stood_h", "rain_grade",
-            "soc_start_pct", "soc_end_pct", "batt_c_start", "cabin_c_start", "hvac_kw", "cold_k", "start_w", "used", "why_not",
+            "soc_start_pct", "soc_end_pct", "batt_c_start", "cabin_c_start", "hvac_kw", "cold_k", "air", "start_w", "used", "why_not",
             "weight", "pred_kwh100", "resid_kwh100", "fold", "start_sample", "start_extra_kwh")
     rows, quality, starts = [], [], []
     for n, t in enumerate(trips):
@@ -247,7 +249,7 @@ def _consumption(db, v, now):
         rows.append([n, _utc_minute(t["start"]), _r(mins, 1), _r(t["km"], 2), _r(t["kwh"], 3), _r(t["cons"], 2), t.get("v"),
                      _r(t.get("temp"), 1), t.get("temp_src"), t.get("stood_h"), t.get("rain"), _r(t.get("soc_start"), 1), _r(t.get("soc_end"), 1),
                      t.get("bat_temp_start"), t.get("cabin_temp_start"), t.get("hvac_kw"), _r(bl.cold_k(t.get("temp")), 1),
-                     _r(bl.start_weight(t.get("stood_h")), 3), in_fit, None if in_fit else (why or ("no model yet" if not model else "not used")),
+                     _r(bl.air(t.get("temp")), 4), _r(bl.start_weight(t.get("stood_h")), 3), in_fit, None if in_fit else (why or ("no model yet" if not model else "not used")),
                      _r(weight, 3), _r(pred), _r(res), fold_of.get(id(t)) if with_temp else None, start_extra is not None, _r(start_extra, 3)])
     km_all = sum(q["km"] for q in quality)
     fit_quality = None

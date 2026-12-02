@@ -117,11 +117,36 @@ def idle_w(celsius, car):
     return BASE_W + climate_w(celsius)
 
 
-def wind_w(kmh, head_ms, car):
-    """Extra power in W for a head wind of [head_ms] (negative: from behind) at [kmh], from the ID.7's drag."""
+# The air the drag figures hold for: the standard air of 15 °C (1.225 kg/m3).
+STANDARD_AIR_C = 15.0
+
+
+def air_share(celsius):
+    """The air's density at [celsius] against the standard air (L-020, as Mate Navi counts it): the drag goes
+    with it. Air at one pressure: at 0 °C 5.5 % denser than at 15 °C, at 30 °C 5 % thinner."""
+    return (273.15 + STANDARD_AIR_C) / (273.15 + min(50.0, max(-40.0, celsius)))
+
+
+def drag_w(kmh, car):
+    """Power against the air alone at [kmh] in standard air, in W at the battery."""
+    v = kmh / 3.6
+    return 0.5 * AIR_DENSITY * DRAG_AREA * v * v * v / car.efficiency
+
+
+def air_delta_w(kmh, celsius, car):
+    """What the air's density at [celsius] changes against what trip_w counts, in W: IDmate's curve holds the
+    air of now, as it holds the heating of now; the physics the standard air. Negative in warmer air."""
+    counted = car.outside_celsius if car.curve is not None else STANDARD_AIR_C
+    return drag_w(kmh, car) * (air_share(celsius) / air_share(counted) - 1)
+
+
+def wind_w(kmh, head_ms, car, celsius=None):
+    """Extra power in W for a head wind of [head_ms] (negative: from behind) at [kmh], from the ID.7's drag,
+    in the air of [celsius] (the outside temperature of now when none is given)."""
     v = kmh / 3.6
     air = v + head_ms
-    return 0.5 * AIR_DENSITY * DRAG_AREA * (air * abs(air) - v * v) * v / car.efficiency
+    share = air_share(car.outside_celsius if celsius is None else celsius)
+    return 0.5 * AIR_DENSITY * share * DRAG_AREA * (air * abs(air) - v * v) * v / car.efficiency
 
 
 # heating and cooling in W by the outside temperature

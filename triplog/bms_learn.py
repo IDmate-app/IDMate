@@ -387,6 +387,17 @@ def cold_k(temp):
     return max(0.0, COLD_C - temp) if temp is not None else 0.0
 
 
+AIR_REF_C = 20.0               # the drag term b holds for air of this temperature
+
+
+def air(temp):
+    """The air's density at an outside temperature against that at AIR_REF_C (L-020: "die Temperaturen und
+    die Dichte der Luft bei Temperatur X"): the drag goes with it. Air at one pressure - at 0 °C 7 % denser
+    than at 20 °C, at 30 °C 3 % thinner; height and the weather's pressure are not counted. 1 without a
+    temperature."""
+    return (273.15 + AIR_REF_C) / (273.15 + max(-40.0, min(50.0, temp))) if temp is not None else 1.0
+
+
 def start_weight(stood_h):
     """0 (just driven, still warm) … 1 (stood long, as cold as outside)."""
     return 1.0 if stood_h is None else 1.0 - math.exp(-max(0.0, stood_h) / COOL_H)
@@ -419,7 +430,7 @@ def _fit_speed(rows, ys, ws):
 
 def _features(t, form):
     cold = cold_k(t["temp"])
-    return [1.0, (t["v"] / 100) ** 2, cold if form == "km" else cold * 100.0 / max(t["v"], HEAT_V_MIN)]
+    return [1.0, (t["v"] / 100) ** 2 * air(t["temp"]), cold if form == "km" else cold * 100.0 / max(t["v"], HEAT_V_MIN)]
 
 
 def _fit_form(trips, form, e_start=0.0):
@@ -430,7 +441,7 @@ def _fit_form(trips, form, e_start=0.0):
     x = _fit_speed([_features(t, form) for t in trips], ys, [t["km"] for t in trips])
     if not x or x[1] <= 0 or x[2] < 0:
         return None
-    return {"a": x[0], "b": x[1], "c": x[2] if form == "km" else 0.0, "p": x[2] if form == "hour" else 0.0}
+    return {"a": x[0], "b": x[1], "c": x[2] if form == "km" else 0.0, "p": x[2] if form == "hour" else 0.0, "air": True}
 
 
 def trip_prediction(model, t):
@@ -551,6 +562,8 @@ def speed_model(trips):
             m = m2
             e, n_start = _start_energy(trips, m, used is warm)
     out = {"a": round(m["a"], 3), "b": round(m["b"], 3), "c": round(m["c"], 4), "p": round(m["p"], 4),
+           # the drag term counts the air's density at the trip's temperature (not without temperatures: form flat)
+           "air": bool(m.get("air")),
            "e_start": round(e, 2), "start_n": n_start, "form": form,
            "n": len(used), "km": round(sum(t["km"] for t in used)), "temp": used is warm,
            "cv": {f: round(v, 2) for f, v in cv.items()}}
@@ -569,7 +582,8 @@ def consumption(model, v, temp, v_air=None):
     air speed for the drag (head wind), v stays the speed over ground."""
     cold = cold_k(temp)
     va = v if v_air is None else max(0.0, v_air)
-    return model["a"] + model["b"] * (va / 100) ** 2 + model.get("c", 0.0) * cold \
+    dense = air(temp) if model.get("air") else 1.0
+    return model["a"] + model["b"] * (va / 100) ** 2 * dense + model.get("c", 0.0) * cold \
         + model.get("p", 0.0) * cold * 100.0 / max(v, HEAT_V_MIN)
 
 

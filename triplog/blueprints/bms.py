@@ -443,8 +443,9 @@ def bms_export():
             "idmate": config.VERSION,
             "exported_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "about": {
-                "speed_model": "kWh/100 km = a + b*(v/100)^2 + c*cold + p*cold*100/v, plus e_start*w kWh once per "
+                "speed_model": "kWh/100 km = a + b*(v/100)^2*air + c*cold + p*cold*100/v, plus e_start*w kWh once per "
                                "trip; cold = max(0, 15 - outside C), w = 1 - exp(-stood_h/2); v = trip average km/h; "
+                               "air = 293.15/(273.15 + outside C) when speed_model.air is true (the air's density against 20 C), else 1; "
                                "e_start = median of what start_n short trips after standing used beyond the model",
                 "cv": "error of each form on trips left out of the fit, kWh/100 km (lower is better); form 'hour' "
                       "(p) is only taken when it is clearly better than 'km' (c)",

@@ -77,6 +77,21 @@ def test_wind():
     assert energy.wind_w(120.0, 8.0, CAR) == pytest.approx(7_844.0, abs=1.0)
     assert energy.wind_w(120.0, -8.0, CAR) < 0
     assert energy.wind_w(120.0, 0.0, CAR) == 0.0
+    # L-020: the wind blows in the air of the piece's temperature - denser when cold
+    assert energy.wind_w(120.0, 8.0, CAR, -5.0) / energy.wind_w(120.0, 8.0, CAR, 25.0) == pytest.approx(energy.air_share(-5.0) / energy.air_share(25.0))
+
+
+def test_the_drag_goes_with_the_airs_density():
+    """L-020, as Mate Navi counts it (AARE-Mate-Navi L-066): IDmate's curve holds the air of now, only the
+    difference along the way counts; the physics counts the air of today against the standard air."""
+    assert energy.air_share(15.0) == 1.0 and energy.air_share(0.0) == pytest.approx(288.15 / 273.15)
+    served = energy.Car(capacity_wh=86_000, soc_percent=60.0, outside_celsius=15.0, curve=[(30.0, 14.0), (130.0, 23.0)])
+    assert energy.air_delta_w(130.0, 15.0, served) == 0.0
+    assert energy.air_delta_w(130.0, 5.0, served) == pytest.approx(energy.drag_w(130.0, served) * (288.15 / 278.15 - 1))
+    assert energy.air_delta_w(130.0, 5.0, served) / 130.0 / 10.0 == pytest.approx(0.5, abs=0.1)        # kWh/100 km
+    assert energy.air_delta_w(130.0, 25.0, served) < 0
+    plain = energy.Car(capacity_wh=86_000, soc_percent=60.0, outside_celsius=0.0)
+    assert energy.air_delta_w(130.0, 0.0, plain) == pytest.approx(energy.drag_w(130.0, plain) * (288.15 / 273.15 - 1))
 
 
 def test_dc_curve_and_charging_times():
