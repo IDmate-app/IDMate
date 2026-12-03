@@ -123,6 +123,13 @@ app = Flask(__name__)
 # raise it accordingly for multi-stage proxies.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
+# What the production server (waitress) is started with. Waitress 3 drops every
+# X-Forwarded-* header on its own unless a trusted proxy is named
+# (clear_untrusted_proxy_headers defaults to True) -- before ProxyFix above gets
+# to read them. Behind a reverse proxy the app then saw http and passkeys failed
+# on the origin check. ProxyFix alone decides what of these headers counts.
+SERVE_OPTIONS = {"threads": 16, "_quiet": True, "clear_untrusted_proxy_headers": False}
+
 _LOCAL_TZ = detector.LOCAL_TZ
 
 
@@ -7300,4 +7307,4 @@ if __name__ == "__main__":
         # threads raised 8 -> 16: SSE streams are capped (_SSE_MAX_CLIENTS) but
         # still each park a worker for their lifetime; the extra headroom keeps
         # regular requests responsive alongside the allowed long-lived streams.
-        serve(app, host=host, port=port, threads=16, _quiet=True)
+        serve(app, host=host, port=port, **SERVE_OPTIONS)

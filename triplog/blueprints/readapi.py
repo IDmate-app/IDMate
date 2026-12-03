@@ -759,7 +759,9 @@ def _own_url():
     """The address this admin page is open at. Behind a reverse proxy that
     does not pass the protocol on (X-Forwarded-Proto), the server sees http
     for an https page; the browser knows better, so its Origin / Referer
-    decides when it names this very host."""
+    decides when it names this very host. (Up to 1.2.368 the server itself
+    dropped that header, see SERVE_OPTIONS in app.py; a proxy that leaves it
+    out still needs this.)"""
     for header in ("Origin", "Referer"):
         u = urlsplit(request.headers.get(header) or "")
         if u.scheme in ("http", "https") and u.netloc == request.host:
