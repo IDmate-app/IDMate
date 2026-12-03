@@ -94,6 +94,12 @@ def test_every_figure_of_the_fit_can_be_recomputed_from_the_file(app_module, db,
         assert [p["level_pct"] for p in curve][:3] == [20, 21, 22] and all(p["kw"] == 150.0 for p in curve) and curve[0]["s"] == 60
         assert curve[0]["batt_c"] < curve[-1]["batt_c"]
         assert x["charging"]["built_in_dc_curve"]["rows"][3] == [20.0, 196.0] and x["charging"]["profile_dc"]["charges"] == 1
+        # what the charge itself teaches: its curve by level, and the share by battery temperature (here all of it, warm)
+        learned = ch["learned"]
+        lc = [dict(zip(learned["curve"]["columns"], r)) for r in learned["curve"]["rows"]]
+        assert lc[0]["level_pct"] == 20 and all(p["kw"] == 150.0 and p["kw_highest"] == 150.0 and p["charges"] == 1 for p in lc)
+        ls = [dict(zip(learned["share_by_battery_temp"]["columns"], r)) for r in learned["share_by_battery_temp"]["rows"]]
+        assert ls[0]["batt_from_c"] == 24 and all(p["share_highest"] == 1.0 for p in ls)
         # every charge of the year, also those the stick sent no rows for (I-004) - without where and what it cost
         book = x["charging"]["book"]
         rows = [dict(zip(book["charges"]["columns"], r)) for r in book["charges"]["rows"]]
@@ -133,6 +139,27 @@ def test_the_app_gets_it_with_the_vehicles_token(app_module, db, monkeypatch):
     finally:
         app_module._login_attempts.clear()
         bms._model_cache.clear(); model_data._cache.clear(); charge_profile._cache.clear()
+
+
+def test_the_share_by_temperature_is_learned_from_every_charge():
+    """AARE-Mate-Navi L-067 (03.12.2026: "im Idealfall lädt er ja immer temperiert ... er muss aber den Vorteil erkennen"):
+    no cold charge is needed - each charge begins at some temperature, and what it took there against the warm curve
+    is its share; a charger that held a charge back shows less and does not lower it."""
+    import charge_profile
+
+    def charge(day, start_c, kw_of, minutes=20):
+        t0 = datetime(2026, 12, day, 10, 0, tzinfo=timezone.utc)
+        return [{"_time": t0 + timedelta(seconds=10 * k), "p": -kw_of(start_c + k / 12.0), "i": -300.0, "u": 400.0, "bt": start_c + k / 12.0,
+                 "s": 15.0 + k / 4.0, "c": 1, "dc": 1, "v": 0.0} for k in range(minutes * 6 + 1)]
+    warm = charge(1, 28.0, lambda c: 190.0)                        # warm: the full curve
+    tempered = charge(2, 16.0, lambda c: 190.0 * min(1.0, 0.8 + (c - 16.0) * 0.05))      # warmed to 16 °C: 0.8, rising to all of it at 20 °C
+    held = charge(3, 16.0, lambda c: 100.0)                         # the same battery at a weak charger: tells nothing
+    t = charge_profile.session_table(warm + tempered + held, "dc", 60)["learned"]
+    share = {r[0]: r for r in t["share_by_battery_temp"]["rows"]}
+    assert abs(share[16][2] - 0.85) < 0.06 and share[16][3] == 2 and share[16][4] == 1     # two charges there, one near the highest
+    assert share[20][2] > 0.97 and share[28][2] == 1.0
+    curve = {r[0]: r for r in t["curve"]["rows"]}
+    assert curve[30][1] == 190.0 and curve[30][2] == 190.0
 
 
 def test_fragments_and_rows_without_a_power_field(monkeypatch):

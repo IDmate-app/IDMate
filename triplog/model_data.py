@@ -123,7 +123,8 @@ ABOUT = {
         {"id": "C7", "question": "Does the real charging power follow the built-in curve; where not, is it the charger, "
                                  "the level or the battery temperature?",
          "use": "charging.charges (per percent: kw, batt_c; only charges the stick sent rows for) against "
-                "charging.built_in_dc_curve; charging.book for every charge of the year (energy, levels, mean power)"},
+                "charging.built_in_dc_curve; charging.charges.learned: the curve and the share by battery temperature as "
+                "these charges show them; charging.book for every charge of the year (energy, levels, mean power)"},
         {"id": "C8", "question": "Which trips were left out, and should they be?", "use": "consumption.excluded; trips with used = false"},
     ],
 }

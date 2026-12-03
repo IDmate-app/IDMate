@@ -361,6 +361,7 @@ def session_table(rows, kind, limit):
             curve.append([n, level, round(slot["p"] / slot["s"], 1), mean(slot["bt"]), mean(slot["i"]), mean(slot["u"]), round(slot["s"])])
     return {
         "fragments_left_out": fragments,
+        "learned": learned(built),
         "list": {"columns": ["charge", "start_utc", "min", "level_from_pct", "level_to_pct", "kwh", "max_kw", "batt_c_start", "batt_c_end"],
                  "rows": head},
         "by_level": {"columns": ["charge", "level_pct", "kw", "batt_c", "current_a", "voltage_v", "s"], "rows": curve},
@@ -370,6 +371,80 @@ def session_table(rows, kind, limit):
                 "%d kWh with under %d %% gained) are left out and counted. The charger's own power is not known here: a flat stretch "
                 "below the car's curve can be the charger's limit." % (SESSION_MIN_MIN, SESSION_MIN_KWH, SESSION_MIN_GAIN_PCT),
     }
+
+
+# What the charges themselves teach (AARE-Mate-System E-062, AARE-Mate-Navi L-067): a battery counts as warm from here,
+# a row as not held back by its charger within this share of the highest power seen at its level.
+LEARN_WARM_C = 20.0
+LEARN_NEAR = 0.9
+LEARN_LEVEL_STEP = 5
+LEARN_TEMP_STEP = 2
+# The share by temperature is read where the car's own curve is flat and high: there the charger shows least.
+LEARN_SHARE_LEVELS = (10, 60)
+
+
+def learned(built):
+    """The charging curve and its share by battery temperature as the car's own charges show them - from every
+    charge, warm or not: a car that is always warmed before charging brings few cold charges, but each of its charges
+    begins at some temperature (L-067). [built]: the charges of session_table.
+    curve: per LEARN_LEVEL_STEP % the middle of the rows with a warm battery that lie near the highest power seen at
+    their level (not held back by the charger), and that highest. share: per LEARN_TEMP_STEP K of battery temperature
+    the highest share of that curve any charge reached - a lower bound of what the battery takes there, exact once a
+    charger strong enough was used at that temperature."""
+    rows = []                                   # (charge, level, kW, battery C)
+    for n, (_t0, _minutes, _socs, _temps, _kwh, _peak, acc) in enumerate(built):
+        for level, slot in acc.items():
+            if slot["s"] >= 10 and slot["bt"]:
+                rows.append((n, level, slot["p"] / slot["s"], sum(slot["bt"]) / len(slot["bt"])))
+    top = {}
+    for _n, level, kw, bt in rows:
+        if bt >= LEARN_WARM_C:
+            top[level] = max(top.get(level, 0.0), kw)
+    bands = {}
+    for n, level, kw, bt in rows:
+        if bt >= LEARN_WARM_C and level in top and kw >= LEARN_NEAR * top[level]:
+            b = LEARN_LEVEL_STEP * round(level / LEARN_LEVEL_STEP)
+            slot = bands.setdefault(b, {"kw": [], "charges": set(), "top": 0.0})
+            slot["kw"].append(kw)
+            slot["charges"].add(n)
+            slot["top"] = max(slot["top"], kw)
+    curve = [[b, round(_median(v["kw"]), 1), round(v["top"], 1), len(v["kw"]), len(v["charges"])] for b, v in sorted(bands.items())]
+    known = sorted(top)
+
+    def top_at(level):
+        """The highest warm power at a level, between the levels a warm charge passed (not every percent was seen warm)."""
+        if not known or level < known[0] or level > known[-1]:
+            return None
+        if level in top:
+            return top[level]
+        lo = max(k for k in known if k < level)
+        hi = min(k for k in known if k > level)
+        return top[lo] + (top[hi] - top[lo]) * (level - lo) / (hi - lo)
+    temps = {}
+    for n, level, kw, bt in rows:
+        ref = top_at(level) if LEARN_SHARE_LEVELS[0] <= level <= LEARN_SHARE_LEVELS[1] else None
+        if ref:
+            t = int(bt // LEARN_TEMP_STEP) * LEARN_TEMP_STEP
+            slot = temps.setdefault(t, {"best": 0.0, "by": {}})
+            share = min(1.0, kw / ref)
+            slot["by"][n] = max(slot["by"].get(n, 0.0), share)
+            slot["best"] = max(slot["best"], share)
+    share = [[t, t + LEARN_TEMP_STEP, round(v["best"], 3), len(v["by"]), sum(1 for x in v["by"].values() if x >= v["best"] - 0.05)]
+             for t, v in sorted(temps.items())]
+    return {
+        "curve": {"columns": ["level_pct", "kw", "kw_highest", "rows", "charges"], "rows": curve},
+        "share_by_battery_temp": {"columns": ["batt_from_c", "batt_to_c", "share_highest", "charges", "charges_near_it"], "rows": share},
+        "note": "curve: battery of %d C or warmer, rows within %d %% of the highest power seen at their level. share: power over "
+                "the highest seen at that level, between %d and %d %% of level; the highest any charge reached in the band - "
+                "a lower bound of what the battery takes at that temperature (a weak charger shows less). A battery that "
+                "begins cold reads warmer than its coldest cells: its share lags the reading." % (
+                    LEARN_WARM_C, round((1 - LEARN_NEAR) * 100), LEARN_SHARE_LEVELS[0], LEARN_SHARE_LEVELS[1]),
+    }
+
+
+def _median(vals):
+    v = sorted(vals)
+    return v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2.0
 
 
 def _built(db, device, plate):
