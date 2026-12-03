@@ -93,7 +93,7 @@ def test_every_figure_of_the_fit_can_be_recomputed_from_the_file(app_module, db,
         curve = [dict(zip(ch["by_level"]["columns"], row)) for row in ch["by_level"]["rows"]]
         assert [p["level_pct"] for p in curve][:3] == [20, 21, 22] and all(p["kw"] == 150.0 for p in curve) and curve[0]["s"] == 60
         assert curve[0]["batt_c"] < curve[-1]["batt_c"]
-        assert x["charging"]["built_in_dc_curve"]["rows"][3] == [20.0, 200.0] and x["charging"]["profile_dc"]["charges"] == 1
+        assert x["charging"]["built_in_dc_curve"]["rows"][3] == [20.0, 196.0] and x["charging"]["profile_dc"]["charges"] == 1
         # every charge of the year, also those the stick sent no rows for (I-004) - without where and what it cost
         book = x["charging"]["book"]
         rows = [dict(zip(book["charges"]["columns"], r)) for r in book["charges"]["rows"]]

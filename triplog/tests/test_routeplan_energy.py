@@ -96,17 +96,21 @@ def test_the_drag_goes_with_the_airs_density():
 
 def test_dc_curve_and_charging_times():
     big = energy.Car(capacity_wh=86_000, soc_percent=50.0)
-    assert energy.dc_curve_w(0.5 * 86_000, big) == pytest.approx(142_000.0)
-    assert energy.dc_curve_w(0.275 * 86_000, big) == pytest.approx(180_000.0)
-    assert energy.dc_curve_w(0.0, big) == pytest.approx(194_000.0)
+    # the curve as measured on the car's own charges (AARE-Mate-System E-062): flat near 197 kW up to 35 %, then falling evenly
+    assert energy.dc_curve_w(0.5 * 86_000, big) == pytest.approx(149_000.0)
+    assert energy.dc_curve_w(0.275 * 86_000, big) == pytest.approx(198_500.0)
+    assert energy.dc_curve_w(0.0, big) == pytest.approx(188_000.0)
+    assert energy.dc_curve_w(0.8 * 86_000, big) == pytest.approx(92_000.0)
     # the smaller battery: 0.875 of it
-    assert energy.dc_curve_w(0.5 * 77_000, CAR) == pytest.approx(0.875 * 142_000.0)
-    # 10 -> 80 % at 150 kW: 150 kW (the charger) up to about 27 %, then the car's curve
+    assert energy.dc_curve_w(0.5 * 77_000, CAR) == pytest.approx(0.875 * 149_000.0)
+    # 10 -> 80 % at 150 kW: 150 kW (the charger) up to about 42 %, then the car's curve
     m = planner.charge_minutes(10.0, 80.0, 150, CAR)
-    assert m == pytest.approx(26.80, abs=0.01)
+    assert m == pytest.approx(25.83, abs=0.01)
+    # the big battery at a charger that does not hold it back: 24 min, as the car's own charges took (23.8 and 24.4 min)
+    assert planner.charge_minutes(10.0, 80.0, 400, big) == pytest.approx(24.3, abs=0.3)
     # the time tables of Google's model: 5 % losses on top
     table = energy.charge_times(150_000, CAR)
-    assert table[0] == (77_000, 2886)
+    assert table[0] == (77_000, 2953)
     assert energy.stop_seconds(table, CAR, 10, 80) / 60 == pytest.approx(m / 0.95, rel=0.02)
     # a charger slower than the car's curve all the way: 70 % of 77 kWh at 50 kW
     assert planner.charge_minutes(10.0, 80.0, 50, CAR) == pytest.approx(0.7 * 77.0 / 50.0 * 60.0)

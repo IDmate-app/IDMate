@@ -184,17 +184,21 @@ def factor(car):
 
 
 # level in percent to W
+# AARE-Mate-System E-062 (03.12.2026): as measured on the car's own fast charges (ID.7 with 86 kWh, ten charges of
+# 22.-29.11.2026 from the model data, per 5 % the middle of the rows at chargers that did not hold it back) - the same
+# table as Mate Navi's. Before, it fell to 159 kW at 30 % already and lay 7-15 kW too high from 55 % on.
 DC_CURVE = (
-    (5.0, 194_000.0), (10.0, 197_000.0), (15.0, 199_000.0), (20.0, 200_000.0), (25.0, 201_000.0), (30.0, 159_000.0),
-    (35.0, 139_000.0), (40.0, 140_000.0), (45.0, 141_000.0), (50.0, 142_000.0), (55.0, 144_000.0), (60.0, 124_000.0),
-    (65.0, 123_000.0), (70.0, 113_000.0), (75.0, 103_000.0), (80.0, 93_000.0), (85.0, 85_000.0), (90.0, 76_000.0),
-    (95.0, 61_000.0), (100.0, 36_000.0),
+    (5.0, 188_000.0), (10.0, 192_000.0), (15.0, 194_000.0), (20.0, 196_000.0), (25.0, 198_000.0), (30.0, 199_000.0),
+    (35.0, 192_000.0), (40.0, 178_000.0), (45.0, 163_000.0), (50.0, 149_000.0), (55.0, 141_000.0), (60.0, 130_000.0),
+    (65.0, 119_000.0), (70.0, 110_000.0), (75.0, 100_000.0), (80.0, 92_000.0), (85.0, 73_000.0), (90.0, 64_000.0),
+    (95.0, 52_000.0), (100.0, 36_000.0),
 )
 
 
 def dc_curve_w(level_wh, car):
-    """Fast-charging power in W at a level in Wh, into the battery: the ID.7's curve with a warm battery
-    (86 kWh: 200 kW up to a quarter, about 140 kW to 55 %, 93 kW at 80 %; the smaller battery peaks at 175 kW)."""
+    """Fast-charging power in W at a level in Wh, into the battery: the ID.7's curve with a warm battery as
+    measured on the car's own charges (86 kWh: about 197 kW up to 35 %, 149 kW at 50 %, 92 kW at 80 %; the smaller
+    battery scaled by 0.875, not measured)."""
     scale = 1.0 if car.capacity_wh > 80_000 else 0.875
     x = min(100.0, max(0.0, 100.0 * level_wh / car.capacity_wh))
     if x <= DC_CURVE[0][0]:
