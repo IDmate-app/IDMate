@@ -27,6 +27,8 @@
   .pk-item button{margin-left:auto;background:none;border:1px solid var(--border);border-radius:4px;color:var(--text-2);font-size:0.75rem;padding:0.2rem 0.5rem;cursor:pointer}
   .pk-item button:hover{color:var(--danger);border-color:var(--danger)}
   .reauth-box{display:none;margin-top:0.6rem}
+  #pkReauth.open{border:1px solid var(--accent);border-radius:6px;padding:0.6rem;scroll-margin:6rem 0 9rem}
+  #pkReauth label{color:var(--text-1);font-size:0.85rem}
   .reauth-box.open{display:block}
   .reauth-box label{display:block;font-size:0.8rem;color:var(--text-2);margin-bottom:0.3rem}
   hr.sep{border:0;border-top:1px solid var(--border-soft);margin:0.9rem 0}
@@ -184,7 +186,8 @@
                 'none': t.profile_passkey_none, 'added': t.profile_passkey_added,
                 'unsupported': t.profile_passkey_unsupported, 'otherHost': t.profile_passkey_other_host,
                 'blocked': t.profile_passkey_blocked, 'exists': t.passkey_exists,
-                'reauthWrong': t.profile_passkey_reauth_wrong}|tojson }};
+                'reauthWrong': t.profile_passkey_reauth_wrong,
+                'reauth': t.passkey_reauth, 'tapAgain': t.profile_passkey_tap_again, 'waiting': t.profile_passkey_waiting}|tojson }};
     var list = document.getElementById('pkList'), msg = document.getElementById('pkMsg');
     var addBtn = document.getElementById('pkAddBtn'), reauth = document.getElementById('pkReauth');
     function fmt(ts) { return ts ? new Date(ts.replace(' ', 'T') + 'Z').toLocaleString('{{ current_lang|lower }}', { dateStyle: 'medium', timeStyle: 'short' }) : T.never; }
@@ -208,59 +211,90 @@
     }
     // Options fetched beforehand (valid 5 min on the server): the browser
     // dialog then opens right inside the click, as Safari requires.
-    var prepared = null, preparedAt = 0;
+    var prepared = null, preparedAt = 0, needReauth = false;
     async function prepare(extra) {
       prepared = null;
-      try { prepared = await P.begin(extra); preparedAt = Date.now(); return 'ok'; }
-      catch (e) { if (e.data && e.data.reauth) return 'reauth'; throw e; }
+      try { prepared = await P.begin(extra); preparedAt = Date.now(); needReauth = false; return 'ok'; }
+      catch (e) { if (e.data && e.data.reauth) { needReauth = true; return 'reauth'; } throw e; }
     }
     function fresh() { return prepared && Date.now() - preparedAt < 240000; }
+    function say(text, color) { msg.textContent = text || ''; msg.style.color = color || ''; }
     function fail(e) {
       if (window.console) console.warn('passkey:', e && e.name, e && e.message, e);
       var text = P.isCancel(e) ? T.blocked : (e && e.name === 'InvalidStateError') ? T.exists : (e && e.message) || String(e);
-      msg.textContent = text; msg.style.color = 'var(--danger)';
+      say(text, 'var(--danger)');
       toast(text, 'error');
     }
-    async function create() {
-      var label = document.getElementById('pkLabel').value.trim();
+    // The server wants the password (or a 2FA code) when the sign-in is older
+    // than 15 min. The field must be seen: on a phone it would open below the
+    // button, behind the bottom bar or the keyboard.
+    function askReauth() {
+      reauth.classList.add('open');
+      var input = document.getElementById('pkReauthInput');
+      reauth.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); }
+    }
+    // afterReauth: the dialog opens after a request, not right in the click.
+    // Safari may refuse that at once — then the options stay and the next
+    // click on the button opens it.
+    async function create(afterReauth) {
+      var label = document.getElementById('pkLabel').value.trim(), t0 = Date.now();
       addBtn.disabled = true;
+      say(T.waiting);
       try {
         await P.create(prepared, label);
         prepared = null;
         document.getElementById('pkLabel').value = '';
-        reauth.classList.remove('open');
         document.getElementById('pkReauthInput').value = '';
+        say('');
         toast(T.added, 'success');
         load();
         prepare().catch(function () {});
       } catch (e) {
         if (!P.isCancel(e)) prepared = null;     // a cancelled dialog: same options, click again
-        fail(e);
+        if (afterReauth && P.isCancel(e) && Date.now() - t0 < 1500) {
+          say(T.tapAgain, 'var(--accent)');
+          addBtn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        } else fail(e);
       } finally { addBtn.disabled = false; }
     }
     function start() {
-      msg.textContent = ''; msg.style.color = '';
+      say('');
       if (fresh()) return create();              // no await before the dialog
+      if (needReauth) return askReauth();
+      addBtn.disabled = true;
       prepare().then(function (r) {
-        if (r === 'reauth') { reauth.classList.add('open'); document.getElementById('pkReauthInput').focus(); return; }
+        addBtn.disabled = false;
+        if (r === 'reauth') return askReauth();
         return create();
-      }).catch(fail);
+      }).catch(function (e) { addBtn.disabled = false; fail(e); });
     }
     if (!P || !P.supported()) {
       document.getElementById('pkAddRow').style.display = 'none';
       msg.textContent = T.unsupported;
     } else {
       addBtn.addEventListener('click', start);
-      document.getElementById('pkReauthBtn').addEventListener('click', function () {
-        var v = document.getElementById('pkReauthInput').value;
-        if (!v) return;
-        msg.textContent = ''; msg.style.color = '';
+      var reBtn = document.getElementById('pkReauthBtn'), reInput = document.getElementById('pkReauthInput');
+      function confirmReauth() {
+        var v = reInput.value;
+        if (!v) { say(T.reauth, 'var(--danger)'); reInput.focus(); return; }
+        say('');
+        reBtn.disabled = true;
         prepare({ password: v, code: v }).then(function (r) {
-          if (r === 'reauth') { msg.textContent = T.reauthWrong; msg.style.color = 'var(--danger)'; return; }
+          reBtn.disabled = false;
+          if (r === 'reauth') { say(T.reauthWrong, 'var(--danger)'); toast(T.reauthWrong, 'error'); reInput.select(); return; }
           reauth.classList.remove('open');
-          return create();
-        }).catch(fail);
-      });
+          reInput.value = '';
+          return create(true);
+        }).catch(function (e) { reBtn.disabled = false; fail(e); });
+      }
+      reBtn.addEventListener('click', confirmReauth);
+      reInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); confirmReauth(); } });
+      // Options older than 4 min are fetched again while the page is in view,
+      // so the dialog still opens right inside the click.
+      setInterval(function () {
+        if (!document.hidden && !addBtn.disabled && !reauth.classList.contains('open') && !fresh()) prepare().catch(function () {});
+      }, 60000);
       prepare().catch(function () {});           // ready before the first click
     }
     load();
