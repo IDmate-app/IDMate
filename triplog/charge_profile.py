@@ -409,6 +409,11 @@ def learned(built):
             slot["charges"].add(n)
             slot["top"] = max(slot["top"], kw)
     curve = [[b, round(_median(v["kw"]), 1), round(v["top"], 1), len(v["kw"]), len(v["charges"])] for b, v in sorted(bands.items())]
+    # the charges whose charger proved strong: warm, they reached the car's own curve - what such a charge took while
+    # the battery was colder was the battery's limit, not the charger's (AARE-Mate-Navi L-072)
+    strong = set()
+    for v in bands.values():
+        strong |= v["charges"]
     known = sorted(top)
 
     def top_at(level):
@@ -429,17 +434,36 @@ def learned(built):
             share = min(1.0, kw / ref)
             slot["by"][n] = max(slot["by"].get(n, 0.0), share)
             slot["best"] = max(slot["best"], share)
-    share = [[t, t + LEARN_TEMP_STEP, round(v["best"], 3), len(v["by"]), sum(1 for x in v["by"].values() if x >= v["best"] - 0.05)]
-             for t, v in sorted(temps.items())]
+    share = []
+    for t, v in sorted(temps.items()):
+        proved = [x for n, x in v["by"].items() if n in strong]
+        share.append([t, t + LEARN_TEMP_STEP, round(v["best"], 3), len(v["by"]), sum(1 for x in v["by"].values() if x >= v["best"] - 0.05),
+                      round(max(proved), 3) if proved else None, len(proved)])
     return {
         "curve": {"columns": ["level_pct", "kw", "kw_highest", "rows", "charges"], "rows": curve},
-        "share_by_battery_temp": {"columns": ["batt_from_c", "batt_to_c", "share_highest", "charges", "charges_near_it"], "rows": share},
+        "share_by_battery_temp": {"columns": ["batt_from_c", "batt_to_c", "share_highest", "charges", "charges_near_it",
+                                              "share_strong", "charges_strong"], "rows": share},
         "note": "curve: battery of %d C or warmer, rows within %d %% of the highest power seen at their level. share: power over "
                 "the highest seen at that level, between %d and %d %% of level; the highest any charge reached in the band - "
                 "a lower bound of what the battery takes at that temperature (a weak charger shows less). A battery that "
-                "begins cold reads warmer than its coldest cells: its share lags the reading." % (
+"begins cold reads warmer than its coldest cells: its share lags the reading. share_strong: the highest among the "
+                "charges whose charger proved strong (warm, they reached the curve) - there the battery was the limit, so it "
+                "is the measured share, not only a lower bound." % (
                     LEARN_WARM_C, round((1 - LEARN_NEAR) * 100), LEARN_SHARE_LEVELS[0], LEARN_SHARE_LEVELS[1]),
     }
+
+
+SERVE_CURVE_CHARGES = 3
+
+
+def served(l):
+    """What the planning takes from [learned] (AARE-Mate-Navi L-072, 04.12.2026: "Natürlich soll er die Ladeleistung
+    anhand der Ladungen lernen"): the curve's points seen on at least SERVE_CURVE_CHARGES charges as [level %, kW], and
+    the share by battery temperature measured on charges whose charger proved strong as [C (the band's middle), share,
+    charges]. Empty lists where nothing is measured yet - the planning keeps its built-in figures there."""
+    curve = [[r[0], r[1]] for r in l["curve"]["rows"] if r[4] >= SERVE_CURVE_CHARGES]
+    share = [[(r[0] + r[1]) / 2.0, r[5], r[6]] for r in l["share_by_battery_temp"]["rows"] if r[5] is not None]
+    return {"curve": curve, "share": share}
 
 
 def _median(vals):

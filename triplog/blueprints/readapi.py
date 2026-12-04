@@ -611,6 +611,15 @@ def _energy_model(db, v):
         d = _driven(trips, now - window)
         if d:
             out[key] = {**span, **d}
+    # the charging curve and its share by battery temperature as the car's own fast charges show them (AARE-Mate-Navi
+    # L-072): the app plans its charging stops and weighs the warming of the battery with them, where they are measured
+    try:
+        import charge_profile
+        ch = charge_profile.served(charge_profile.sessions_for(db, device, v["plate"], "dc")["learned"])
+        if ch["curve"] or ch["share"]:
+            out["charging"] = ch
+    except Exception:                # no rows of charges (no stick, InfluxDB away): the app keeps its built-in curve
+        pass
     if not model:                    # too few trips yet (bms_learn.FIT_MIN_*)
         return _clean(out)
     live = bms._live(device)

@@ -123,6 +123,7 @@ know are left out; while the car has fewer than 20 usable trips there is no `con
 | `average` | same, with `"days"` | the same over the last 28 days |
 | `basis` | `{"trips", "distance" km, "speed_max" km/h}` | what the model rests on; `speed_max` is the fastest trip average measured, above it the curve is extrapolated |
 | `rain` | list of `{"level", "kwh100", "trips"}` | extra consumption in rain per grade of the rain raster (below), learned from the vehicle's own trips in rain against its dry trips; a grade appears once at least 8 trips (150 km) were driven in it. Add `kwh100` to `consumption` where `/rain` shows that grade on the way |
+| `charging` | `{"curve": [[level_pct, kw], …], "share": [[batt_c, share, charges], …]}` | fast charging as learned from the vehicle's own DC charges (1.2.370): `curve` – power into a warm battery by level, only levels seen on at least 3 charges; `share` – the part of that curve the battery took at a battery temperature (the middle of a 2 K band), measured on charges whose charger proved strong (warm, they reached the curve). Missing where nothing is measured yet: keep your own figures there |
 
 `v` is the average speed actually driven over a stretch, not the figure on the cruise control: the model
 learns from trip averages, and a motorway trip at 130 averages about 110. `recent` and `average` come from

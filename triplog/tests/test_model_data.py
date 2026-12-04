@@ -158,6 +158,13 @@ def test_the_share_by_temperature_is_learned_from_every_charge():
     share = {r[0]: r for r in t["share_by_battery_temp"]["rows"]}
     assert abs(share[16][2] - 0.85) < 0.06 and share[16][3] == 2 and share[16][4] == 1     # two charges there, one near the highest
     assert share[20][2] > 0.97 and share[28][2] == 1.0
+    # AARE-Mate-Navi L-072: the charge that reached the curve once warm proved its charger strong - its share while
+    # colder is the battery's own; the one held back at 100 kW proves nothing and is not served
+    assert abs(share[16][5] - 0.85) < 0.06 and share[16][6] == 1
+    served = charge_profile.served(t)
+    at16 = [p for p in served["share"] if 16 <= p[0] < 18][0]
+    assert abs(at16[1] - 0.85) < 0.06 and at16[2] == 1
+    assert served["curve"] == []                                    # one warm charge per level: not yet enough for the curve
     curve = {r[0]: r for r in t["curve"]["rows"]}
     assert curve[30][1] == 190.0 and curve[30][2] == 190.0
 
