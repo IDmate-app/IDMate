@@ -124,6 +124,11 @@ def register_begin():
             if not ok and code and _TOTP_AVAILABLE and row["totp_secret"]:
                 ok = pyotp.TOTP(row["totp_secret"]).verify(code, valid_window=1)
             if not ok:
+                if pw or code:
+                    log.info("passkey registration: wrong password or code, user %s", current_user.id)
+                else:
+                    log.info("passkey registration: sign-in of user %s is %d s old, password asked",
+                             current_user.id, time.time() - session.get("auth_at", 0))
                 return _fail(t["passkey_reauth"], 403, reauth=True)
             mark_fresh_login()
         handle = _handle(db, current_user.id)
@@ -143,6 +148,7 @@ def register_begin():
     session["pk_reg"] = {"challenge": bytes_to_base64url(opts.challenge), "rp": rp_id,
                          "origin": origin, "uid": current_user.id,
                          "exp": time.time() + CEREMONY_SECONDS}
+    log.info("passkey registration: options for user %s (%s, %d known)", current_user.id, rp_id, len(existing))
     return jsonify({"publicKey": json.loads(options_to_json(opts))})
 
 

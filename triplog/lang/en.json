@@ -33,6 +33,7 @@
   "profile_passkey_reauth_wrong": "Password or 2FA code is wrong.",
   "profile_passkey_tap_again": "Confirmed. Please tap “Add passkey” once more.",
   "profile_passkey_waiting": "Waiting for the passkey dialog of the device …",
+  "profile_passkey_no_dialog": "No passkey dialog from the device? Reload the page and try again. If that does not help: open the page in the browser instead of the web app.",
   "login_error": "Invalid username or password",
   "totp_label": "Enter TOTP code or recovery code",
   "totp_confirm": "Confirm",

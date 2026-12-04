@@ -187,7 +187,7 @@
                 'unsupported': t.profile_passkey_unsupported, 'otherHost': t.profile_passkey_other_host,
                 'blocked': t.profile_passkey_blocked, 'exists': t.passkey_exists,
                 'reauthWrong': t.profile_passkey_reauth_wrong,
-                'reauth': t.passkey_reauth, 'tapAgain': t.profile_passkey_tap_again, 'waiting': t.profile_passkey_waiting}|tojson }};
+                'reauth': t.passkey_reauth, 'tapAgain': t.profile_passkey_tap_again, 'waiting': t.profile_passkey_waiting, 'noDialog': t.profile_passkey_no_dialog}|tojson }};
     var list = document.getElementById('pkList'), msg = document.getElementById('pkMsg');
     var addBtn = document.getElementById('pkAddBtn'), reauth = document.getElementById('pkReauth');
     function fmt(ts) { return ts ? new Date(ts.replace(' ', 'T') + 'Z').toLocaleString('{{ current_lang|lower }}', { dateStyle: 'medium', timeStyle: 'short' }) : T.never; }
@@ -241,6 +241,8 @@
       var label = document.getElementById('pkLabel').value.trim(), t0 = Date.now();
       addBtn.disabled = true;
       say(T.waiting);
+      // No dialog and no answer from the device: say so and free the button.
+      var slow = setTimeout(function () { say(T.noDialog, 'var(--danger)'); addBtn.disabled = false; }, 20000);
       try {
         await P.create(prepared, label);
         prepared = null;
@@ -256,7 +258,7 @@
           say(T.tapAgain, 'var(--accent)');
           addBtn.scrollIntoView({ block: 'center', behavior: 'smooth' });
         } else fail(e);
-      } finally { addBtn.disabled = false; }
+      } finally { clearTimeout(slow); addBtn.disabled = false; }
     }
     function start() {
       say('');

@@ -33,6 +33,7 @@
   "profile_passkey_reauth_wrong": "Passwort oder 2FA-Code stimmt nicht.",
   "profile_passkey_tap_again": "Bestätigt. Bitte jetzt noch einmal auf „Passkey hinzufügen“ tippen.",
   "profile_passkey_waiting": "Warte auf den Passkey-Dialog des Geräts …",
+  "profile_passkey_no_dialog": "Das Gerät zeigt keinen Passkey-Dialog? Seite neu laden und noch einmal versuchen. Hilft das nicht: die Seite im Browser öffnen statt in der Web-App.",
   "login_error": "Benutzername oder Passwort falsch",
   "totp_label": "TOTP-Code oder Recovery-Code eingeben",
   "totp_confirm": "Bestätigen",
