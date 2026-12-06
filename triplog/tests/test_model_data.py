@@ -149,7 +149,7 @@ def test_the_share_by_temperature_is_learned_from_every_charge():
 
     def charge(day, start_c, kw_of, minutes=20):
         t0 = datetime(2026, 12, day, 10, 0, tzinfo=timezone.utc)
-        return [{"_time": t0 + timedelta(seconds=10 * k), "p": -kw_of(start_c + k / 12.0), "i": -300.0, "u": 400.0, "bt": start_c + k / 12.0,
+        return [{"_time": t0 + timedelta(seconds=10 * k), "p": -kw_of(start_c + k / 12.0), "i": -kw_of(start_c + k / 12.0) * 2.5, "u": 400.0, "bt": start_c + k / 12.0,
                  "s": 15.0 + k / 4.0, "c": 1, "dc": 1, "v": 0.0} for k in range(minutes * 6 + 1)]
     warm = charge(1, 28.0, lambda c: 190.0)                        # warm: the full curve
     tempered = charge(2, 16.0, lambda c: 190.0 * min(1.0, 0.8 + (c - 16.0) * 0.05))      # warmed to 16 °C: 0.8, rising to all of it at 20 °C
@@ -161,12 +161,46 @@ def test_the_share_by_temperature_is_learned_from_every_charge():
     # AARE-Mate-Navi L-072: the charge that reached the curve once warm proved its charger strong - its share while
     # colder is the battery's own; the one held back at 100 kW proves nothing and is not served
     assert abs(share[16][5] - 0.85) < 0.06 and share[16][6] == 1
+    # AARE-Mate-Navi I-103: one charge alone does not lower what the planning takes - the second one does
+    assert [p for p in charge_profile.served(t)["share"] if 16 <= p[0] < 18] == []
+    again = charge(4, 16.0, lambda c: 190.0 * min(1.0, 0.8 + (c - 16.0) * 0.05))
+    t = charge_profile.session_table(warm + tempered + held + again, "dc", 60)["learned"]
     served = charge_profile.served(t)
     at16 = [p for p in served["share"] if 16 <= p[0] < 18][0]
-    assert abs(at16[1] - 0.85) < 0.06 and at16[2] == 1
-    assert served["curve"] == []                                    # one warm charge per level: not yet enough for the curve
+    assert abs(at16[1] - 0.85) < 0.06 and at16[2] == 2
+    assert served["curve"] and all(kw == 190.0 for _level, kw in served["curve"])      # three charges warm by now: the curve is served
     curve = {r[0]: r for r in t["curve"]["rows"]}
     assert curve[30][1] == 190.0 and curve[30][2] == 190.0
+
+
+def test_a_weak_charger_never_passes_for_a_cold_battery():
+    """AARE-Mate-Navi I-103 (06.12.2026: "dass langsame Ladestationen, die nur 110 kW hergeben, nicht den Schein eintrügen,
+    dass der Akku gerade nur mit 110 kW bei 17 Grad laden könnte"): a charger held at 110 kW meets the car's curve high in
+    the level, where the curve itself is no more - that proved it "strong" and its 110 kW at 17 °C passed for the
+    battery's share. Its current never rose above what it gave cold: nothing proved, nothing served, however often."""
+    import charge_profile
+
+    def curve(level):
+        return 190.0 if level < 35 else max(60.0, 190.0 - (level - 35) * 2.4)
+
+    def charge(day, start_c, limit_kw, start_level=15.0, minutes=40):
+        t0 = datetime(2026, 12, day, 10, 0, tzinfo=timezone.utc)
+        rows = []
+        for k in range(minutes * 6 + 1):
+            level, c = start_level + k / 4.0, start_c + k / 12.0
+            kw = min(limit_kw, curve(level))
+            rows.append({"_time": t0 + timedelta(seconds=10 * k), "p": -kw, "i": -kw * 2.5, "u": 400.0, "bt": c, "s": level,
+                         "c": 1, "dc": 1, "v": 0.0})
+        return rows
+    strong = [charge(d, 30.0, 400.0) for d in (1, 2, 3)]            # warm at strong chargers: the curve
+    weak = [charge(d, 16.0, 110.0) for d in (4, 5, 6)]              # 16 °C at a charger that gives 110 kW, three times
+    t = charge_profile.session_table([r for c in strong + weak for r in c], "dc", 60)["learned"]
+    share = {r[0]: r for r in t["share_by_battery_temp"]["rows"]}
+    assert abs(share[16][2] - 110.0 / 190.0) < 0.02 and share[16][3] == 3      # seen, as a lower bound
+    assert share[16][5] is None and share[16][6] == 0                        # but measured by none of them
+    assert [p for p in charge_profile.served(t)["share"] if p[0] < 24] == []
+    # and the curve is not pulled down either
+    assert {r[0]: r[1] for r in t["curve"]["rows"]}[30] == 190.0
 
 
 def test_fragments_and_rows_without_a_power_field(monkeypatch):

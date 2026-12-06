@@ -381,6 +381,14 @@ LEARN_LEVEL_STEP = 5
 LEARN_TEMP_STEP = 2
 # The share by temperature is read where the car's own curve is flat and high: there the charger shows least.
 LEARN_SHARE_LEVELS = (10, 60)
+# A share below the curve is the battery's own only where the charger showed it could give more (AARE-Mate-Navi I-103,
+# 06.12.2026: "dass langsame Ladestationen, die nur 110 kW hergeben, nicht den Schein eintrügen, dass der Akku gerade nur
+# mit 110 kW bei 17 Grad laden könnte"): in the same charge it gave this much more current than in that row (a charger at
+# its limit gives the same current all along), or - rows without a current - this much more power (the voltage alone
+# rises some 14 % from empty to full). A row this near the curve needs no proof.
+LEARN_PROOF_CURRENT = 1.1
+LEARN_PROOF_POWER = 1.2
+LEARN_PROOF_FREE = 0.95
 
 
 def learned(built):
@@ -391,17 +399,25 @@ def learned(built):
     their level (not held back by the charger), and that highest. share: per LEARN_TEMP_STEP K of battery temperature
     the highest share of that curve any charge reached - a lower bound of what the battery takes there, exact once a
     charger strong enough was used at that temperature."""
-    rows = []                                   # (charge, level, kW, battery C)
+    rows = []                                   # (charge, level, kW, battery C, A or None)
+    peak_kw, peak_a = {}, {}                    # the most each charge's charger gave at any level
     for n, (_t0, _minutes, _socs, _temps, _kwh, _peak, acc) in enumerate(built):
         for level, slot in acc.items():
-            if slot["s"] >= 10 and slot["bt"]:
-                rows.append((n, level, slot["p"] / slot["s"], sum(slot["bt"]) / len(slot["bt"])))
+            if slot["s"] < 10:
+                continue
+            kw = slot["p"] / slot["s"]
+            amps = sum(abs(v) for v in slot["i"]) / len(slot["i"]) if slot["i"] else None
+            peak_kw[n] = max(peak_kw.get(n, 0.0), kw)
+            if amps is not None:
+                peak_a[n] = max(peak_a.get(n, 0.0), amps)
+            if slot["bt"]:
+                rows.append((n, level, kw, sum(slot["bt"]) / len(slot["bt"]), amps))
     top = {}
-    for _n, level, kw, bt in rows:
+    for _n, level, kw, bt, _a in rows:
         if bt >= LEARN_WARM_C:
             top[level] = max(top.get(level, 0.0), kw)
     bands = {}
-    for n, level, kw, bt in rows:
+    for n, level, kw, bt, _a in rows:
         if bt >= LEARN_WARM_C and level in top and kw >= LEARN_NEAR * top[level]:
             b = LEARN_LEVEL_STEP * round(level / LEARN_LEVEL_STEP)
             slot = bands.setdefault(b, {"kw": [], "charges": set(), "top": 0.0})
@@ -425,18 +441,29 @@ def learned(built):
         lo = max(k for k in known if k < level)
         hi = min(k for k in known if k > level)
         return top[lo] + (top[hi] - top[lo]) * (level - lo) / (hi - lo)
+    def proven(n, kw, amps, share):
+        """Whether the charger of charge [n] could have given more than this row took (I-103)."""
+        if n not in strong:
+            return False
+        if share >= LEARN_PROOF_FREE:
+            return True
+        if amps is not None and n in peak_a:
+            return peak_a[n] >= LEARN_PROOF_CURRENT * amps
+        return peak_kw.get(n, 0.0) >= LEARN_PROOF_POWER * kw
     temps = {}
-    for n, level, kw, bt in rows:
+    for n, level, kw, bt, amps in rows:
         ref = top_at(level) if LEARN_SHARE_LEVELS[0] <= level <= LEARN_SHARE_LEVELS[1] else None
         if ref:
             t = int(bt // LEARN_TEMP_STEP) * LEARN_TEMP_STEP
-            slot = temps.setdefault(t, {"best": 0.0, "by": {}})
+            slot = temps.setdefault(t, {"best": 0.0, "by": {}, "proved": {}})
             share = min(1.0, kw / ref)
             slot["by"][n] = max(slot["by"].get(n, 0.0), share)
             slot["best"] = max(slot["best"], share)
+            if proven(n, kw, amps, share):
+                slot["proved"][n] = max(slot["proved"].get(n, 0.0), share)
     share = []
     for t, v in sorted(temps.items()):
-        proved = [x for n, x in v["by"].items() if n in strong]
+        proved = list(v["proved"].values())
         share.append([t, t + LEARN_TEMP_STEP, round(v["best"], 3), len(v["by"]), sum(1 for x in v["by"].values() if x >= v["best"] - 0.05),
                       round(max(proved), 3) if proved else None, len(proved)])
     return {
@@ -447,22 +474,28 @@ def learned(built):
                 "the highest seen at that level, between %d and %d %% of level; the highest any charge reached in the band - "
                 "a lower bound of what the battery takes at that temperature (a weak charger shows less). A battery that "
 "begins cold reads warmer than its coldest cells: its share lags the reading. share_strong: the highest among the "
-                "charges whose charger proved strong (warm, they reached the curve) - there the battery was the limit, so it "
-                "is the measured share, not only a lower bound." % (
-                    LEARN_WARM_C, round((1 - LEARN_NEAR) * 100), LEARN_SHARE_LEVELS[0], LEARN_SHARE_LEVELS[1]),
+                "charges whose charger proved strong (warm, they reached the curve) and, in that very charge, gave at least "
+                "%d %% more current than in the row (without a current: %d %% more power) - there the battery was the limit, "
+                "not the charger; a charger at its own limit gives the same current all along and proves nothing. Served to "
+                "the planning only from %d such charges on: one charge alone never lowers what the battery is taken to do." % (
+                    LEARN_WARM_C, round((1 - LEARN_NEAR) * 100), LEARN_SHARE_LEVELS[0], LEARN_SHARE_LEVELS[1],
+                    round((LEARN_PROOF_CURRENT - 1) * 100), round((LEARN_PROOF_POWER - 1) * 100), SERVE_SHARE_CHARGES),
     }
 
 
 SERVE_CURVE_CHARGES = 3
+# I-103: a share below all of the curve is served once this many charges at chargers proved strong show it
+SERVE_SHARE_CHARGES = 2
 
 
 def served(l):
     """What the planning takes from [learned] (AARE-Mate-Navi L-072, 04.12.2026: "Natürlich soll er die Ladeleistung
     anhand der Ladungen lernen"): the curve's points seen on at least SERVE_CURVE_CHARGES charges as [level %, kW], and
     the share by battery temperature measured on charges whose charger proved strong as [C (the band's middle), share,
-    charges]. Empty lists where nothing is measured yet - the planning keeps its built-in figures there."""
+    charges] - below all of the curve only from SERVE_SHARE_CHARGES such charges on (I-103). Empty lists where nothing is measured yet - the planning keeps its built-in figures there."""
     curve = [[r[0], r[1]] for r in l["curve"]["rows"] if r[4] >= SERVE_CURVE_CHARGES]
-    share = [[(r[0] + r[1]) / 2.0, r[5], r[6]] for r in l["share_by_battery_temp"]["rows"] if r[5] is not None]
+    share = [[(r[0] + r[1]) / 2.0, r[5], r[6]] for r in l["share_by_battery_temp"]["rows"]
+             if r[5] is not None and (r[6] >= SERVE_SHARE_CHARGES or r[5] >= LEARN_PROOF_FREE)]
     return {"curve": curve, "share": share}
 
 
