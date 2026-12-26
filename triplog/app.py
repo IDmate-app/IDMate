@@ -512,7 +512,12 @@ ENCRYPTED_SETTINGS = {
     "invoice_data_info",
     # Home Assistant export read-token — a secret, stored encrypted at rest.
     "ha_export_token",
+    "tibber_token",
 }
+
+# Never part of the general settings API (every logged-in user may read it):
+# each of them has its own admin route or none.
+SECRET_SETTINGS = {"secret_key", "ha_export_token", "tibber_token"}
 
 def _settings_fernet():
     """Fernet instance derived from the stored SECRET_KEY."""
@@ -7200,6 +7205,7 @@ from blueprints.auth import auth_bp  # noqa: E402
 from blueprints.journeys import journeys_bp  # noqa: E402
 from blueprints.charges import charges_bp  # noqa: E402
 from blueprints.charge_billing import charge_billing_bp  # noqa: E402
+from blueprints.tibber_admin import tibber_admin_bp  # noqa: E402
 from blueprints.trips import trips_bp  # noqa: E402
 from blueprints.admin import admin_bp  # noqa: E402
 from blueprints.profile import profile_bp  # noqa: E402
@@ -7215,6 +7221,7 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(journeys_bp)
 app.register_blueprint(charges_bp)
 app.register_blueprint(charge_billing_bp)
+app.register_blueprint(tibber_admin_bp)
 app.register_blueprint(trips_bp)
 app.register_blueprint(admin_bp)
 app.register_blueprint(profile_bp)
@@ -7286,6 +7293,9 @@ if __name__ == "__main__":
     threading.Thread(target=_trip_rain_loop, name="trip-rain", daemon=True).start()
     threading.Thread(target=_rain_keeper_boot, name="rain-boot", daemon=True).start()
     threading.Thread(target=background_mqtt, daemon=True).start()
+    import tibber_api
+    threading.Thread(target=tibber_api.loop, args=(get_db, lambda v: v and _decrypt_setting(_settings_fernet(), v)),
+                     name="tibber", daemon=True).start()
     # journeys list pictures for anything missing (first run, rendering change)
     try:
         from blueprints.journeys import thumbs_alle_im_hintergrund

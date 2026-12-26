@@ -16,14 +16,16 @@
 {% if billing.flat_should_be and billing.method == 'flat' %}
 <div class="bill"><span class="warn">{{ t.bill_flat_mismatch|replace('{0}', year)|replace('{1}', '%.0f' % (billing.flat_should_be * 100))|replace('{2}', '%.4g' % (pauschale_kwh * 100)) }}</span></div>
 {% endif %}
+{% set fill = billing.bill or billing.prefill %}
 <details class="bill" {{ 'open' if billing.method == 'actual' else '' }}>
   <summary>{{ t.bill_title|replace('{0}', month_name ~ ' ' ~ year) }}</summary>
   {% if billing.missing_bill %}<div class="warn" style="margin-top:0.4rem">{{ t.bill_missing|replace('{0}', month_name ~ ' ' ~ year) }}</div>{% endif %}
   {% if current_user.is_admin %}
+  {% if billing.prefill %}<div style="margin-top:0.4rem">{{ t.bill_prefilled if not billing.fee_missing else t.bill_prefilled_nofee }}</div>{% endif %}
   <div class="fields">
-    <label>{{ t.bill_amount }}<input id="billAmount" inputmode="decimal" autocomplete="off" value="{{ ('%.2f' % billing.bill.amount)|replace('.', ',') if billing.bill else '' }}"></label>
-    <label>{{ t.bill_kwh }}<input id="billKwh" inputmode="decimal" autocomplete="off" value="{{ (billing.bill.kwh|string)|replace('.', ',') if billing.bill else '' }}"></label>
-    <label>{{ t.bill_fees }}<input id="billFees" inputmode="decimal" autocomplete="off" value="{{ ('%.2f' % billing.bill.fees)|replace('.', ',') if billing.bill and billing.bill.fees is not none else '' }}"></label>
+    <label>{{ t.bill_amount }}<input id="billAmount" inputmode="decimal" autocomplete="off" value="{{ ('%.2f' % fill.amount)|replace('.', ',') if fill else '' }}"></label>
+    <label>{{ t.bill_kwh }}<input id="billKwh" inputmode="decimal" autocomplete="off" value="{{ (fill.kwh|string)|replace('.', ',') if fill else '' }}"></label>
+    <label>{{ t.bill_fees }}<input id="billFees" inputmode="decimal" autocomplete="off" value="{{ ('%.2f' % fill.fees)|replace('.', ',') if fill and fill.fees is not none else '' }}"></label>
     <label class="wide">{{ t.bill_ref }}<input id="billRef" maxlength="200" autocomplete="off" value="{{ billing.bill.ref if billing.bill else '' }}"></label>
     <button data-onclick="saveBill">{{ t.bill_save }}</button>
   </div>
@@ -43,9 +45,10 @@
     {% endfor %}
     </tbody>
   </table></div>
-  <div style="font-size:9pt;color:#555">{{ t.bill_estimate_hint }}</div>
+  <div style="font-size:9pt;color:#555">{{ (t.bill_estimate_tibber ~ (" " ~ t.bill_estimate_nofee if billing.fee_missing else "")) if billing.tibber else t.bill_estimate_hint }} {{ t.bill_no_proof }}</div>
   {% endif %}
   {% if billing.year.months %}
-  <div>{{ t.bill_compare_year|replace('{0}', year)|replace('{1}', billing.year.months|string)|replace('{2}', '%.2f' % billing.year.actual)|replace('{3}', '%.2f' % billing.year.flat) }}</div>
+  <div><b>{{ t.bill_compare_year|replace('{0}', year)|replace('{1}', billing.year.months|string)|replace('{2}', '%.2f' % billing.year.actual)|replace('{3}', '%.2f' % billing.year.flat) }}</b>
+    {{ (t.bill_better_actual if billing.year.actual > billing.year.flat else t.bill_better_flat)|replace('{0}', '%.2f' % (billing.year.actual - billing.year.flat)|abs) }}</div>
   {% endif %}
 </details>

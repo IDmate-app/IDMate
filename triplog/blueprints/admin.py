@@ -23,7 +23,7 @@ from flask import Blueprint, jsonify, render_template, request
 from flask_login import current_user
 import carrier_stats
 
-from app import (ENCRYPTED_SETTINGS, _decrypt_setting, _encrypt_setting,
+from app import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, _decrypt_setting, _encrypt_setting,
                  _find_odo_gaps, _point_in_polygon, _settings_fernet,
                  _translations, _trend_cache, _validate_password, active_device,
                  active_vehicle, admin_required, debug_required,
@@ -163,13 +163,16 @@ def admin_values():
 
 @admin_bp.route("/api/settings")
 def get_settings():
-    """All settings as key-value object (sensitive fields decrypted)."""
+    """All settings as key-value object (sensitive fields decrypted), without
+    keys and tokens (SECRET_SETTINGS)."""
     db = get_db()
     rows = db.execute("SELECT key, value FROM settings").fetchall()
     db.close()
     f = _settings_fernet()
     result = {}
     for r in rows:
+        if r["key"] in SECRET_SETTINGS:
+            continue
         v = r["value"]
         if r["key"] in ENCRYPTED_SETTINGS:
             v = _decrypt_setting(f, v)
@@ -189,6 +192,8 @@ def save_settings():
     db = get_db()
     f = _settings_fernet()
     for key, value in data.items():
+        if key in SECRET_SETTINGS:
+            continue
         v = str(value)
         if key in ENCRYPTED_SETTINGS:
             v = _encrypt_setting(f, v)
@@ -1994,7 +1999,7 @@ def admin_db_stats():
             "purpose_meta", "preset_values", "settings", "vehicles",
             "charge_tariffs", "charge_readings", "charge_sessions",
             "charge_locations", "journeys", "journey_trips",
-            "electricity_bills",
+            "electricity_bills", "tibber_months", "tibber_hours",
         ]
         counts = {}
         for tbl in tables:

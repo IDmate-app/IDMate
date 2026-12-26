@@ -87,7 +87,8 @@ def _utc(epoch):
 @charge_billing_bp.route("/charges/export/all")
 def export_all():
     """Every charge of the vehicle with all stored values, below each charge its
-    single readings (time, kWh, meter, price), and the electricity bills. The
+    single readings (time, kWh, meter, price), the electricity bills and the
+    household's hours from Tibber (price and kWh, also without charging). The
     whole history unless from/to are given; the shared date range of the lists
     is neither used nor changed. Column 'Zeile' tells the kinds apart, so sums
     over one kind stay right."""
@@ -120,6 +121,8 @@ def export_all():
         rate = fm.flat_rates(db.execute("SELECT valid_from, pauschale_kwh FROM charge_tariffs").fetchall())
         bills = db.execute("SELECT * FROM electricity_bills WHERE ym >= ? AND ym <= ? ORDER BY ym",
                            (lo[:7], hi[:7])).fetchall() if allowed is None else []
+        hours = db.execute("SELECT * FROM tibber_hours WHERE local >= ? AND local <= ? ORDER BY start",
+                           (lo, hi)).fetchall() if allowed is None else []
     finally:
         db.close()
 
@@ -167,6 +170,10 @@ def export_all():
         w.writerow({"Zeile": "Stromrechnung", "Beginn": b["ym"], "kWh": _dec(b["kwh"]),
                     "Preis (EUR/kWh)": _dec(round(b["amount"] / b["kwh"], 6)), "Betrag (EUR)": _dec(b["amount"]),
                     "Notiz": _text(b["ref"])})
+
+    for h in hours:
+        w.writerow({"Zeile": "Haushalt-Stunde", "Beginn": h["local"] + ":00", "Beginn UTC": h["start"],
+                    "kWh": _dec(h["kwh"]), "Preis (EUR/kWh)": _dec(h["price"])})
 
     label = "_".join(x for x in (plate, date_from, date_to) if x).replace(" ", "-")
     label = "".join(c for c in label if c.isascii() and (c.isalnum() or c in "-_")) or "alle"

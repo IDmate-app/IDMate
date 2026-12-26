@@ -32,6 +32,8 @@ PROVIDERS = {
                   "note": "public OpenStreetMap server: at most one request a second; none for an own server"},
     "github": {"name": "GitHub (stick firmware releases)", "day": 1440, "month": None,
                "note": "without a token 60 requests an hour"},
+    "tibber": {"name": "Tibber (electricity prices and consumption)", "day": None, "month": None,
+               "note": "own token; fetched about once a day"},
 }
 
 _lock = threading.Lock()

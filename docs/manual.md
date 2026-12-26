@@ -57,7 +57,11 @@ The operator comes from the charge location (geofence) first, then from the rece
 - **Flat rate:** the price per kWh from Settings → Charges.
 - **Actual cost:** enter the supplier's electricity bill of the month (gross cost and kWh of the household). The price is cost ÷ kWh, so the base fee is included pro rata. Attach a copy of the bill. Without a bill for the month, printing is blocked.
 
-A table shows flat rate, actual cost and an estimate from the stored prices for every month of the year. The page **Basis** explains the price with the calculation and all sources. **+ 15 minutes** adds every single reading as an annex, if someone asks for it. The statement is checked against the meter: if energy is missing or counted twice, printing is blocked until it is fixed. Mark a month as billed to freeze it.
+A table shows flat rate, actual cost and an estimate for every month of the year, and which method brings more so far. The page **Basis** explains the price with the calculation and all sources. **+ 15 minutes** adds every single reading as an annex, if someone asks for it. The statement is checked against the meter: if energy is missing or counted twice, printing is blocked until it is fixed. Mark a month as billed to freeze it.
+
+**Tibber** (Settings → Interfaces, optional): with a token from developer.tibber.com, IDmate fetches the household's monthly consumption and cost and every hour's price once a day. It prefills the electricity bill in the print view and makes the comparison of both methods accurate. Tibber reports the cost without the monthly fees, so enter those once (Tibber fee, grid base price, metering). The bill stays the proof for the employer. The token is stored encrypted and never shown again.
+
+**Export all data** (charge list): every charge with its single 15-minute readings, the electricity bills and, with Tibber, every hour's price and household consumption, as CSV.
 
 **Gaps** (Settings → Gaps): missing meter energy, with an editor to fill it in. Duplicate readings are removed under Settings → Charges.
 

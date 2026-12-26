@@ -1172,6 +1172,27 @@ def m089_charge_billing(db, log):
     log.info("Migration: electricity_bills, billing_methods added")
 
 
+def m090_tibber(db, log):
+    """Tibber (tibber_api.py): the household's finished months and every hour's
+    price and consumption."""
+    tables = _tables(db)
+    if "tibber_months" not in tables:
+        db.execute("""CREATE TABLE tibber_months (
+            ym          TEXT PRIMARY KEY,
+            kwh         REAL NOT NULL,
+            cost        REAL NOT NULL,
+            fetched_at  TEXT DEFAULT (datetime('now'))
+        )""")
+    if "tibber_hours" not in tables:
+        db.execute("""CREATE TABLE tibber_hours (
+            start       TEXT PRIMARY KEY,
+            local       TEXT NOT NULL,
+            price       REAL NOT NULL,
+            kwh         REAL
+        )""")
+    log.info("Migration: tibber_months, tibber_hours added")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1262,6 +1283,7 @@ MIGRATIONS = [
     (87, "route_plans",            m087_route_plans),
     (88, "mate_places",            m088_mate_places),
     (89, "charge_billing",         m089_charge_billing),
+    (90, "tibber",                 m090_tibber),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

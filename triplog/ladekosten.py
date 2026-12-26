@@ -18,6 +18,7 @@ import re
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 import fahrzeugmodell as fm
+import tibber_api
 
 FLAT, ACTUAL = "flat", "actual"
 METHODS = (FLAT, ACTUAL)
@@ -167,16 +168,22 @@ def statement(db, year, month, own, flat_rate, year_rows, labels):
     else:
         rows = {s["id"]: _flat_cost(s, flat_rate) for s in own}
 
-    # The stored prices only give an estimate: they are the prices while the car
-    # charged, the statement needs the average of the whole household's month.
+    # Estimate of the months without a bill. With Tibber it is what the bill will
+    # say: the household's average of the month plus the monthly fees. Otherwise
+    # the stored prices while the car charged, which is only close to it.
+    house, fee = tibber_api.months(db), tibber_api.fee(db)
     months = []
     for ym, kwh, flat, dyn, dyn_kwh in year_rows:
-        b = bill_for(db, ym)
+        b, h = bill_for(db, ym), house.get(ym)
+        if h:
+            est = (h["cost"] + (fee or 0)) / h["kwh"] * (kwh or 0)
+        else:
+            est = dyn if dyn is not None and (dyn_kwh or 0) >= 0.98 * (kwh or 0) else None
         months.append({
-            "label": f"{ym[5:]}/{ym[:4]}", "kwh": kwh or 0, "flat": flat or 0,
-            "actual": float(cost(kwh, b["amount"], b["kwh"])) if b and kwh else None,
-            "estimate": dyn if dyn is not None and (dyn_kwh or 0) >= 0.98 * (kwh or 0) else None})
-    billed_months = [m for m in months if m["actual"] is not None]
+            "label": f"{ym[5:]}/{ym[:4]}", "kwh": kwh or 0, "flat": flat or 0, "estimate": est, "tibber": bool(h),
+            "actual": float(cost(kwh, b["amount"], b["kwh"])) if b and kwh else None})
+    known = [m for m in months if m["actual"] is not None or m["estimate"] is not None]
+    this = house.get(f"{year}-{month.zfill(2)}") if year and month else None
 
     official = OFFICIAL_FLAT.get(int(year)) if year and str(year).isdigit() else None
     is_official = official is not None and abs(official - flat_rate) < 1e-9
@@ -195,8 +202,11 @@ def statement(db, year, month, own, flat_rate, year_rows, labels):
         "flat_total": flat_total,
         "actual_total": float(actual_total) if bill else None,
         "months": months,
-        "year": {"months": len(billed_months), "actual": round(sum(m["actual"] for m in billed_months), 2),
-                 "flat": sum(m["flat"] for m in billed_months)},
+        "year": {"months": len(known), "flat": sum(m["flat"] for m in known),
+                 "actual": sum(m["actual"] if m["actual"] is not None else m["estimate"] for m in known)},
+        "tibber": any(m["tibber"] for m in months), "fee_missing": fee is None,
+        "prefill": {"amount": round(this["cost"] + (fee or 0), 2), "kwh": round(this["kwh"], 3), "fees": fee}
+                   if this and this["complete"] and not bill else None,
         "flat_official": is_official,
         "flat_should_be": official if official is not None and not is_official else None,
         "over_house": bool(bill and sum(kwhs) > bill["kwh"]),
