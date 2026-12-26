@@ -1193,6 +1193,22 @@ def m090_tibber(db, log):
     log.info("Migration: tibber_months, tibber_hours added")
 
 
+def m091_charge_splits(db, log):
+    """Charges split by hand (charge_parts.py): one row per part, ``at_ts`` is
+    its first reading. ``original`` (first part only) is the charge before the
+    split, for undo."""
+    if "charge_splits" not in _tables(db):
+        db.execute("""CREATE TABLE charge_splits (
+            id            INTEGER PRIMARY KEY,
+            vehicle_plate TEXT NOT NULL,
+            base          TEXT NOT NULL,
+            number        TEXT NOT NULL,
+            at_ts         TEXT NOT NULL,
+            original      TEXT
+        )""")
+    log.info("Migration: charge_splits added")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1284,6 +1300,7 @@ MIGRATIONS = [
     (88, "mate_places",            m088_mate_places),
     (89, "charge_billing",         m089_charge_billing),
     (90, "tibber",                 m090_tibber),
+    (91, "charge_splits",          m091_charge_splits),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

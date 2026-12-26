@@ -1947,5 +1947,19 @@
   "mdl_p_tibber_note": "eigener Token; Abruf etwa einmal am Tag",
   "admin_db_tbl_tibber_months": "Tibber: Monate",
   "admin_db_tbl_tibber_hours": "Tibber: Stunden",
-  "admin_db_tbl_electricity_bills": "Stromrechnungen"
+  "admin_db_tbl_electricity_bills": "Stromrechnungen",
+  "charges_split": "Ladung teilen",
+  "charges_split_intro": "Stecken mehrere Ladevorgänge in einer Ladung, kannst du sie hier trennen. Vorgeschlagen sind lange Pausen und Pausen mit neuem km-Stand. Die Summe der kWh und Kosten bleibt gleich.",
+  "charges_split_here": "hier trennen",
+  "charges_split_pause": "Pause {0}",
+  "charges_split_new_km": "neuer km-Stand",
+  "charges_split_do": "Teilen",
+  "charges_split_undo": "Teilung aufheben",
+  "charges_split_is_part": "Diese Ladung ist ein Teil einer geteilten Ladung.",
+  "charges_split_month": "Achtung: Ein Teil liegt in einem anderen Monat. Die Monatsabrechnungen ändern sich dadurch.",
+  "charges_split_none": "Bitte mindestens eine Trennstelle wählen.",
+  "charges_split_again": "Diese Ladung ist schon ein Teil einer geteilten Ladung. Bitte zuerst die Teilung aufheben.",
+  "charges_split_merged": "Diese Ladung wurde zusammengeführt. Bitte in der Liste „Zusammenführung aufheben“ benutzen.",
+  "charges_split_changed": "Ein Teil wurde inzwischen gelöscht. Die Teilung lässt sich nicht mehr aufheben.",
+  "charges_split_readings": "Die Einzelmessungen ergeben nicht die Summe dieser Ladung. Teilen würde kWh verlieren."
 }

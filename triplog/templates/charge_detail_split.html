@@ -1,0 +1,55 @@
+{# Split a charge that holds several plug-ins, or undo it (charge_parts.py) #}
+{% macro at(ts) %}{{ ts[8:10] }}.{{ ts[5:7] }}. {{ ts[11:16] }}{% endmacro %}
+<style>
+  .split{margin:0 0 1rem;padding:0.7rem 0.8rem;border:1px solid var(--border);border-radius:8px;background:var(--bg-card);font-size:0.82rem}
+  .split summary{cursor:pointer;font-weight:600}
+  .split p{margin:0.5rem 0;color:var(--text-2)}
+  .split ol{list-style:none;margin:0.6rem 0;padding:0}
+  .split .run{padding:0.4rem 0.6rem;border-left:3px solid var(--accent);font-variant-numeric:tabular-nums}
+  .split .cut{display:flex;gap:0.5rem;align-items:center;min-height:2.4rem;padding:0 0.6rem;color:var(--text-2);cursor:pointer}
+  .split .cut:has(:checked){color:var(--text-1);font-weight:600}
+  .split button{padding:0.4rem 0.8rem;border-radius:6px;border:1px solid var(--border);background:transparent;color:var(--text-1);font-size:0.8rem;cursor:pointer}
+  .split button.go{border:none;background:var(--success-btn);color:#fff}
+  .split .msg{margin-left:0.5rem;color:var(--danger)}
+</style>
+{% if split_part %}
+<div class="split">
+  <span>{{ t.charges_split_is_part }}</span>
+  <button data-onclick="unsplitCharge">{{ t.charges_split_undo }}</button><span class="msg" id="splitMsg" role="status"></span>
+</div>
+{% else %}
+<details class="split" {% if split_blocks|selectattr('propose')|list %}open{% endif %}>
+  <summary>{{ t.charges_split }}</summary>
+  <p>{{ t.charges_split_intro }}</p>
+  <ol>
+    {% for b in split_blocks %}
+    {% if not loop.first %}
+    <li><label class="cut"><input type="checkbox" class="split-at" value="{{ b.at }}" data-onchange="splitMonth" {% if b.propose %}checked{% endif %}>
+      {{ t.charges_split_here }}{% if b.pause %} · {{ t.charges_split_pause|replace('{0}', (b.pause // 60 ~ ' h ' if b.pause >= 60 else '') ~ b.pause % 60 ~ ' min') }}{% endif %}{% if b.new_km %} · {{ t.charges_split_new_km }}{% endif %}</label></li>
+    {% endif %}
+    <li class="run">{{ at(b.at) }} – {{ at(b.end) }} · {{ '%.2f' % b.kwh }} kWh{% if b.km is not none %} · {{ '%.0f' % b.km }} km{% endif %}</li>
+    {% endfor %}
+  </ol>
+  <p id="splitMonthHint" style="display:none;color:var(--warning,#d29922)">{{ t.charges_split_month }}</p>
+  <button class="go" data-onclick="splitCharge">{{ t.charges_split_do }}</button><span class="msg" id="splitMsg" role="status"></span>
+</details>
+{% endif %}
+<script nonce="{{ csp_nonce }}">
+  async function splitPost(path, body) {
+    const msg = document.getElementById('splitMsg');
+    msg.textContent = '';
+    try {
+      const res = await fetch('/api/charge/sessions/{{ session.id }}/' + path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const d = await res.json();
+      if (d.ok) location.href = '/charges/' + (d.id || d.ids[0]);
+      else msg.textContent = d.error;
+    } catch (e) { msg.textContent = {{ t.common_error|tojson }}; }
+  }
+  function splitCharge() { splitPost('split', { at: [...document.querySelectorAll('.split-at:checked')].map(c => c.value) }); }
+  function unsplitCharge() { splitPost('unsplit', {}); }
+  function splitMonth() {
+    const hint = document.getElementById('splitMonthHint'), own = {{ session.start_time[:7]|tojson }};
+    if (hint) hint.style.display = [...document.querySelectorAll('.split-at:checked')].some(c => c.value.slice(0, 7) !== own) ? '' : 'none';
+  }
+  splitMonth();
+</script>

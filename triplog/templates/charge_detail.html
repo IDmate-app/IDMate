@@ -186,6 +186,7 @@
     {% endif %}
 
     {% if not session.is_external %}
+    {% if current_user.is_admin and (split_part or split_blocks|length > 1) %}{% include "charge_detail_split.html" %}{% endif %}
     <!-- Readings table -->
     <table id="readingsTable">
       <thead>

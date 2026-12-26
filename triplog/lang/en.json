@@ -1947,5 +1947,19 @@
   "mdl_p_tibber_note": "own token; fetched about once a day",
   "admin_db_tbl_tibber_months": "Tibber: months",
   "admin_db_tbl_tibber_hours": "Tibber: hours",
-  "admin_db_tbl_electricity_bills": "Electricity bills"
+  "admin_db_tbl_electricity_bills": "Electricity bills",
+  "charges_split": "Split charge",
+  "charges_split_intro": "If one charge holds several plug-ins, separate them here. Long pauses and pauses with a new odometer value are suggested. The total kWh and cost stay the same.",
+  "charges_split_here": "split here",
+  "charges_split_pause": "pause {0}",
+  "charges_split_new_km": "new odometer value",
+  "charges_split_do": "Split",
+  "charges_split_undo": "Undo split",
+  "charges_split_is_part": "This charge is part of a split charge.",
+  "charges_split_month": "Note: one part lies in another month. The monthly statements change.",
+  "charges_split_none": "Please choose at least one place to split.",
+  "charges_split_again": "This charge is already part of a split charge. Please undo the split first.",
+  "charges_split_merged": "This charge was merged. Please use the unmerge button in the list.",
+  "charges_split_changed": "One part was deleted meanwhile. The split cannot be undone any more.",
+  "charges_split_readings": "The single readings do not add up to the total of this charge. Splitting would lose kWh."
 }

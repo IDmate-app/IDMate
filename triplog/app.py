@@ -58,6 +58,7 @@ import teslamate_import
 import import_job
 import geocoder as geo
 import fahrzeugmodell as fm
+import charge_parts
 import vehicle_trash
 from plmn import PLMN_INFO, plmn_info, plmn_color
 
@@ -5155,6 +5156,58 @@ def _influx_soc_for_session(device, start_local, end_local, client=None):
     return result
 
 
+def session_soc(db, device, main_reads, start_time, end_time, odo, client=None):
+    """(odometer, soc_start, soc_end) of a charge; ``main_reads``: its visible window."""
+    # SOC: first and last non-null soc value from the webhook readings…
+    soc_vals = [r['soc'] for r in main_reads if r.get('soc') is not None]
+    soc_start = soc_vals[0] if soc_vals else None
+    soc_end = soc_vals[-1] if soc_vals else None
+    # …then prefer the CAN telemetry from InfluxDB (state before/after the
+    # charge) when the vehicle has a device tag — catches charge starts the
+    # webhook missed. Only soc_start/soc_end change; readings stay intact.
+    if device:
+        inf_start, inf_end = _influx_soc_for_session(
+            device, main_reads[0]['timestamp'], main_reads[-1]['timestamp'],
+            client=client)
+        if inf_start is not None:
+            soc_start = inf_start
+        if inf_end is not None:
+            soc_end = inf_end
+
+    # Trip fallback for missing/stale HA values (VW-ID integration hangs):
+    #   - last trip BEFORE the charge → SoC the car was parked at = soc_start,
+    #     plus its end odometer (sanity anchor for misassigned charges).
+    #   - FIRST trip AFTER the charge → SoC the car drove off with = soc_end
+    #     (the "charged to 80%" value the user expects) and its start
+    #     odometer. This is the post-charge counterpart, picked up as soon
+    #     as the detector saves a new trip; before that the values stay None
+    #     and the row remains flagged incomplete (red).
+    if device and (not odo or soc_start is None or soc_end is None):
+        lt = db.execute(
+            "SELECT odo_end, soc_end FROM trips WHERE device = ? "
+            "AND end_time IS NOT NULL AND datetime(end_time) <= datetime(?) "
+            "ORDER BY datetime(end_time) DESC LIMIT 1",
+            (device, start_time),
+        ).fetchone()
+        nt = db.execute(
+            "SELECT odo_start, soc_start FROM trips WHERE device = ? "
+            "AND start_time IS NOT NULL AND datetime(start_time) >= datetime(?) "
+            "ORDER BY datetime(start_time) ASC LIMIT 1",
+            (device, end_time or start_time),
+        ).fetchone()
+        if lt:
+            if not odo and lt["odo_end"] is not None:
+                odo = round(lt["odo_end"])
+            if soc_start is None and lt["soc_end"] is not None:
+                soc_start = lt["soc_end"]
+        if nt:
+            if not odo and nt["odo_start"] is not None:
+                odo = round(nt["odo_start"])
+            if soc_end is None and nt["soc_start"] is not None:
+                soc_end = nt["soc_start"]
+    return odo, soc_start, soc_end
+
+
 def _billed_floor(db):
     """Inclusive lower bound for rebuilds: sessions whose start_time is before
     this are billed (manually set 'charge_billed_until' date) and must NEVER be
@@ -5361,8 +5414,8 @@ def _rebuild_charge_sessions_impl(db, since=None):
     # odometer would have changed). A Tibber pause leaves no trip → stays one
     # charge. For unidentified charges (OFF/unknown, no device) we cannot check
     # trips, so fall back to a long time gap.
-    _GAP_CHECK_MIN = 20    # > one 15-min interval → check whether the car moved
-    _OFF_GAP_MIN = 720     # no device → split only on a >12 h gap
+    _GAP_CHECK_MIN = charge_parts.PAUSE_MIN     # check whether the car moved
+    _OFF_GAP_MIN = charge_parts.NEW_PLUG_MIN    # no device → split only on a >12 h gap
     by_plate = defaultdict(list)
     for r in reads_mut:
         by_plate[r['vehicle_plate']].append(r)
@@ -5376,10 +5429,11 @@ def _rebuild_charge_sessions_impl(db, since=None):
     def _ueberbrueckt(plate, t1, t2):
         return any(f <= t1 and t2 <= t for f, t in bridges.get(plate, ()))
 
+    splits = charge_parts.forced(db)
     groups = []  # list of (plate, [readings]) — one entry per charge
     for plate, preads in by_plate.items():
         device = plate_device.get(plate)
-        cur_group, prev = [], None
+        cur_group, prev, odo = [], None, None
         for r in preads:
             split = False
             if cur_group and prev is not None:
@@ -5403,13 +5457,22 @@ def _rebuild_charge_sessions_impl(db, since=None):
                         (device, prev['timestamp'], r['timestamp']),
                     ).fetchone()
                     split = moved is not None
+                # The trip can be missing (stick unplugged): a higher odometer
+                # after the pause says the same.
+                if not split and gap > _GAP_CHECK_MIN:
+                    split = charge_parts.drove(db, device, prev, odo, r)
                 if split and _ueberbrueckt(plate, prev['timestamp'], r['timestamp']):
                     split = False
+                # Split by hand (charge_parts.py)
+                if any(prev['timestamp'] < a <= r['timestamp'] for a in splits.get(plate, ())):
+                    split = True
             if split:
                 groups.append((plate, cur_group))
                 cur_group = []
+                odo = None
             cur_group.append(r)
             prev = r
+            odo = charge_parts.highest(odo, r['odometer'])
         if cur_group:
             groups.append((plate, cur_group))
 
@@ -5417,132 +5480,14 @@ def _rebuild_charge_sessions_impl(db, since=None):
     # per session). Short timeout so a slow Influx can't hang the rebuild.
     _soc_client = detector.get_influx(timeout_ms=2500)
     for plate, reads in groups:
-        # Trim leading/trailing low-energy readings — the ~300 Wh Easee+Tibber
-        # handshake at plug-in, post-charge trickle, and any plug/unplug micro
-        # charges around the actual session. The MAIN window drives the visible
-        # times (so the log doesn't show when you plugged in at home, only when
-        # the wallbox actually charged); the FULL window keeps energy + costs
-        # honest (you paid for the handshake too — don't drop it from totals).
-        # Threshold = max(30 % of the session's strongest reading, 0.1 kWh):
-        # excludes a handshake even at low-power charging while keeping a
-        # uniform low-current real charge intact. Interior low-power readings
-        # (Tibber pause hours) stay in the main window.
-        _max_kwh = max((r['kwh'] or 0) for r in reads)
-        _thr = max(_max_kwh * 0.30, 0.1)
-        _fi = next((i for i, r in enumerate(reads) if (r['kwh'] or 0) >= _thr), None)
-        _li = next((i for i in range(len(reads) - 1, -1, -1) if (reads[i]['kwh'] or 0) >= _thr), None)
-        main_reads = reads[_fi:_li + 1] if _fi is not None else reads
+        row = charge_parts.totals(db, reads)
+        main_reads = row.pop("main")
+        row["odometer"], row["soc_start"], row["soc_end"] = session_soc(
+            db, plate_device.get(plate), main_reads, row["start_time"], row["end_time"], row["odometer"], _soc_client)
 
-        # Display window: main charge only.
-        start_time = main_reads[0]['timestamp']
-        end_time = main_reads[-1]['timestamp']
-        # Energy + costs + meter readings: full plug-in (every kWh you paid for).
-        total_kwh = sum(r['kwh'] or 0 for r in reads)
-        _odo_vals = [r['odometer'] for r in reads if r['odometer'] is not None]
-        odo = round(_odo_vals[-1]) if _odo_vals else None
-        m_start = reads[0]['meter_start']
-        m_end = reads[-1]['meter_end']
-
-        try:
-            t0 = datetime.fromisoformat(start_time)
-            t1 = datetime.fromisoformat(end_time)
-            # Estimate actual end time within last 15-min interval:
-            # Use avg kW from previous reading to calculate how many minutes
-            # the last main reading's kWh actually took.
-            last_kwh = main_reads[-1]['kwh'] or 0
-            if len(main_reads) >= 2 and last_kwh > 0:
-                prev_kwh = main_reads[-2]['kwh'] or 0
-                if prev_kwh > 0:
-                    prev_kw = prev_kwh * 4  # kWh per 15min -> kW
-                    last_minutes = min((last_kwh / prev_kw) * 60, 15)
-                else:
-                    last_minutes = 15
-            else:
-                last_minutes = 15
-            t1_adj = t1 + timedelta(minutes=round(last_minutes))
-            end_time = t1_adj.isoformat()
-            # real elapsed time (a charge through the double hour is 1 h longer)
-            _el = ((main_reads[-1]['_utc'] - main_reads[0]['_utc']) / 60
-                   if main_reads[0]['_utc'] is not None and main_reads[-1]['_utc'] is not None
-                   else (t1 - t0).total_seconds() / 60)
-            duration_min = max(int(_el + round(last_minutes)), 15)
-        except Exception:
-            duration_min = 15
-
-        avg_kw = round(total_kwh / (duration_min / 60), 2) if duration_min > 0 else 0
-
-        # Costs over ALL readings — the handshake/trickle is metered and billed.
-        cost_tibber = sum(
-            (r['kwh'] or 0) * (r['tibber_price'] or 0) + (r['tibber_grundgebuehr'] or 0)
-            for r in reads
-        )
-
-        pauschale = fm.flat_rate(db, start_time)
-
-        cost_pauschale = total_kwh * pauschale
-        cost_diff = cost_pauschale - cost_tibber
-        avg_tibber = cost_tibber / total_kwh if total_kwh > 0 else 0
-
-        # SOC: first and last non-null soc value from the webhook readings…
-        soc_vals = [r['soc'] for r in main_reads if r.get('soc') is not None]
-        soc_start = soc_vals[0] if soc_vals else None
-        soc_end = soc_vals[-1] if soc_vals else None
-        # …then prefer the CAN telemetry from InfluxDB (state before/after the
-        # charge) when the vehicle has a device tag — catches charge starts the
-        # webhook missed. Only soc_start/soc_end change; readings stay intact.
-        device = plate_device.get(plate)
-        if device:
-            inf_start, inf_end = _influx_soc_for_session(
-                device, main_reads[0]['timestamp'], main_reads[-1]['timestamp'],
-                client=_soc_client)
-            if inf_start is not None:
-                soc_start = inf_start
-            if inf_end is not None:
-                soc_end = inf_end
-
-        # Trip fallback for missing/stale HA values (VW-ID integration hangs):
-        #   - last trip BEFORE the charge → SoC the car was parked at = soc_start,
-        #     plus its end odometer (sanity anchor for misassigned charges).
-        #   - FIRST trip AFTER the charge → SoC the car drove off with = soc_end
-        #     (the "charged to 80%" value the user expects) and its start
-        #     odometer. This is the post-charge counterpart, picked up as soon
-        #     as the detector saves a new trip; before that the values stay None
-        #     and the row remains flagged incomplete (red).
-        if device and (not odo or soc_start is None or soc_end is None):
-            lt = db.execute(
-                "SELECT odo_end, soc_end FROM trips WHERE device = ? "
-                "AND end_time IS NOT NULL AND datetime(end_time) <= datetime(?) "
-                "ORDER BY datetime(end_time) DESC LIMIT 1",
-                (device, start_time),
-            ).fetchone()
-            nt = db.execute(
-                "SELECT odo_start, soc_start FROM trips WHERE device = ? "
-                "AND start_time IS NOT NULL AND datetime(start_time) >= datetime(?) "
-                "ORDER BY datetime(start_time) ASC LIMIT 1",
-                (device, end_time or start_time),
-            ).fetchone()
-            if lt:
-                if not odo and lt["odo_end"] is not None:
-                    odo = round(lt["odo_end"])
-                if soc_start is None and lt["soc_end"] is not None:
-                    soc_start = lt["soc_end"]
-            if nt:
-                if not odo and nt["odo_start"] is not None:
-                    odo = round(nt["odo_start"])
-                if soc_end is None and nt["soc_start"] is not None:
-                    soc_end = nt["soc_start"]
-
-        cur = db.execute("""
-            INSERT INTO charge_sessions
-            (vehicle_plate, start_time, end_time, meter_start, meter_end,
-             total_kwh, duration_minutes, avg_kw, odometer, cost_tibber,
-             cost_pauschale, cost_diff, avg_tibber_price, soc_start, soc_end)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """, (plate, start_time, end_time, m_start, m_end,
-              round(total_kwh, 3), duration_min, avg_kw, odo,
-              round(cost_tibber, 4), round(cost_pauschale, 4),
-              round(cost_diff, 4), round(avg_tibber, 4),
-              soc_start, soc_end))
+        row = {"vehicle_plate": plate, **row}
+        cur = db.execute(f"INSERT INTO charge_sessions ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
+                         list(row.values()))
 
         session_id = cur.lastrowid
         reading_ids = [r['id'] for r in reads]
@@ -7205,6 +7150,7 @@ from blueprints.auth import auth_bp  # noqa: E402
 from blueprints.journeys import journeys_bp  # noqa: E402
 from blueprints.charges import charges_bp  # noqa: E402
 from blueprints.charge_billing import charge_billing_bp  # noqa: E402
+from blueprints.charge_split import charge_split_bp  # noqa: E402
 from blueprints.tibber_admin import tibber_admin_bp  # noqa: E402
 from blueprints.trips import trips_bp  # noqa: E402
 from blueprints.admin import admin_bp  # noqa: E402
@@ -7221,6 +7167,7 @@ app.register_blueprint(auth_bp)
 app.register_blueprint(journeys_bp)
 app.register_blueprint(charges_bp)
 app.register_blueprint(charge_billing_bp)
+app.register_blueprint(charge_split_bp)
 app.register_blueprint(tibber_admin_bp)
 app.register_blueprint(trips_bp)
 app.register_blueprint(admin_bp)

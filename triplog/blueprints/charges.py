@@ -14,6 +14,7 @@ import hmac
 import io
 
 import beleg
+import charge_parts
 import fahrzeugmodell as fm
 import ladekosten
 from datetime import datetime, timedelta, timezone
@@ -1197,8 +1198,12 @@ def charge_detail(session_id):
         if lt_row:
             loc_type = lt_row['type'] or 'ac'
 
+    split_part = not sess['is_external'] and charge_parts.is_part(db, sess)
+    split_blocks = [] if sess['is_external'] or not readings else charge_parts.blocks(readings)
     db.close()
     return render_template("charge_detail.html",
+                           split_part=split_part,
+                           split_blocks=split_blocks,
                            beleg_schemata=[s.name for s in beleg.SCHEMATA],
                            session=sess,
                            readings=readings,
@@ -1776,6 +1781,8 @@ def merge_charge_sessions():
         floor = _billed_floor(db)
         if floor and rows[0]["start_time"] < floor:
             return _fehler("charges_merge_billed", 409)
+        if any(charge_parts.is_part(db, r) for r in rows):
+            return _fehler("charges_split_again", 409)
         dazwischen = db.execute(
             "SELECT COUNT(*) FROM charge_sessions WHERE vehicle_plate = ? AND is_external = 0 "
             "AND datetime(start_time) >= datetime(?) AND datetime(start_time) <= datetime(?)",

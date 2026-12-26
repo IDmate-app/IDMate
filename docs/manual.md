@@ -44,7 +44,9 @@ Live map with heading, SoC, range (from your recent consumption), charging state
 
 ![Charge log](screenshots/Charge%20Log.png)
 
-**Wallbox charges** come from 15-minute meter readings (see [Home Assistant](home-assistant.md)). Readings are grouped into one session per plug-in; a session is split only if the car was driven in between. Several cars on one meter are fine.
+**Wallbox charges** come from 15-minute meter readings (see [Home Assistant](home-assistant.md)). Readings are grouped into one session per plug-in; a new session starts after a pause if the car was driven in between (a recorded trip or a higher odometer value) or if the pause is longer than 12 hours. Several cars on one meter are fine.
+
+**Split a charge** (charge page): if one charge still holds several plug-ins, IDmate lists its runs and suggests where to split. This also works for billed charges: the total kWh and cost stay the same, the parts are numbered 98a, 98b, … and the split can be undone.
 
 **External charges** (DC, public AC):
 - detected automatically from a SoC rise between two trips,
