@@ -1154,6 +1154,24 @@ def m088_mate_places(db, log):
         log.info("Migration: mate_places added")
 
 
+def m089_charge_billing(db, log):
+    """Statement at actual cost: the supplier's electricity bill per month and
+    the billing method per calendar year (no row = flat rate, as before)."""
+    tables = _tables(db)
+    if "electricity_bills" not in tables:
+        db.execute("""CREATE TABLE electricity_bills (
+            ym          TEXT PRIMARY KEY,
+            amount      REAL NOT NULL CHECK (amount > 0),
+            kwh         REAL NOT NULL CHECK (kwh > 0),
+            fees        REAL,
+            ref         TEXT,
+            updated_at  TEXT DEFAULT (datetime('now'))
+        )""")
+    if "billing_methods" not in tables:
+        db.execute("CREATE TABLE billing_methods (year TEXT PRIMARY KEY, method TEXT NOT NULL)")
+    log.info("Migration: electricity_bills, billing_methods added")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1243,6 +1261,7 @@ MIGRATIONS = [
     (86, "read_api_logbook",       m086_read_api_logbook),
     (87, "route_plans",            m087_route_plans),
     (88, "mate_places",            m088_mate_places),
+    (89, "charge_billing",         m089_charge_billing),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

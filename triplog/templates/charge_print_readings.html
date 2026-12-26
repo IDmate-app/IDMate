@@ -1,0 +1,41 @@
+{# Charge print, annex on demand: every stored 15-minute value of the month's charges. #}
+<style>
+  .rd td,.rd th{padding:1px 6px;font-size:8pt;line-height:1.3}
+  .rd thead{display:table-header-group}
+  .rd tr{break-inside:avoid;page-break-inside:avoid}
+  .rd .sum td{font-weight:700;border-top:1px solid #666}
+</style>
+<div class="page-break-before">
+  <div class="page-hdr">
+    <span class="page-hdr-title">{{ t.readings_title }}</span>
+    <span class="page-hdr-sub">{{ month_name }} {{ year }} &middot; {{ vehicle.plate if vehicle else filter_vehicle }}</span>
+  </div>
+  <div class="letter-text">{{ t.readings_intro_actual if billing.method == 'actual' else t.readings_intro_flat }}</div>
+  <table class="rd">
+    <thead><tr>
+      <th>{{ t.print_col_nr }}</th><th>{{ t.print_col_date }}</th><th>{{ t.print_col_time }}</th>
+      <th class="num">{{ t.print_col_meter_start }}</th><th class="num">{{ t.print_col_meter_end }}</th>
+      <th class="num">kWh</th><th class="num">ct/kWh</th><th class="num">{{ t.readings_col_fee }}</th><th class="num">{{ t.print_col_cost }} €</th>
+    </tr></thead>
+    <tbody>
+    {% for c in annex %}
+      {% for r in c.rows %}
+      <tr><td>{{ c.label }}</td><td>{{ r.day }}</td><td>{{ r.time }}</td>
+        <td class="num">{{ '%.2f' % r.meter_start if r.meter_start is not none else '–' }}</td>
+        <td class="num">{{ '%.2f' % r.meter_end if r.meter_end is not none else '–' }}</td>
+        <td class="num">{{ '%.3f' % r.kwh }}</td>
+        <td class="num">{{ '%.2f' % (r.price * 100) if r.price is not none else '–' }}</td>
+        <td class="num">{{ '%.4f' % r.fee }}</td>
+        <td class="num">{{ '%.4f' % r.cost if r.cost is not none else '–' }}</td></tr>
+      {% endfor %}
+      <tr class="sum"><td>{{ c.label }}</td>
+      {% if c.price is not none %}
+        <td colspan="4">{{ t.readings_sum }}{% if c.unpriced %} ({{ t.readings_unpriced|replace('{0}', c.unpriced|string) }}){% endif %}</td>
+        <td class="num">{{ '%.3f' % c.kwh }}</td><td class="num">{{ '%.2f' % (c.price * 100) }}</td><td></td><td class="num">{{ '%.2f' % c.cost }}</td>
+      {% else %}
+        <td colspan="8">{{ t.readings_none }}</td>
+      {% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>

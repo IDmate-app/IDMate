@@ -112,6 +112,7 @@
       <button class="settings-btn" data-onclick="toggleImport" style="border-color:var(--success);color:var(--success)">{{ t.charges_external_charge }}</button>
       <button class="settings-btn" data-onclick="openPrint">{{ t.charges_print_view }}</button>
       <button class="settings-btn" data-onclick="exportCsv" title="{{ t.charges_export_csv_hint }}">{{ t.charges_export_csv }}</button>
+      <button class="settings-btn" data-onclick="exportAll" title="{{ t.charges_export_all_hint }}">{{ t.charges_export_all }}</button>
       <span class="stats" id="stats"></span>
     </div>
 
@@ -609,6 +610,12 @@
       const p = new URLSearchParams(location.search);
       p.set('ext', document.getElementById('showExt').checked ? '1' : '0');
       location.href = '/charges/export/csv?' + p.toString();
+    }
+
+    // Every charge with its single readings, whole history of the vehicle.
+    function exportAll() {
+      const v = new URLSearchParams(location.search).get('vehicle');
+      location.href = '/charges/export/all' + (v ? '?vehicle=' + encodeURIComponent(v) : '');
     }
 
     function openPrint() {

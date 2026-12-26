@@ -15,6 +15,7 @@ import io
 
 import beleg
 import fahrzeugmodell as fm
+import ladekosten
 from datetime import datetime, timedelta, timezone
 
 import config
@@ -677,10 +678,20 @@ def charges_print():
     # fallback below.
     own_sessions = [s for s in sessions if s['is_home_charge']]
     own_total_kwh = sum(s['total_kwh'] or 0 for s in own_sessions)
-    own_total_cost = sum(
-        (s['cost_pauschale'] if s['cost_pauschale'] is not None else (s['total_kwh'] or 0) * pauschale_kwh)
-        for s in own_sessions
-    )
+    # Flat rate or actual cost (supplier's bill of the month), chosen per
+    # calendar year: price, cost per charge and total come from ladekosten.
+    year_rows = [tuple(r) for r in db.execute(
+        "SELECT strftime('%Y-%m', start_time) AS ym, SUM(total_kwh) AS kwh, "
+        "SUM(COALESCE(cost_pauschale, COALESCE(total_kwh, 0) * ?)) AS flat, SUM(cost_tibber) AS dyn, "
+        "SUM(CASE WHEN cost_tibber IS NOT NULL THEN total_kwh END) AS dyn_kwh FROM charge_sessions "
+        "WHERE strftime('%Y', start_time) = ? AND (? = '' OR vehicle_plate = ?) AND " + _IS_HOME_SQL +
+        " GROUP BY ym ORDER BY ym",
+        (pauschale_kwh, year, filter_vehicle, filter_vehicle)).fetchall()]
+    # the numbers of the statement's table, also used by its other pages
+    labels = {s["id"]: str(s["session_number"] or i) for i, s in enumerate(sessions, 1)}
+    billing = ladekosten.statement(db, year, month, own_sessions, pauschale_kwh, year_rows, labels)
+    price_kwh = billing["price"]
+    own_total_cost = billing["total"]
 
     # Month/year display
     month_int = int(month) if month else datetime.now().month
@@ -782,7 +793,7 @@ def charges_print():
         '{month}': month_name, '{year}': year_str,
         '{plate}': plate or '', '{model}': model,
         '{kwh}': f"{own_total_kwh:.2f}", '{cost}': f"{own_total_cost:.2f}",
-        '{pauschale}': f"{pauschale_kwh:.2f}",
+        '{pauschale}': f"{price_kwh:.4f}" if billing["method"] == ladekosten.ACTUAL else f"{pauschale_kwh:.2f}",
     }
     for key, val in replacements.items():
         invoice_intro = invoice_intro.replace(key, val)
@@ -790,6 +801,9 @@ def charges_print():
 
     # ── Optional print sections ──
     show_infos = request.args.get("infos") == "1"
+    show_basis = request.args.get("basis") != "0"   # on unless switched off
+    # Annex with the 15-minute values: only on demand, the statement does not need it
+    annex = ladekosten.readings_annex(db, own_sessions, labels) if request.args.get("readings") == "1" else None
     show_stats = request.args.get("stats") == "1"
     show_ext_stats = request.args.get("ext_stats") == "1"
     stats_data = {}
@@ -869,8 +883,13 @@ def charges_print():
             (pauschale_kwh, filter_vehicle)
         ).fetchall()
         charge_by_month = {}
+        # Months billed at actual cost show that cost here too, so the
+        # statistics never contradict the statement.
+        actual_rates = ladekosten.actual_rates(db)
         for r in charge_rows:
-            charge_by_month[r['ym']] = {'kwh': r['sum_kwh'] or 0, 'cost': r['sum_cost'] or 0}
+            m_cost = ((r['sum_kwh'] or 0) * actual_rates[r['ym']] if r['ym'] in actual_rates
+                      else r['sum_cost'] or 0)
+            charge_by_month[r['ym']] = {'kwh': r['sum_kwh'] or 0, 'cost': m_cost}
 
         # Consumption per 100km via the reference interval walk (see
         # _interval_walk: home→home segments, SoC-corrected to REAL
@@ -887,6 +906,10 @@ def charges_print():
             "ORDER BY datetime(start_time)",
             (pauschale_kwh, filter_vehicle)
         ).fetchall()
+        all_sessions_ordered = [
+            {**dict(r), 'session_cost': (r['total_kwh'] or 0) * actual_rates[r['ym']]}
+            if r['is_home_charge'] and r['ym'] in actual_rates else r
+            for r in all_sessions_ordered]
         cons_by_month, incl_by_month = _interval_walk(all_sessions_ordered)
 
         # External-charge sums per month — for the ext-stats section below.
@@ -1029,8 +1052,8 @@ def charges_print():
         # every kilometre the telemetry missed.
         month_total_dist = driven_by_month.get(cur_ym, 0)
 
-        # Tariff comparison: home flat-rate vs. external avg in current month
-        home_ct = pauschale_kwh * 100
+        # Tariff comparison: home price vs. external avg in current month
+        home_ct = price_kwh * 100
         ext_kwh_cur = cur_ext.get('kwh', 0) or 0
         ext_cost_cur = cur_ext.get('cost', 0) or 0
         ext_ct = (ext_cost_cur / ext_kwh_cur * 100) if ext_kwh_cur > 0 else None
@@ -1071,6 +1094,10 @@ def charges_print():
                            date_from=date_from,
                            date_to=date_to,
                            pauschale_kwh=pauschale_kwh,
+                           billing=billing,
+                           show_basis=show_basis,
+                           annex=annex,
+                           labels=labels,
                            own_total_kwh=own_total_kwh,
                            own_total_cost=own_total_cost,
                            excluded_sessions=excluded_sessions,

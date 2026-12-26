@@ -53,7 +53,11 @@ Live map with heading, SoC, range (from your recent consumption), charging state
 
 The operator comes from the charge location (geofence) first, then from the receipt.
 
-**Print / billing:** a monthly statement for your employer with flat rate or dynamic tariff. It is checked against the meter: if energy is missing or counted twice, printing is blocked until it is fixed. Mark a month as billed to freeze it.
+**Print / billing:** a monthly statement for your employer. Choose the method per calendar year at the top of the print view:
+- **Flat rate:** the price per kWh from Settings → Charges.
+- **Actual cost:** enter the supplier's electricity bill of the month (gross cost and kWh of the household). The price is cost ÷ kWh, so the base fee is included pro rata. Attach a copy of the bill. Without a bill for the month, printing is blocked.
+
+A table shows flat rate, actual cost and an estimate from the stored prices for every month of the year. The page **Basis** explains the price with the calculation and all sources. **+ 15 minutes** adds every single reading as an annex, if someone asks for it. The statement is checked against the meter: if energy is missing or counted twice, printing is blocked until it is fixed. Mark a month as billed to freeze it.
 
 **Gaps** (Settings → Gaps): missing meter energy, with an editor to fill it in. Duplicate readings are removed under Settings → Charges.
 

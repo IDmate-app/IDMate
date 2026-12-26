@@ -39,6 +39,9 @@
 #    }
 #
 #  NOTES:
+#    - "tibber_grundgebuehr" is the base fee share of THIS reading in EUR
+#      (added once per reading): monthly fee / monthly kWh x kWh, or monthly
+#      fee / number of quarter hours of the month.
 #    - "vehicle" must match the license plate stored in IDmate.
 #      No real plate -> "unknown" is sent: IDmate keeps the
 #      energy and lets you assign it later instead of dropping it.
@@ -100,7 +103,7 @@ script:
                 "meter_start":          m_start | float | round(3),
                 "meter_end":            m_end | float | round(3),
                 "tibber_price":         states('sensor.electricity_price') | float(0) | round(4),
-                "tibber_grundgebuehr":  (4.49 / 300) | round(4),
+                "tibber_grundgebuehr":  (4.49 / 300 * (m_end | float - m_start | float)) | round(4),
                 "odometer":             (states('sensor.vehicle_odometer') if has_value('sensor.vehicle_odometer') else '')
               } | to_json
             }}

@@ -101,7 +101,7 @@ input_select:
 #      | meter_end       | REAL   | Meter end (kWh)          |
 #      | kwh             | REAL   | Difference (kWh)         |
 #      | tibber_price    | REAL   | Electricity price (EUR/kWh) |
-#      | tibber_grundgeb.| REAL   | Base fee (EUR/kWh)       |
+#      | tibber_grundgeb.| REAL   | Base fee (EUR/reading)   |
 #      | odometer        | REAL   | Odometer reading         |
 #      | session_id      | INT    | Assigned session         |
 #

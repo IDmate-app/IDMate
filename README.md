@@ -21,7 +21,7 @@ IDmate reads the car directly over OBD2/CAN with the [IDTelemetry](https://githu
 **Charging**
 - 🔌 Wallbox sessions from 15-min meter readings (Home Assistant), shared meter for several cars
 - ⚡ External / DC charges, entered by hand or read from a receipt screenshot (OCR)
-- 🧾 Monthly billing print with flat rate or dynamic tariff, reconciled against the meter
+- 🧾 Monthly billing print at the flat rate or at actual cost (average of the electricity bill), with a page of legal sources, reconciled against the meter
 - 🔍 Gap editor for missing readings and missing trips
 
 **Battery & vehicle**

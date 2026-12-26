@@ -7199,6 +7199,7 @@ def media_file(filename):
 from blueprints.auth import auth_bp  # noqa: E402
 from blueprints.journeys import journeys_bp  # noqa: E402
 from blueprints.charges import charges_bp  # noqa: E402
+from blueprints.charge_billing import charge_billing_bp  # noqa: E402
 from blueprints.trips import trips_bp  # noqa: E402
 from blueprints.admin import admin_bp  # noqa: E402
 from blueprints.profile import profile_bp  # noqa: E402
@@ -7213,6 +7214,7 @@ from blueprints.route import route_bp  # noqa: E402
 app.register_blueprint(auth_bp)
 app.register_blueprint(journeys_bp)
 app.register_blueprint(charges_bp)
+app.register_blueprint(charge_billing_bp)
 app.register_blueprint(trips_bp)
 app.register_blueprint(admin_bp)
 app.register_blueprint(profile_bp)

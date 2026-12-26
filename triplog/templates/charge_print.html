@@ -139,7 +139,7 @@
       body{padding:0.2cm 0.3cm;font-size:9pt}
     }
     @media screen{
-      body{padding-top:4rem}
+      body{padding-top:calc(var(--toolbar-h, 3rem) + 1rem)}
     }
   </style>
   <script defer src="/static/idmate.js"></script>
@@ -166,11 +166,21 @@
       {% endfor %}
     </select>
   </label>
+  {% if month and year %}
+  <label>{{ t.print_method|replace('{0}', year) }}:
+    <select id="selMethod" data-onchange="setMethod" {{ '' if current_user.is_admin else 'disabled' }}>
+      <option value="flat" {{ 'selected' if billing.method == 'flat' else '' }}>{{ t.print_flat_rate }}</option>
+      <option value="actual" {{ 'selected' if billing.method == 'actual' else '' }}>{{ t.print_method_actual }}</option>
+    </select>
+  </label>
+  {% endif %}
+  <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer"><input type="checkbox" id="cbBasis" data-onchange="navigate" {{ 'checked' if show_basis else '' }}> {{ t.print_with_basis }}</label>
+  <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer" title="{{ t.print_with_readings_hint }}"><input type="checkbox" id="cbReadings" data-onchange="navigate" {{ 'checked' if annex is not none else '' }}> {{ t.print_with_readings }}</label>
   <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer"><input type="checkbox" id="cbInfos" data-onchange="navigate" {{ 'checked' if show_infos else '' }}> {{ t.print_with_infos }}</label>
   <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer"><input type="checkbox" id="cbStats" data-onchange="navigate" {{ 'checked' if show_stats else '' }}> {{ t.print_with_stats }}</label>
   <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer"><input type="checkbox" id="cbExtStats" data-onchange="navigate" {{ 'checked' if show_ext_stats else '' }}> {{ t.print_with_ext_stats }}</label>
   <button class="btn-save" data-onclick="saveDefaults">{{ t.print_save_defaults }}</button>
-  {% if recon and not recon.ok %}
+  {% if (recon and not recon.ok) or billing.missing_bill %}
   <button class="btn-print" disabled style="opacity:0.45;cursor:not-allowed">{{ t.print_print }}</button>
   {% else %}
   <span style="display:inline-flex;align-items:center;gap:0.3rem;color:#3fb950;font-size:0.8rem">
@@ -191,6 +201,8 @@
   </span>
 </div>
 {% endif %}
+
+{% if month and year %}{% include "charge_print_bill.html" %}{% endif %}
 
 <div id="printRoot">
 <!-- ── Page header ── -->
@@ -227,9 +239,13 @@
   <div class="info-col">
     <div class="info-row"><span class="info-label">{{ t.print_year }}:</span><span class="info-val">{{ year }}</span></div>
     <div class="info-row"><span class="info-label">{{ t.print_month }}:</span><span class="info-val">{{ month_name }}</span></div>
-    <div class="info-row"><span class="info-label">{{ t.print_electricity_price }}:</span><span class="info-val">{{ '%.2f' % pauschale_kwh }} EUR/kWh</span></div>
+    <div class="info-row"><span class="info-label">{{ t.print_electricity_price }}:</span><span class="info-val">{{ ('%.4f' if billing.method == 'actual' else '%.2f') % billing.price if not billing.missing_bill else '--' }} EUR/kWh</span></div>
+    {% if billing.method == 'actual' %}
+    <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-size:9pt;min-width:auto">{{ t.print_actual_line }}</span></div>
+    {% else %}
     <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-size:9pt">{{ t.print_flat_rate }} {{ year }} = {{ '%.2f' % pauschale_kwh }} EUR/kWh</span></div>
     <div class="info-row"><span class="info-label" contenteditable="true" id="edTariffRef" style="font-size:9pt;min-width:auto">{{ invoice_tariff_ref|invoice_safe }}</span></div>
+    {% endif %}
   </div>
 </div>
 
@@ -265,14 +281,14 @@
     {% for s in sessions %}
     {% if s.is_home_charge %}
     <tr>
-      <td class="num">{{ s.session_number or loop.index }}</td>
+      <td class="num">{{ labels[s.id] }}</td>
       <td>{{ s.start_fmt }}<br><small>{{ s.start_time_fmt or '' }}–{{ '*' if s.end_next_day else '' }}{{ s.end_time_fmt or '' }}</small></td>
       <td class="num">{{ '%d' % s.odometer if s.odometer else '--' }}</td>
       <td class="num">{{ '%.2f' % s.meter_start if s.meter_start else '--' }}</td>
       <td class="num">{{ '%.2f' % s.meter_end if s.meter_end else '--' }}</td>
       <td class="num">{{ '%.2f' % s.total_kwh if s.total_kwh else '--' }}</td>
-      <td class="num">{{ '%.1f' % (pauschale_kwh * 100) }}</td>
-      <td class="num">{{ '%.2f' % (s.cost_pauschale if s.cost_pauschale is not none else (s.total_kwh or 0) * pauschale_kwh) }} €</td>
+      <td class="num">{{ ('%.2f' if billing.method == 'actual' else '%.1f') % (billing.price * 100) }}</td>
+      <td class="num">{{ '%.2f' % billing.rows[s.id] }} €</td>
     </tr>
     {% endif %}
     {% endfor %}
@@ -289,6 +305,9 @@
 {% if any_end_next_day %}
 <p style="margin-top:4px;font-size:11px;color:#777">{{ t.print_note_end_next_day }}</p>
 {% endif %}
+
+{% if show_basis and month and year and not billing.missing_bill %}{% include "charge_print_basis.html" %}{% endif %}
+{% if annex is not none %}{% include "charge_print_readings.html" %}{% endif %}
 
 {% if show_stats and stats_data and stats_data.monthly %}
 <!-- ── Statistics page ── -->
@@ -451,16 +470,48 @@ function navigate() {
   const m = document.getElementById('selMonth').value;
   const y = document.getElementById('selYear').value;
   const infos = document.getElementById('cbInfos').checked;
+  const basis = document.getElementById('cbBasis').checked;
   const stats = document.getElementById('cbStats').checked;
   const ext = document.getElementById('cbExtStats').checked;
   const params = new URLSearchParams(window.location.search);
   if (m) params.set('month', m); else params.delete('month');
   if (y) params.set('year', y); else params.delete('year');
   if (infos) params.set('infos', '1'); else params.delete('infos');
+  if (basis) params.delete('basis'); else params.set('basis', '0');
+  if (document.getElementById('cbReadings').checked) params.set('readings', '1'); else params.delete('readings');
   if (stats) params.set('stats', '1'); else params.delete('stats');
   if (ext) params.set('ext_stats', '1'); else params.delete('ext_stats');
   params.delete('vehicle');
   window.location.search = params.toString();
+}
+
+// The fixed toolbar wraps to several rows on narrow screens: keep the page below it.
+new ResizeObserver(([e]) => document.documentElement.style.setProperty('--toolbar-h', e.target.offsetHeight + 'px'))
+  .observe(document.querySelector('.toolbar'));
+
+async function postBilling(url, data) {
+  try {
+    const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
+    if (res.ok) { location.reload(); return true; }
+    const e = await res.json().catch(() => ({}));
+    toast(e.error || {{ t.print_save_error|tojson }}, 'error');
+  } catch (e) { toast({{ t.print_save_error|tojson }}, 'error'); }
+  return false;
+}
+
+// One method for the whole calendar year (BMF Rn. 30) → ask first.
+async function setMethod() {
+  const sel = document.getElementById('selMethod');
+  const old = {{ billing.method|tojson }};
+  if (!confirm({{ t.print_method_confirm|replace('{0}', year)|tojson }})
+      || !await postBilling('/api/charge/billing-method', {year: {{ year|tojson }}, method: sel.value})) sel.value = old;
+}
+
+function saveBill() {
+  const v = id => document.getElementById(id).value;
+  postBilling('/api/charge/electricity-bill',
+              {ym: {{ (year ~ '-' ~ month_num)|tojson }}, amount: v('billAmount'), kwh: v('billKwh'),
+               fees: v('billFees'), ref: v('billRef')});
 }
 
 async function saveDefaults() {

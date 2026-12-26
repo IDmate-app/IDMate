@@ -279,7 +279,7 @@ with header `Authorization: Bearer <token>` and `Content-Type: application/json`
 | `timestamp`            | string | no       | ISO 8601; normalized to Europe/Berlin                          |
 | `odometer`            | float  | no       | odometer (for efficiency)                                      |
 | `tibber_price`         | float  | no       | energy price EUR/kWh                                            |
-| `tibber_grundgebuehr`  | float  | no       | prorated base fee EUR/kWh                                       |
+| `tibber_grundgebuehr`  | float  | no       | base fee share of this reading in EUR, added once per reading    |
 | `soc`                  | float  | no       | state of charge 0–100 %                                        |
 
 Implementation: [triplog/blueprints/charges.py](../triplog/blueprints/charges.py), `charge_webhook()`.

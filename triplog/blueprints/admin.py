@@ -1994,6 +1994,7 @@ def admin_db_stats():
             "purpose_meta", "preset_values", "settings", "vehicles",
             "charge_tariffs", "charge_readings", "charge_sessions",
             "charge_locations", "journeys", "journey_trips",
+            "electricity_bills",
         ]
         counts = {}
         for tbl in tables:
