@@ -59,7 +59,7 @@ def _status(db):
     return {"device": cfg.get("device", ""), "host": cfg.get("host", ""), "port": cfg.get("port", 1883),
             "user": cfg.get("user", ""), "has_password": bool(cfg.get("password")), "car": cfg.get("car", 1),
             "vehicles": [{"device": c["device"], "name": c["name"] or c["plate"]} for c in cars],
-            "state": link.state if link else "off",
+            "state": link.state if link else "off", "received": link.received() if link else None,
             "last_message": link and link.last_message, "last_stored": link and link.last_stored}
 
 

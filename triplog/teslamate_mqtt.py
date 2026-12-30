@@ -57,6 +57,8 @@ class Feed:
             except (ValueError, KeyError, TypeError):
                 return
         elif name not in NUMBERS and name not in RANGES and name not in ("latitude", "longitude", "state", "shift_state"):
+            if name == "display_name":
+                self.raw[name] = text           # only shown in the settings
             return
         self.raw[name] = text
         if not retained:
@@ -74,6 +76,13 @@ class Feed:
         if None not in pos and self._guard.accept(*pos, now, out["v"]):
             out["la"], out["lo"] = pos
         return out
+
+    def summary(self):
+        """What has arrived, to recognise the car in the settings."""
+        def num(name):
+            return _number(self.raw.get(name, ""))
+        return {"name": self.raw.get("display_name", ""), "soc": num("battery_level"), "km": num("odometer"),
+                "position": self._pos is not None or None not in (num("latitude"), num("longitude"))}
 
     def tick(self, now):
         """The row to store now, or None. Call about once a second."""
@@ -108,7 +117,7 @@ class Link:
     def __init__(self, store):
         self._store = store                     # store(device, values, ts, live) → None or error
         self._lock = threading.Lock()
-        self._client = self._stop = None
+        self._client = self._stop = self._feed = None
         self.cfg, self.state, self.last_message, self.last_stored = None, "off", None, None
 
     def start(self, cfg):
@@ -119,7 +128,7 @@ class Link:
             if self._client:
                 self._client.disconnect()
                 self._client.loop_stop()
-            self._client = self._stop = None
+            self._client = self._stop = self._feed = None
             self.cfg, self.state, self.last_message, self.last_stored = cfg, "off", None, None
             if not cfg:
                 return
@@ -159,7 +168,7 @@ class Link:
             client.reconnect_delay_set(min_delay=2, max_delay=120)
             client.connect_async(cfg["host"], cfg["port"], 60)
             client.loop_start()
-            self._client, self._stop = client, stop
+            self._client, self._stop, self._feed = client, stop, feed
             threading.Thread(target=self._run, args=(feed, lock, stop, cfg["device"]), name="teslamate", daemon=True).start()
 
     def _run(self, feed, lock, stop, device):
@@ -185,6 +194,11 @@ class Link:
                     failed, self.last_stored = False, ts
             except Exception:
                 log.exception("TeslaMate feed")
+
+    def received(self):
+        """Feed.summary() of the connected car, or None before the first value."""
+        feed = self._feed
+        return feed.summary() if feed and feed.raw else None
 
     def feeds(self, device):
         """True while this vehicle comes from here: other sources are left out.

@@ -40,6 +40,16 @@ def test_retained_values_alone_store_nothing():
     assert c.rows == []
 
 
+def test_summary_shows_which_car_arrives():
+    c = Car()
+    c.f.message("display_name", "Mein Auto", True, T0)
+    assert c.f.summary() == {"name": "Mein Auto", "soc": 80, "km": 1000.4, "position": True}
+    c.run(10)
+    assert c.rows == []                                      # a name is no value to store
+    assert tm.Feed().summary() == {"name": "", "soc": None, "km": None, "position": False}
+    assert tm.Link(None).received() is None
+
+
 def test_drive_stop_and_charge():
     c = Car()
     c.say(state="driving", shift_state="D", speed=50, power=12, location=_at(50.001), vin="X")

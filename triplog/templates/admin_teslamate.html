@@ -21,12 +21,16 @@
 <button class="btn-sm btn-save" data-onclick="teslamateSave">{{ t.common_save }}</button>
 <span id="tmMsg" role="status" style="font-size:0.8rem;margin-left:0.5rem"></span>
 <div id="tmState" style="font-size:0.8rem;color:var(--text-2);margin-top:0.6rem"></div>
+<div id="tmReceived" style="font-size:0.8rem;margin-top:0.3rem"></div>
 <script nonce="{{ csp_nonce }}">
-  const TM_T = {{ {'off': t.tm_s_off, 'connecting': t.tm_s_connecting, 'waiting': t.tm_s_waiting, 'ok': t.tm_s_ok, 'auth': t.tm_s_auth, 'unreachable': t.tm_s_unreachable, 'lost': t.tm_s_lost, 'never': t.tm_never, 'none': t.tm_off, 'saved': t.tm_saved}|tojson }};
+  const TM_T = {{ {'off': t.tm_s_off, 'connecting': t.tm_s_connecting, 'waiting': t.tm_s_waiting, 'ok': t.tm_s_ok, 'auth': t.tm_s_auth, 'unreachable': t.tm_s_unreachable, 'lost': t.tm_s_lost, 'never': t.tm_never, 'none': t.tm_off, 'saved': t.tm_saved, 'received': t.tm_received, 'pos': t.tm_position, 'nopos': t.tm_no_position}|tojson }};
   const tmEl = id => document.getElementById(id);
   function tmStatus(s) {
     const at = x => x ? new Date(x * 1000).toLocaleString() : TM_T.never;
     tmEl('tmState').textContent = (TM_T[s.state] || '').replace('{0}', at(s.last_message)).replace('{1}', at(s.last_stored));
+    const r = s.received, nf = v => v.toLocaleString(document.documentElement.lang || undefined, {maximumFractionDigits: 0});
+    tmEl('tmReceived').textContent = !r ? '' : TM_T.received + ' ' + [r.name, r.soc == null ? '' : nf(r.soc) + ' %',
+      r.km == null ? '' : nf(r.km) + ' km', r.position ? TM_T.pos : TM_T.nopos].filter(Boolean).join(' · ');
   }
   function tmShow(s) {
     const sel = tmEl('tmDevice');
