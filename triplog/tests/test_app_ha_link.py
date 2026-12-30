@@ -79,3 +79,46 @@ def test_errors_let_the_sender_repeat(client):
     for bad in ([], {"device": "dev1"}, {"device": "dev1", "rows": [row] * 501}):
         assert client.ha.post("/api/ha/state", headers=head, data=json.dumps(bad)).status_code == 400
     assert not client.timer
+
+
+# As the integration 1.4.6 (before the HTTP export) sends it, key = bytes 0..31.
+OLD_TELEGRAM = bytes.fromhex("02b872b7a64c3d8e59ba6984de86312220a161b61ab1a08661b51ad858965d8d137a6f454a85a4740e6ef3c10aa9ca67fb")
+
+
+def test_mqtt_vehicle_beside_http_vehicle(client, app_module, monkeypatch):
+    """Vehicles can be moved over one by one: MQTT works on for the others,
+    whatever direction is set, and the import keeps its answer."""
+    import paho.mqtt.client as mqtt
+    head = _setup(client, receive=["dev1"], send=[])
+    made, stored, timer = [], [], []
+
+    class Client:
+        def __init__(self, *a, **k):
+            made.append(self)
+
+        def connect(self, *a):
+            raise SystemExit                         # leave the endless loop
+
+    monkeypatch.setattr(mqtt, "Client", Client)
+    monkeypatch.setattr(app_module.config, "MQTT_AES_KEY", bytes(range(32)).hex())
+    monkeypatch.setattr(app_module.config, "INFLUX_TOKEN", "x")
+    monkeypatch.setattr(app_module, "influx_write_v", lambda w, d, v, ts: stored.append((d, v, ts)))
+    monkeypatch.setattr(app_module, "reset_device_timer", timer.append)
+    monkeypatch.setattr(app_module, "sse_publish", lambda d, v: None)
+    monkeypatch.setattr(app_module, "_plausible_ts", lambda ts: True)
+    with pytest.raises(SystemExit):
+        app_module.background_mqtt()
+    for dev in ("dev2", "dev1"):
+        made[0].on_message(None, None, type("M", (), {"topic": f"tele/{dev}/data", "payload": OLD_TELEGRAM, "qos": 0}))
+    assert [d for d, _, _ in stored] == timer == ["dev2", "dev1"]
+    assert stored[0][1:] == ({"la": 50.1, "lo": 10.2, "s": 80.0, "v": 50.0, "et": -3, "od": 12345.6}, 1798000000)
+    row = {"ts": int(time.time()), "v": {"s": 50}}
+    assert client.ha.post("/api/ha/state", headers=head, json={"device": "dev1", "rows": [row]}).get_json()["stored"] == 1
+
+
+def test_release_from_before_the_update_stays(client, db):
+    """Only ha_export_devices is stored: these vehicles go on to Home Assistant."""
+    db.execute("INSERT INTO settings (key, value) VALUES ('ha_export_devices', '[\"dev2\"]')")
+    db.commit()
+    d = {v["device"]: v["direction"] for v in client.admin.get("/api/admin/ha-export").get_json()["vehicles"]}
+    assert d == {"dev1": "off", "dev2": "send"}
