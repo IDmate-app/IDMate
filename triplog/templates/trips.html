@@ -144,10 +144,7 @@
       {% endfor %}
     </select>
     <a class="export-btn" href="/trips/logbook">{{ t.logbook_print }}</a>
-    {% if date_from and date_to %}
-    <a class="export-btn" href="/export/csv?from={{ date_from }}&to={{ date_to }}">CSV</a>
-    <a class="export-btn" href="/export/gpx?from={{ date_from }}&to={{ date_to }}">GPX</a>
-    {% endif %}
+    <a class="export-btn" href="/exports?from={{ date_from }}&to={{ date_to }}#trips">{{ t.exp_link }}</a>
     <span class="stats" id="stats"></span>
   </div>
 

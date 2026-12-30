@@ -2468,6 +2468,8 @@
       });
     }
   };
+  // /analysis?tab=fahrzeug opens that tab (link from the export page)
+  { const tab = new URLSearchParams(location.search).get('tab'); if (tab && /^[a-z]+$/.test(tab) && document.getElementById('tab-' + tab)) showTab(tab); }
   </script>
 </div>
 {% endblock %}

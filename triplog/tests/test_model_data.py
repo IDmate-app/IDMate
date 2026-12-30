@@ -113,9 +113,9 @@ def test_every_figure_of_the_fit_can_be_recomputed_from_the_file(app_module, db,
         # nothing that says where the car was or which car it is
         for word in ("NOX", "dev1", "Secret", "start_lat", "53.5", "start_address", "Bearer"):
             assert word not in raw, word
-        # the same answer for a while (the build asks InfluxDB), and the link on the admin page
+        # the same answer for a while (the build asks InfluxDB), and the link on the export page
         assert c.get("/api/model-data").get_data(as_text=True) == raw
-        assert 'id="mdlData"' in c.get("/admin").get_data(as_text=True)
+        assert 'data-url="/api/model-data' in c.get("/exports").get_data(as_text=True)
     finally:
         bms._model_cache.clear(); model_data._cache.clear(); charge_profile._cache.clear()
 

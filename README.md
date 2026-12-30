@@ -36,6 +36,8 @@ IDmate reads the car directly over OBD2/CAN with the [IDTelemetry](https://githu
 - 🔐 Passkeys, TOTP 2FA, no default credentials
 - 📥 Import from TeslaMate and GPX
 - 🩺 Diagnostics page with checks and a ZIP export for troubleshooting
+- 📦 All exports on one page, several of them as one ZIP
+- ⚖️ Compare two vehicles under the same conditions
 - 🌍 German and English, dark and light theme, installable as PWA
 
 ## Quick start

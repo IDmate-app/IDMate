@@ -2025,9 +2025,8 @@ def _trip_rain_loop():
 
 
 def _trip_temp_backfill():
-    """TEST BUILD, once after the start: outside temperature from the
-    weather archive for trips the car has no sensor value for (see
-    trip_temp_backfill.py; goes again with that module)."""
+    """Once after the start: outside temperature from the weather archive for
+    trips the car has no sensor value for (trip_temp_backfill.py)."""
     time.sleep(120)                     # after the first scans
     try:
         import detector
@@ -7212,6 +7211,8 @@ from blueprints.share import share_bp  # noqa: E402
 from blueprints.passkeys import passkeys_bp  # noqa: E402
 from blueprints.diagnostics import diagnostics_bp  # noqa: E402
 from blueprints.model import model_bp  # noqa: E402
+from blueprints.compare import compare_bp  # noqa: E402
+from blueprints.exports import exports_bp  # noqa: E402
 from blueprints.report import report_bp  # noqa: E402
 from blueprints.bms import bms_bp  # noqa: E402
 from blueprints.readapi import readapi_admin_bp, readapi_bp  # noqa: E402
@@ -7230,6 +7231,8 @@ app.register_blueprint(passkeys_bp)
 app.register_blueprint(diagnostics_bp)
 app.register_blueprint(bms_bp)
 app.register_blueprint(model_bp)
+app.register_blueprint(compare_bp)
+app.register_blueprint(exports_bp)
 app.register_blueprint(report_bp)
 app.register_blueprint(readapi_bp)
 app.register_blueprint(route_bp)

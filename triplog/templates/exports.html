@@ -1,0 +1,170 @@
+{% extends "_base.html" %}
+{# Every download on one page (blueprints/exports.py). The addresses come from its CATALOG. #}
+{% block doc_title %}IDmate — {{ t.exp_title }}{% endblock %}
+{% block page_title %}{{ t.exp_title }}{% endblock %}
+{% block hdr_vehicle %}{% endblock %}
+{% block extra_style %}
+<style nonce="{{ csp_nonce }}">
+  [hidden]{display:none!important}
+  .content{max-width:1200px;margin-left:auto;margin-right:auto;padding:0.8rem}
+  .ex-intro{color:var(--text-2);font-size:0.85rem;line-height:1.5;max-width:70ch;margin-bottom:1rem}
+  .ex-bar{display:flex;flex-wrap:wrap;gap:0.8rem 1.4rem;align-items:flex-end;background:var(--bg-card);border:1px solid var(--border-soft);border-radius:10px;padding:0.9rem 1rem;margin-bottom:1.4rem}
+  .ex-bar label,.ex-lab{font-size:0.75rem;color:var(--text-2);display:block;margin-bottom:0.25rem}
+  .ex-bar select,.ex-bar input,.ex-card select{background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text-1);padding:0.4rem 0.5rem;font-size:0.85rem;min-height:36px;max-width:100%}
+  .ex-dates{display:flex;gap:0.4rem;align-items:center;font-size:0.8rem;color:var(--text-2);flex-wrap:wrap}
+  .ex-group{margin-bottom:1.6rem}
+  .ex-group h2{font-size:0.95rem;font-weight:600;margin-bottom:0.6rem}
+  .ex-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:0.7rem}
+  .ex-card{background:var(--bg-card);border:1px solid var(--border-soft);border-radius:10px;padding:0.85rem 0.9rem;display:flex;flex-direction:column;gap:0.45rem}
+  .ex-card.on{border-color:var(--accent)}
+  .ex-card h3{font-size:0.88rem;font-weight:600;display:flex;align-items:center;gap:0.5rem}
+  .ex-card h3 label{display:flex;align-items:center;gap:0.5rem;cursor:pointer;flex:1;min-width:0}
+  .ex-card input[type=checkbox]{width:18px;height:18px;accent-color:var(--accent);flex:none}
+  .ex-fmt{font-size:0.65rem;font-weight:600;color:var(--text-2);border:1px solid var(--border);border-radius:4px;padding:0.1rem 0.35rem;margin-left:auto}
+  .ex-card p{font-size:0.78rem;color:var(--text-2);line-height:1.45;flex:1}
+  .ex-act{display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap}
+  .ex-act .btn{min-height:34px;display:inline-flex;align-items:center}
+  .ex-need{font-size:0.72rem;color:var(--warn)}
+  .ex-ext{display:flex;align-items:center;gap:0.45rem;font-size:0.78rem;color:var(--text-2)}
+  .ex-wide{grid-column:1/-1;border-color:color-mix(in srgb,var(--accent) 45%,var(--border-soft))}
+  .ex-pack{position:sticky;bottom:calc(56px + env(safe-area-inset-bottom) + 0.6rem);background:var(--bg-card);border:1px solid var(--accent);border-radius:10px;padding:0.7rem 0.9rem;display:flex;gap:0.5rem 1rem;align-items:center;flex-wrap:wrap;box-shadow:0 8px 24px rgba(0,0,0,.35);z-index:50;font-size:0.85rem}
+  .ex-pack[hidden]{display:none}
+  .ex-pack label{display:flex;align-items:center;gap:0.4rem;color:var(--text-2);font-size:0.8rem}
+  .ex-state{font-size:0.8rem;color:var(--text-2);white-space:pre-line;overflow-wrap:anywhere}
+  .ex-state.bad{color:var(--danger)}
+  @media (min-width:768px){.ex-pack{bottom:0.8rem}}
+</style>
+{% endblock %}
+{% block content %}
+<div class="content">
+  <p class="ex-intro">{{ t.exp_intro }}</p>
+  <div class="ex-bar">
+    <div><label for="exCar">{{ t.exp_vehicle }}</label>
+      <select id="exCar">{% for c in cars %}<option value="{{ c.id }}" data-plate="{{ c.plate }}" {{ 'selected' if c.id == active_id }}>{{ c.name or c.plate }}</option>{% endfor %}</select></div>
+    <div><label for="exPreset">{{ t.exp_range }}</label>
+      <div class="ex-dates">
+        <select id="exPreset"><option value="all">{{ t.exp_all_time }}</option><option value="month">{{ t.exp_last_month }}</option><option value="year">{{ t.exp_this_year }}</option><option value="last">{{ t.exp_last_year }}</option><option value="own" hidden>–</option></select>
+        <span>{{ t.exp_from }}</span><input type="date" id="exFrom" value="{{ date_from }}" aria-label="{{ t.exp_range }} {{ t.exp_from }}">
+        <span>{{ t.exp_to }}</span><input type="date" id="exTo" value="{{ date_to }}" aria-label="{{ t.exp_range }} {{ t.exp_to }}">
+      </div></div>
+    <div><label for="exMonth">{{ t.exp_month }}</label><input type="month" id="exMonth" value="{{ month }}"></div>
+  </div>
+
+  {% for g in ('models', 'trips', 'charges', 'service') %}
+  {% set linked = pages | selectattr(1, 'equalto', g) | list %}
+  {% if g != 'service' or current_user.is_admin %}
+  <section class="ex-group" id="{{ g }}">
+    <h2>{{ t['exp_g_' ~ g] }}</h2>
+    <div class="ex-grid">
+      {% if g == 'models' and cars %}
+      <div class="ex-card ex-wide">
+        <h3>{{ t.exp_models_zip }}<span class="ex-fmt">ZIP</span></h3>
+        <p>{{ t.exp_models_zip_d }}</p>
+        <div class="ex-act"><button type="button" class="btn" id="exModels">{{ t.exp_download }}</button>
+          {% if cars|length > 1 %}<a class="btn btn-outline" href="/compare">{{ t.cmp_title }}</a>{% endif %}</div>
+      </div>
+      {% endif %}
+      {% for id, group, fmt, url, need, pack in catalog if group == g and (id != 'journey_gpx' or journeys) %}
+      <div class="ex-card" data-id="{{ id }}" data-url="{{ url }}" data-need="{{ need|join(',') }}">
+        <h3>{% if pack %}<label><input type="checkbox" value="{{ id }}"> {{ t['exp_' ~ id] }}</label>{% else %}{{ t['exp_' ~ id] }}{% endif %}<span class="ex-fmt">{{ fmt }}</span></h3>
+        <p>{{ t['exp_' ~ id ~ '_d']|replace('{0}', gpx_days) }}</p>
+        {% if id == 'journey_gpx' %}<select id="exJourney" aria-label="{{ t.exp_journey_gpx }}">{% for j in journeys %}<option value="{{ j.id }}">{{ j.title }} ({{ j.date_from[:7] if j.date_from }})</option>{% endfor %}</select>{% endif %}
+        {% if id == 'charges_csv' %}<label class="ex-ext"><input type="checkbox" id="exExt" checked> {{ t.exp_ext }}</label>{% endif %}
+        <div class="ex-act"><a class="btn btn-outline ex-dl" href="#" download>{{ t.exp_download }}</a><span class="ex-need" hidden>{{ t.exp_need_range|replace('{0}', gpx_days) }}</span></div>
+      </div>
+      {% endfor %}
+      {% for id, group, url, admin in linked if not admin or current_user.is_admin %}
+      <div class="ex-card">
+        <h3>{{ t['exp_' ~ id] }}<span class="ex-fmt">{{ 'ZIP' if id == 'diagnostics' else 'PDF' }}</span></h3>
+        <p>{{ t['exp_' ~ id ~ '_d'] }}</p>
+        <div class="ex-act"><a class="btn btn-outline" href="{{ url }}">{{ t.exp_open }}</a></div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% endfor %}
+
+  <div class="ex-pack" id="exPack" hidden>
+    <b id="exCount"></b>
+    {% if cars|length > 1 %}<label><input type="checkbox" id="exAll"> {{ t.exp_all_cars }}</label>{% endif %}
+    <button type="button" class="btn" id="exZip">{{ t.exp_zip }}</button>
+    <span class="ex-state" id="exState" role="status"></span>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script nonce="{{ csp_nonce }}">
+(function () {
+  const T = {{ {'sel': t.exp_selected, 'work': t.exp_working, 'done': t.exp_done, 'part': t.exp_partial, 'fail': t.exp_failed}|tojson }};
+  const GPX_DAYS = {{ gpx_days }}, $ = id => document.getElementById(id), iso = d => new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+  const cards = [...document.querySelectorAll('.ex-card[data-id]')], state = $('exState'), pack = $('exPack');
+  if (!$('exCar').options.length) { document.querySelectorAll('.ex-group,.ex-bar').forEach(e => { e.hidden = true; }); return; }
+
+  function links() {
+    const o = $('exCar').selectedOptions[0], from = $('exFrom').value, to = $('exTo').value, m = $('exMonth').value;
+    const days = from && to ? (new Date(to) - new Date(from)) / 864e5 : null;
+    const v = {id: o.value, plate: o.dataset.plate, from, to, year: m.slice(0, 4), month: String(+m.slice(5)), ext: $('exExt').checked ? 1 : 0, journey: $('exJourney') ? $('exJourney').value : ''};
+    cards.forEach(c => {
+      const a = c.querySelector('.ex-dl'), ok = !c.dataset.need.includes('range') || (days !== null && days >= 0 && days <= GPX_DAYS);
+      a.href = c.dataset.url.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(v[k]));
+      a.hidden = !ok; c.querySelector('.ex-need').hidden = ok;
+      const box = c.querySelector('h3 input');
+      if (box) { box.disabled = !ok; if (!ok) box.checked = false; }
+    });
+    count();
+  }
+  function chosen() { return cards.map(c => c.querySelector('h3 input')).filter(b => b && b.checked).map(b => b.value); }
+  function count() {
+    const n = chosen().length;
+    cards.forEach(c => { const b = c.querySelector('h3 input'); c.classList.toggle('on', !!(b && b.checked)); });
+    $('exCount').textContent = n ? T.sel.replace('{0}', n) : '';
+    $('exZip').hidden = !n; if ($('exAll')) $('exAll').parentElement.hidden = !n;
+    pack.hidden = !n && !state.textContent;
+  }
+  function preset() {
+    const now = new Date(), y = now.getFullYear(), p = $('exPreset').value;
+    const r = {all: ['', ''], month: [iso(new Date(y, now.getMonth() - 1, 1)), iso(new Date(y, now.getMonth(), 0))],
+               year: [`${y}-01-01`, iso(now)], last: [`${y - 1}-01-01`, `${y - 1}-12-31`]}[p];
+    if (r) { $('exFrom').value = r[0]; $('exTo').value = r[1]; }
+    links();
+  }
+  function own() { $('exPreset').value = $('exFrom').value || $('exTo').value ? 'own' : 'all'; links(); }
+
+  let timer = null, fetching = false;
+  function busy(on) { [$('exZip'), $('exModels')].forEach(b => { if (b) b.disabled = on; }); }
+  function show(j) {
+    if (!j || !j.state) { busy(false); return; }
+    state.classList.toggle('bad', j.state === 'error');
+    if (j.state === 'running') state.textContent = T.work.replace('{0}', Math.min(j.done + 1, j.total)).replace('{1}', j.total).replace('{2}', j.step || '…');
+    else state.textContent = j.state === 'error' ? T.fail + '\n' + (j.missing || []).join('\n')
+      : T.done.replace('{0}', (j.size / 1048576).toLocaleString(document.documentElement.lang, {maximumFractionDigits: 1})) + (j.missing.length ? '\n' + T.part + '\n' + j.missing.join('\n') : '');
+    busy(j.state === 'running'); count();
+    clearTimeout(timer);
+    if (j.state === 'running') { fetching = true; timer = setTimeout(poll, 1200); }
+    else if (j.state === 'done' && fetching) { fetching = false; const a = document.createElement('a'); a.href = '/api/exports/package/file'; a.download = j.name; document.body.appendChild(a); a.click(); a.remove(); }
+  }
+  async function poll() {
+    try { show(await (await fetch('/api/exports/package')).json()); } catch (e) { timer = setTimeout(poll, 3000); }
+  }
+  async function start(items, all) {
+    busy(true); state.classList.remove('bad'); state.textContent = '…'; count();
+    const cars = all ? [...$('exCar').options].map(o => +o.value) : [+$('exCar').value];
+    try {
+      const r = await fetch('/api/exports/package', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({items, vehicles: cars, from: $('exFrom').value, to: $('exTo').value, month: $('exMonth').value, ext: $('exExt').checked ? 1 : 0})});
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+      show(j);
+    } catch (e) { state.textContent = e.message; state.classList.add('bad'); busy(false); }
+  }
+  $('exPreset').addEventListener('change', preset);
+  ['exFrom', 'exTo'].forEach(i => $(i).addEventListener('change', own));
+  ['exCar', 'exMonth', 'exJourney', 'exExt'].forEach(i => $(i) && $(i).addEventListener('change', links));
+  cards.forEach(c => { const b = c.querySelector('h3 input'); if (b) b.addEventListener('change', () => { if (!fetching) state.textContent = ''; count(); }); });
+  $('exZip').addEventListener('click', () => start(chosen(), $('exAll') && $('exAll').checked));
+  $('exModels').addEventListener('click', () => start(['model_data', 'training', 'learn'], true));
+  own();
+})();
+</script>
+{% endblock %}

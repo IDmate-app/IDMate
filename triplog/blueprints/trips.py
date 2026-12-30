@@ -17,6 +17,7 @@ import config
 import fahrzeugmodell as fm
 import gpxexport
 import detector
+import vehicle_pick
 import geocoder as geo
 from flask import (Blueprint, Response, jsonify, redirect, render_template,
                    request, session, url_for)
@@ -281,7 +282,10 @@ def logbook_pdf():
     t = _translations.get(get_language(), _translations["DE"])
     jahr, monat = _logbuch_monat()
     db = get_db()
-    vehicle = active_vehicle(db)
+    vehicle = vehicle_pick.requested(db)
+    if vehicle is None and request.args.get("vehicle"):
+        db.close()
+        return jsonify({"error": t["err_not_found"]}), 404
     device = vehicle["device"] if vehicle and vehicle["device"] else active_device()
     daten = fahrtenbuch.monat_daten(db, device, jahr, monat)
     db.close()
@@ -868,14 +872,28 @@ def gpx_import():
     return jsonify({"ok": True, "imported": imported})
 
 
+def _export_device():
+    """Device of ?vehicle= (or of the active vehicle), None when it may not be seen or has none."""
+    if not request.args.get("vehicle"):
+        return active_device()
+    db = get_db()
+    try:
+        return (vehicle_pick.requested(db) or {}).get("device") or None
+    finally:
+        db.close()
+
+
 @trips_bp.route("/export/csv")
 def export_csv():
     date_from = request.args.get("from", "")
     date_to = request.args.get("to", "")
 
+    device = _export_device()
+    if device is None:
+        return jsonify({"error": _translations.get(get_language(), _translations["DE"])["err_not_found"]}), 404
     db = get_db()
     query = "SELECT * FROM trips WHERE device = ?"
-    params = [active_device()]
+    params = [device]
 
     if date_from and date_to:
         query += " AND start_time >= ? AND start_time <= ?"
@@ -939,7 +957,9 @@ def export_gpx():
     if (d_to - d_from).days > GPX_MAX_DAYS:
         return jsonify({"error": _t["trip_gpx_export_max_days"].format(days=GPX_MAX_DAYS)}), 400
 
-    device = active_device()
+    device = _export_device()
+    if device is None:
+        return jsonify({"error": _t["err_not_found"]}), 404
     client = detector.get_influx()
     points = []
     if not client:

@@ -20,6 +20,7 @@ import ladekosten
 from datetime import datetime, timedelta, timezone
 
 import config
+import vehicle_pick
 from detector import sanitize_soc as _sanitize_soc, valid_fix
 from flask import (Response, Blueprint, jsonify, redirect, render_template, request,
                    session, url_for)
@@ -256,7 +257,7 @@ def charge_webhook():
 
 # ── Charge sessions page ────────────────────────────────────
 
-def _overview_filters():
+def _overview_filters(stamp=True):
     """Vehicle and date range of the charge overview — shared by the list and
     its CSV export so both see the same rows."""
     filter_vehicle = request.args.get("vehicle", "")
@@ -267,6 +268,8 @@ def _overview_filters():
     if "from" in request.args or "to" in request.args:
         date_from = request.args.get("from", "")
         date_to = request.args.get("to", "")
+        if not stamp:            # a download leaves the range of the lists alone
+            return filter_vehicle or (active_vehicle() or {}).get("plate", ""), date_from, date_to
         session["date_from"] = date_from
         session["date_to"] = date_to
         session["date_set_at"] = datetime.now().isoformat()
@@ -409,9 +412,12 @@ def charges_export_csv():
     the list's toggle). Same rows and numbers as the table — same query, same
     home/flat-rate valuation, same Wh/km. German Excel conventions like the
     trip export: semicolon, decimal comma, UTF-8 with BOM."""
-    filter_vehicle, date_from, date_to = _overview_filters()
+    filter_vehicle, date_from, date_to = _overview_filters(stamp=False)
     with_ext = request.args.get("ext", "1") != "0"
     db = get_db()
+    if request.args.get("vehicle") and vehicle_pick.requested(db) is None:
+        db.close()
+        return jsonify({"error": _translations.get(get_language(), _translations["DE"])["err_not_found"]}), 404
     sessions = _overview_sessions(db, filter_vehicle, date_from, date_to)
     tariffs = db.execute("SELECT * FROM charge_tariffs ORDER BY valid_from DESC").fetchall()
     home_ids, home_flat = _home_flat(db, sessions, tariffs)

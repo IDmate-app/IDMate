@@ -1,0 +1,111 @@
+{% extends "_base.html" %}
+{# Two vehicles side by side (blueprints/compare.py, vehicle_compare.py); drawn by static/compare.js. #}
+{% block doc_title %}IDmate — {{ t.cmp_title }}{% endblock %}
+{% block page_title %}{{ t.cmp_title }}{% endblock %}
+{% block hdr_vehicle %}{% endblock %}
+{% block extra_style %}
+<style nonce="{{ csp_nonce }}">
+  :root{--car-a:#3987e5;--car-b:#d95926}
+  html[data-theme="light"]{--car-a:#2a78d6;--car-b:#d9541e}
+  [hidden]{display:none!important}
+  .content{max-width:1200px;margin:0 auto;padding:0.8rem}
+  .cp-bar{display:flex;flex-wrap:wrap;gap:0.6rem 0.8rem;align-items:center;margin-bottom:1rem;color:var(--text-2);font-size:0.85rem}
+  .cp-bar select{background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text-1);padding:0.4rem 0.5rem;font-size:0.9rem;min-height:38px;max-width:44vw}
+  .cp-pick{display:flex;align-items:center;gap:0.45rem}
+  .cp-key{display:inline-block;width:12px;height:12px;border-radius:3px;flex:none;background:var(--car-a)}
+  .cp-key.b{background:var(--car-b)}
+  .cp-key.line{width:16px;height:3px;border-radius:2px}
+  .cp-hero{background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;padding:1.2rem 1.2rem 1.1rem;margin-bottom:1rem}
+  .cp-hero h2{font-size:clamp(1.15rem,3.6vw,1.6rem);font-weight:650;line-height:1.3;letter-spacing:-0.01em;margin-bottom:0.9rem;max-width:32ch}
+  .cp-bars{display:grid;grid-template-columns:max-content 1fr;gap:0.5rem 0.8rem;align-items:center;font-size:0.85rem;max-width:720px}
+  .cp-bars b{font-size:1.05rem;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .cp-track{display:flex;align-items:center;gap:0.6rem;min-width:0}
+  .cp-fill{height:18px;border-radius:0 4px 4px 0;background:var(--car-a);flex:none}
+  .cp-fill.b{background:var(--car-b)}
+  .cp-unit{color:var(--text-2);font-size:0.75rem;font-weight:400}
+  .cp-hero p{color:var(--text-2);font-size:0.8rem;line-height:1.5;margin-top:0.7rem;max-width:80ch}
+  .cp-hero p.warn{color:var(--text-1);border-left:3px solid var(--warn);padding-left:0.7rem}
+  .cp-ctl{display:flex;flex-wrap:wrap;gap:0.7rem 1.4rem;align-items:center;margin-bottom:0.8rem;font-size:0.8rem;color:var(--text-2)}
+  .cp-ctl label{display:flex;align-items:center;gap:0.5rem}
+  .cp-ctl input[type=range]{width:130px;accent-color:var(--accent)}
+  .cp-ctl input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
+  .cp-ctl output{color:var(--text-1);min-width:4.6em;font-variant-numeric:tabular-nums}
+  .cp-seg{display:inline-flex;border:1px solid var(--border);border-radius:6px;overflow:hidden}
+  .cp-seg button{background:none;border:0;color:var(--text-2);padding:0.4rem 0.8rem;font:inherit;cursor:pointer}
+  .cp-seg button[aria-pressed=true]{background:var(--bg-active);color:var(--text-1)}
+  .cp-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:1rem;margin-bottom:1rem}
+  .cp-card{background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;padding:0.9rem 1rem;min-width:0}
+  .cp-card h3{font-size:0.88rem;font-weight:600;margin-bottom:0.5rem}
+  .cp-legend{display:flex;gap:0.3rem 1rem;flex-wrap:wrap;font-size:0.75rem;color:var(--text-2);margin-bottom:0.3rem}
+  .cp-legend span{display:inline-flex;align-items:center;gap:0.4rem}
+  .cp-plot{position:relative;touch-action:pan-y}
+  .cp-plot svg{display:block;width:100%;height:auto;overflow:visible}
+  .cp-plot svg:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  .cp-plot text{fill:var(--text-2);font-size:11px;font-variant-numeric:tabular-nums}
+  .cp-tip{position:absolute;top:4px;pointer-events:none;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:0.45rem 0.6rem;font-size:0.75rem;color:var(--text-2);white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.3);z-index:5}
+  .cp-tip[hidden]{display:none}
+  .cp-tip div{display:flex;align-items:center;gap:0.45rem;margin-top:0.2rem}
+  .cp-tip b{color:var(--text-1)}
+  .cp-note{font-size:0.75rem;color:var(--text-2);line-height:1.5;margin-top:0.5rem}
+  .cp-scroll{overflow-x:auto}
+  .cp-tbl{font-size:0.82rem}
+  .cp-tbl th,.cp-tbl td{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .cp-tbl th:first-child,.cp-tbl td:first-child{text-align:left;white-space:normal;color:var(--text-2)}
+  .cp-tbl td:first-child small{color:var(--text-3)}
+  .cp-tbl tr:last-child td{border-bottom:0}
+  .cp-tbl .dim{color:var(--text-3)}
+  .cp-badge{font-size:0.72rem;font-weight:600;border:1px solid currentColor;border-radius:20px;padding:0.1rem 0.6rem;margin-left:auto}
+  .cp-badge.ok{color:var(--success)} .cp-badge.bad{color:var(--warn)}
+  .cp-head{display:flex;align-items:center;gap:0.5rem;margin-bottom:0.6rem}
+  .cp-head h3{margin:0}
+  .cp-chk{list-style:none;font-size:0.8rem;line-height:1.45}
+  .cp-chk li{display:flex;gap:0.5rem;padding:0.25rem 0}
+  .cp-chk svg{width:15px;height:15px;flex:none;margin-top:0.12rem}
+  .cp-sec{font-size:0.95rem;font-weight:600;margin:0.4rem 0 0.7rem}
+  details.cp-card summary{cursor:pointer;font-size:0.85rem;font-weight:600}
+  details.cp-card[open] summary{margin-bottom:0.7rem}
+  #cpBody.wait{opacity:0.45}
+  .cp-foot{margin:1rem 0 0.4rem}
+</style>
+{% endblock %}
+{% block content %}
+<div class="content">
+  {% if cars|length < 2 %}
+  <p class="txt-hint">{{ t.cmp_few }}</p>
+  {% else %}
+  <div class="cp-bar">
+    <span class="cp-pick"><i class="cp-key"></i><select id="cpA" aria-label="{{ t.exp_vehicle }} 1">{% for c in cars %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></span>
+    <span>{{ t.cmp_vs }}</span>
+    <span class="cp-pick"><i class="cp-key b"></i><select id="cpB" aria-label="{{ t.exp_vehicle }} 2">{% for c in cars %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}</select></span>
+    <select id="cpPeriod" aria-label="{{ t.cmp_period }}"><option value="all">{{ t.cmp_period }}: {{ t.cmp_all }}</option><option value="year">{{ t.cmp_period }}: {{ t.cmp_year }}</option></select>
+  </div>
+  <p id="cpState" class="txt-hint" role="status">{{ t.cmp_loading }}</p>
+  <div id="cpBody" hidden>
+    <section class="cp-hero" id="cpHero"></section>
+    <div class="cp-ctl">
+      <span class="cp-seg" role="group" aria-label="{{ t.cmp_show }}"><button type="button" id="cpCons" aria-pressed="true">{{ t.cmp_cons }}</button><button type="button" id="cpRange" aria-pressed="false">{{ t.cmp_range }}</button></span>
+      <label>{{ t.cmp_temp }} <input type="range" id="cpT" min="-10" max="30" step="5" value="10"><output id="cpTv"></output></label>
+      <label>{{ t.cmp_speed }} <input type="range" id="cpV" min="30" max="130" step="5" value="80"><output id="cpVv"></output></label>
+      <label id="cpDotsL"><input type="checkbox" id="cpDots" checked> {{ t.cmp_dots }}</label>
+    </div>
+    <div class="cp-two">
+      <section class="cp-card"><h3 id="cpH1"></h3><div class="cp-legend"></div><div class="cp-plot" id="cpP1"></div></section>
+      <section class="cp-card"><h3 id="cpH2"></h3><div class="cp-legend"></div><div class="cp-plot" id="cpP2"></div></section>
+    </div>
+    <p class="cp-note" style="margin:-0.4rem 0 1.2rem">{{ t.cmp_dash }} {{ t.cmp_note }}</p>
+    <h2 class="cp-sec">{{ t.cmp_facts }}</h2>
+    <section class="cp-card"><div class="cp-scroll"><table class="cp-tbl" id="cpFacts"></table></div><p class="cp-note">{{ t.cmp_meter_note }}</p></section>
+    <h2 class="cp-sec" style="margin-top:1.4rem">{{ t.cmp_check }}</h2>
+    <div class="cp-two" id="cpCheck"></div>
+    <details class="cp-card"><summary>{{ t.cmp_table }}</summary><div class="cp-scroll"><table class="cp-tbl" id="cpTable"></table></div></details>
+    <p class="cp-foot"><a class="btn btn-outline" href="/exports#models">{{ t.cmp_export }}</a></p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+{% if cars|length >= 2 %}
+<script nonce="{{ csp_nonce }}">window.CMP_T = { {%- for k, v in t.items() if k.startswith('cmp_') -%} {{ k[4:]|tojson }}: {{ v|tojson }}, {%- endfor -%} };</script>
+<script src="{{ url_for('static', filename='compare.js') }}?v={{ app_version }}"></script>
+{% endif %}
+{% endblock %}

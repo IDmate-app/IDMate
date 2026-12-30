@@ -9,6 +9,7 @@ A short tour of every page. The vehicle in the header is the active one; most pa
 - [Journeys](#journeys)
 - [Charge tracker](#charge-tracker)
 - [Analysis](#analysis)
+- [Exports](#exports)
 - [Settings](#settings)
 - [Profile](#profile)
 
@@ -63,7 +64,7 @@ A table shows flat rate, actual cost and an estimate for every month of the year
 
 **Tibber** (Settings → Interfaces, optional): with a token from developer.tibber.com, IDmate fetches the household's monthly consumption and cost and every hour's price once a day. It prefills the electricity bill in the print view and makes the comparison of both methods accurate. Tibber reports the cost without the monthly fees, so enter those once for a month of 30 days, including VAT (Tibber fee, grid base price, metering); IDmate works out the other months by their length, exactly if you also enter the amount for 31 days. The bill stays the proof for the employer. The token is stored encrypted and never shown again.
 
-**Export all data** (charge list): every charge with its single 15-minute readings, the electricity bills and, with Tibber, every hour's price and household consumption, as CSV.
+**Charges with readings** ([Exports](#exports)): every charge with its single 15-minute readings, the electricity bills and, with Tibber, every hour's price and household consumption, as CSV.
 
 **Gaps** (Settings → Gaps): missing meter energy, with an editor to fill it in. Duplicate readings are removed under Settings → Charges.
 
@@ -100,6 +101,28 @@ A one-page certificate of the car:
 - **DC charges** are put on the AC level (cell losses at high current).
 - One fit per battery: a swap never bends the line of the old one.
 - **Buffer watch:** if the car opened its hidden buffer, the usable energy would stay the same, but the rest voltage at a displayed SoC would move. IDmate tracks it per month.
+
+### Comparing two vehicles
+
+Profile menu → **Compare vehicles**. A plain average compares roads and seasons, not cars. So both consumption models answer for the **same trips**, and only for speeds and temperatures both cars have driven.
+
+- The first sentence says who uses less and by how much; the range shows how sure the trips make that. It does not cover a wrongly learned battery capacity, which would shift a car's whole curve.
+- The **cross-check** compares trips of equal speed and temperature without any model. If it disagrees, the page says so.
+- Curves by speed and by outside temperature, as consumption or range. **Dashed** = this car hardly drove there, the value is extrapolated. Dots are single trips.
+- **Are the models any good?** checks each model: number of trips, error per speed range, and the consumption worked out from the energy charged.
+
+Trips older than a year need an outside temperature. IDmate fetches it once from the weather archive after the update; until then older trips are left out and the page says how many.
+
+## Exports
+
+Profile menu → **Exports**: every download in one place. Choose vehicle, period and month at the top, then fetch files one by one or tick several and get **one ZIP**, for all vehicles if you like. Parts that could not be made are listed in the ZIP.
+
+| Group | Files |
+|---|---|
+| Consumption model | model, training data, display and learning points, vehicle report; all vehicles as one ZIP with their comparison. No places, plates or device names in the model files |
+| Trips | trip list (CSV), logbook (PDF), tracks and journeys (GPX) |
+| Charging | charge list, charges with their readings (CSV), statement (PDF) |
+| Technical | diagnostic package (admins), contains places and plates |
 
 ## Settings
 

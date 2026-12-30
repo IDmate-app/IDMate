@@ -13,6 +13,7 @@ import config
 import detector
 import fahrzeugmodell as fm
 import stick_cfg
+import vehicle_pick
 from app import (_state_cache, _state_lock, _translations, active_vehicle, get_bat_kwh,
                  get_db, get_language, log)
 
@@ -148,12 +149,12 @@ def _utc(local_iso):
     return (dt if dt.tzinfo else dt.replace(tzinfo=detector.LOCAL_TZ)).astimezone(timezone.utc)
 
 
-def _trips(db, device, extra=False):
-    """The trips of the last year as the models want them: km, kWh/100 km,
+def _trips(db, device, extra=False, days=365):
+    """The trips of the last year (days, None = all) as the models want them: km, kWh/100 km,
     average speed, the outside temperature during the trip and how long the
     car stood before it. extra (export): battery and cabin temperature at
     the start and the heating power, where the stick reports them."""
-    since = (datetime.now() - timedelta(days=365)).strftime("%Y-%m-%d")
+    since = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d") if days else ""
     temps = _hourly(device)
     more = {f: _hourly(device, f) for f in ("bt", "ct", "hk")} if extra else {}
     out, prev_end = [], None
@@ -415,14 +416,9 @@ def bms_export():
     how they learn: all learning points, the fitted models with the error of
     every form, and the trips of the last year with what the model expects
     for each. No positions, addresses, plate or device name."""
-    from flask_login import current_user
     db = get_db()
     try:
-        v = active_vehicle(db)
-        vid = request.args.get("vehicle", type=int)
-        if vid and current_user.is_authenticated and current_user.is_admin:   # admin page: any vehicle
-            row = db.execute("SELECT * FROM vehicles WHERE id = ?", (vid,)).fetchone()
-            v = dict(row) if row else None
+        v = vehicle_pick.requested(db)
         if not v:
             return jsonify({"error": _t()["err_not_found"]}), 404
         st = _state(db, v)
@@ -483,17 +479,12 @@ def bms_export():
 @bms_bp.route("/api/model-data")
 def model_data_download():
     """The model data for analysis (AARE-Mate-System L-128, model_data.py): everything the learned models rest on,
-    each trip with what the model says for it and how far it is off, as one JSON file. The active vehicle; an admin
-    may name another (?vehicle=id). No positions, addresses, plate or device name."""
+    each trip with what the model says for it and how far it is off, as one JSON file. The active vehicle or
+    another one the user may see (?vehicle=id). No positions, addresses, plate or device name."""
     import model_data
-    from flask_login import current_user
     db = get_db()
     try:
-        v = active_vehicle(db)
-        vid = request.args.get("vehicle", type=int)
-        if vid and current_user.is_authenticated and current_user.is_admin:
-            row = db.execute("SELECT id FROM vehicles WHERE id = ?", (vid,)).fetchone()
-            v = dict(row) if row else None
+        v = vehicle_pick.requested(db)
         data = model_data.build(db, v["id"]) if v else None
         if data is None:
             return jsonify({"error": _t()["err_not_found"]}), 404

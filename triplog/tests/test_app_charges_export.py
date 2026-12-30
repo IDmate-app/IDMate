@@ -64,6 +64,13 @@ def test_export_defaults_to_the_active_vehicle(client):
     assert len(rows) == 3
 
 
-def test_list_carries_the_export_button(client):
+def test_export_leaves_the_lists_period_alone_and_refuses_unknown_vehicles(client):
+    client.get("/charges/export/csv?vehicle=EV1&from=2026-07-01&to=2026-07-31")
+    with client.session_transaction() as s:
+        assert "date_from" not in s
+    assert client.get("/charges/export/csv?vehicle=NOPE").status_code == 404
+
+
+def test_list_links_to_the_export_page(client):
     html = client.get("/charges?vehicle=EV1&from=2026-07-01&to=2026-07-31").get_data(as_text=True)
-    assert 'data-onclick="exportCsv"' in html and "/charges/export/csv" in html
+    assert "/exports?vehicle=EV1&from=2026-07-01&to=2026-07-31#charges" in html

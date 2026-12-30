@@ -261,7 +261,7 @@ def test_old_trips_get_their_temperature_from_the_weather_archive(app_module, db
     """Trips from before the car reported a temperature: the weather archive
     has the hours of those days. Only raster points are asked for, the car's
     own sensor wins where it has a value, and what was found stays in the
-    trip (trip_temp_backfill.py is a one-off)."""
+    trip."""
     import blueprints.bms as bms
     import config
     import detector
@@ -274,7 +274,7 @@ def test_old_trips_get_their_temperature_from_the_weather_archive(app_module, db
             (2, "2026-02-04T15:56:00", "2026-02-04T17:07:00"),
             (3, "2026-06-10T08:00:00", "2026-06-10T09:00:00"),     # the car measured this one itself
             (4, "2026-11-10T08:00:00", "2026-11-10T09:00:00"),     # too fresh for the archive
-            (5, "2025-06-10T08:00:00", "2025-06-10T09:00:00")]     # older than the model looks back
+            (5, "2025-06-10T08:00:00", "2025-06-10T09:00:00")]     # older than the model looks back, still wanted for comparing cars
     for i, a, b in rows:
         db.execute("INSERT INTO trips (id, device, start_time, end_time, distance_km, energy_kwh, start_lat, start_lon) "
                    "VALUES (?, 'dev1', ?, ?, 80, 20, ?, ?)", (i, a, b, lat, lon))
@@ -286,13 +286,16 @@ def test_old_trips_get_their_temperature_from_the_weather_archive(app_module, db
         asked.append((point, day0, day1))
         return {"2026-02-03T05": -4.0, "2026-02-03T06": -3.0, "2026-02-04T14": 1.0, "2026-02-04T15": 2.0, "2026-02-04T16": 3.0}
     n = tb.run(db, lambda device: sensor, detector.LOCAL_TZ, now=now, fetch=fetch)
-    assert n == 2 and len(asked) == 1
+    assert n == 2 and len(asked) == 2
     point, day0, day1 = asked[0]
     assert point == wind.grid(lat, lon, 0.0)[0] and point != (lat, lon)        # a raster point, not the place
     assert (day0, day1) == ("2026-02-03", "2026-02-04")
     temps = {r["id"]: r["temp_c"] for r in db.execute("SELECT id, temp_c FROM trips")}
     assert temps == {1: -3.5, 2: 2.0, 3: None, 4: None, 5: None}
-    assert tb.run(db, lambda device: sensor, detector.LOCAL_TZ, now=now, fetch=fetch) == 0 and len(asked) == 1   # done: asks nothing
+    assert asked[1][1:] == ("2025-06-10", "2025-06-10")                        # newest month first, the old one last
+    # an old trip without a consumption is of no use to any model: never asked for
+    db.execute("UPDATE trips SET energy_kwh = 0 WHERE id = 5"); db.commit()
+    assert tb.run(db, lambda device: sensor, detector.LOCAL_TZ, now=now, fetch=fetch) == 0 and len(asked) == 2   # done: asks nothing
     # the model sees them: sensor where there is one, archive otherwise
     monkeypatch.setattr(bms, "_hourly", lambda device, field="et": sensor if field == "et" else {})
     monkeypatch.setattr(bms, "datetime", type("D", (datetime,), {"now": classmethod(lambda cls, tz=None: now.replace(tzinfo=None) if tz is None else now)}))
@@ -301,4 +304,4 @@ def test_old_trips_get_their_temperature_from_the_weather_archive(app_module, db
     # weather switched off: nothing is asked
     monkeypatch.setattr(config, "WIND_SOURCE", "")
     db.execute("UPDATE trips SET temp_c = NULL"); db.commit()
-    assert tb.run(db, lambda device: sensor, detector.LOCAL_TZ, now=now, fetch=fetch) == 0 and len(asked) == 1
+    assert tb.run(db, lambda device: sensor, detector.LOCAL_TZ, now=now, fetch=fetch) == 0 and len(asked) == 2
