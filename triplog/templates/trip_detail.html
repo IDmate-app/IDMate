@@ -130,7 +130,7 @@
         <div class="card" style="margin-bottom:1rem">
           <h2>{{ t.trip_detail_addresses }}</h2>
           <div class="info-row"><span class="info-label">{{ t.trip_detail_start }}</span><span class="info-val" id="startAddr">{{ trip.start_address or '--' }}{% if trip.start_address %} <button class="btn-clear-addr" data-onclick="clearAddress" data-args='["start"]' title="{{ t.trip_detail_delete_address }}"><svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>{% endif %}</span></div>
-          {% if trip.start_lat and trip.start_lon %}
+          {% if valid_fix(trip.start_lat, trip.start_lon) %}
           <div class="info-row">
             <span class="info-label">{{ t.trip_detail_start_gps }}</span>
             <span class="info-val">
@@ -145,7 +145,7 @@
           {% endif %}
 
           <div class="info-row"><span class="info-label">{{ t.trip_detail_destination }}</span><span class="info-val" id="endAddr">{{ trip.end_address or '--' }}{% if trip.end_address %} <button class="btn-clear-addr" data-onclick="clearAddress" data-args='["end"]' title="{{ t.trip_detail_delete_address }}"><svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 3l6 6M9 3l-6 6"/></svg></button>{% endif %}</span></div>
-          {% if trip.end_lat and trip.end_lon %}
+          {% if valid_fix(trip.end_lat, trip.end_lon) %}
           <div class="info-row">
             <span class="info-label">{{ t.trip_detail_destination_gps }}</span>
             <span class="info-val">

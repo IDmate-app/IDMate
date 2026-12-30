@@ -9,7 +9,8 @@ Rows, as a logbook has them:
     purpose, partner/destination and occasion;
   * private trips in a row are one line: dates from-to, odometer at start of
     the first and end of the last, km — no places (only the distance is
-    needed for private use);
+    needed for private use); a real gap (config.TRIP_ODO_GAP_KM) ends the
+    line, the odd kilometre between two private trips does not;
   * a trip without a purpose is listed like a business trip and marked;
   * a jump in the odometer between two rows becomes its own line, so a gap
     in the record is visible instead of hidden.
@@ -19,6 +20,8 @@ import calendar
 import logging
 import os
 from datetime import datetime
+
+import config
 
 # fpdf2 subsets the font with fontTools, which logs every glyph table at INFO
 # — dozens of lines per PDF in the app log.
@@ -39,6 +42,11 @@ def _zeit(ts):
         return None
 
 
+def _luecke(vorher, danach, ab_km=LUECKE_KM):
+    return (vorher.get("odo_end") is not None and danach.get("odo_start") is not None
+            and danach["odo_start"] - vorher["odo_end"] > ab_km)
+
+
 def monat_daten(db, device, jahr, monat):
     """Rows and totals of one month. ``rows`` in the order of the logbook,
     each a dict with ``art`` in fahrt/offen/privat/luecke."""
@@ -54,7 +62,7 @@ def monat_daten(db, device, jahr, monat):
         km = t.get("distance_km") or 0.0
         if (t.get("purpose") or "") in privat and t.get("purpose"):
             letzte = rows[-1] if rows else None
-            if letzte and letzte["art"] == "privat":
+            if letzte and letzte["art"] == "privat" and not _luecke(letzte, t, config.TRIP_ODO_GAP_KM):
                 letzte["bis"] = t["end_time"]
                 letzte["odo_end"] = t.get("odo_end") if t.get("odo_end") is not None else letzte["odo_end"]
                 letzte["km"] += km
@@ -77,8 +85,7 @@ def monat_daten(db, device, jahr, monat):
     mit_luecken = []
     for r in rows:
         vorher = mit_luecken[-1] if mit_luecken else None
-        if (vorher and vorher.get("odo_end") is not None and r.get("odo_start") is not None
-                and r["odo_start"] - vorher["odo_end"] > LUECKE_KM):
+        if vorher and _luecke(vorher, r):
             mit_luecken.append({"art": "luecke", "km": r["odo_start"] - vorher["odo_end"],
                                 "odo_start": vorher["odo_end"], "odo_end": r["odo_start"]})
         mit_luecken.append(r)

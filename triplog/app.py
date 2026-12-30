@@ -197,6 +197,7 @@ def _get_secret_key():
 app.secret_key = _get_secret_key()
 app.jinja_env.globals["version"] = config.VERSION
 app.jinja_env.globals["repo_url"] = config.REPO_URL
+app.jinja_env.globals["valid_fix"] = detector.valid_fix
 
 
 @app.template_filter("invoice_safe")
@@ -922,7 +923,7 @@ def match_location(db, lat, lon):
     Circle: within radius_m. Polygon: inside the ray-cast polygon. For ranking
     overlapping matches, distance to the centre (lat/lon = polygon centroid) is
     used in both cases."""
-    if not lat or not lon:
+    if not detector.valid_fix(lat, lon):
         return None
     locations = db.execute("SELECT * FROM locations").fetchall()
     return detector.resolve_alias(_match_location_row(lat, lon, locations), locations)
@@ -4163,9 +4164,8 @@ def _parse_local(s):
     """ISO time string -> tz-aware datetime in Europe/Berlin.
     Stored trip times are local time without offset."""
     s = str(s).strip().replace(" ", "T")
-    if s.endswith("Z") or "+" in s[10:]:
-        return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(_LOCAL_TZ)
-    return datetime.fromisoformat(s).replace(tzinfo=_LOCAL_TZ)
+    dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return dt.astimezone(_LOCAL_TZ) if dt.tzinfo else dt.replace(tzinfo=_LOCAL_TZ)
 
 
 def _trip_telemetry_points(trip, max_points=300):
@@ -5242,29 +5242,29 @@ def _charge_scope_floor(db, since):
     the earlier reading, and it ends up orphaned (session_id pointing at a deleted
     row) = "unassigned readings" — and its Wh silently vanish from the
     session total. So the floor MUST sit at/below the earliest owned reading."""
-    floor = str(since)
+    floor = charge_parts.time_key(since)
     # (a) sessions overlapping [since, ∞): take their earliest reading, not the
     #     trimmed start_time.
     row = db.execute(
-        "SELECT MIN(cr2.timestamp) AS m FROM charge_sessions cs "
-        "JOIN charge_readings cr  ON cr.session_id  = cs.id AND cr.timestamp >= ? "
+        "SELECT MIN(datetime(cr2.timestamp)) AS m FROM charge_sessions cs "
+        "JOIN charge_readings cr  ON cr.session_id  = cs.id AND datetime(cr.timestamp) >= datetime(?) "
         "JOIN charge_readings cr2 ON cr2.session_id = cs.id "
         "WHERE cs.is_external = 0", (since,)
     ).fetchone()
-    if row and row["m"] and row["m"] < floor:
-        floor = row["m"]
+    if row and row["m"]:
+        floor = min(floor, charge_parts.time_key(row["m"]))
     # (b) the most recent session starting at/before `since` (the ONGOING charge
     #     the new reading extends) — floor = its earliest reading, so a trimmed
     #     leading reading is rebuilt with it instead of being orphaned.
     prev = db.execute(
-        "SELECT MIN(cr.timestamp) AS m FROM charge_readings cr "
+        "SELECT MIN(datetime(cr.timestamp)) AS m FROM charge_readings cr "
         "WHERE cr.session_id = ("
         "  SELECT id FROM charge_sessions WHERE is_external = 0 "
         "  AND datetime(start_time) <= datetime(?) "
         "  ORDER BY datetime(start_time) DESC LIMIT 1)", (since,)
     ).fetchone()
-    if prev and prev["m"] and prev["m"] < floor:
-        floor = prev["m"]
+    if prev and prev["m"]:
+        floor = min(floor, charge_parts.time_key(prev["m"]))
     return floor
 
 
@@ -5308,7 +5308,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
 
     def _scope(col):
         """(sql_clause, params) restricting `col` to the rebuildable range."""
-        return (f" AND {col} >= ?", [floor]) if floor else ("", [])
+        return (f" AND datetime({col}) >= datetime(?)", [floor]) if floor else ("", [])
 
     # Save user-assigned fields of the sessions about to be rebuilt, keyed by
     # (plate, start_time) — stable across rebuilds (odometer may be NULL now).
@@ -5332,21 +5332,23 @@ def _rebuild_charge_sessions_impl(db, since=None):
                 'session_number': row['session_number'],
             }
 
-    # Delete + unlink only the rebuildable range; frozen/earlier sessions stay.
-    _c, _p = _scope("start_time")
-    db.execute("DELETE FROM charge_sessions WHERE is_external = 0" + _c, _p)
-    _c, _p = _scope("timestamp")
-    db.execute("UPDATE charge_readings SET session_id = NULL WHERE 1=1" + _c, _p)
-
-    # Build sessions for everything that carries energy in the range, INCLUDING
-    # unidentified charges (plate 'OFF'/'unknown') — they must not get lost for
-    # billing. Only genuinely idle 'free'/empty readings are skipped.
-    _c, _p = _scope("timestamp")
+    # Ownership follows the session start, even across a billing boundary.
+    # This protects its tail after midnight and keeps a trimmed handshake
+    # before midnight with an open session. Only orphan/new readings use
+    # their own timestamp to decide whether they are in scope.
+    _c, _p = _scope("COALESCE(cs.start_time, cr.timestamp)")
     readings = db.execute(
-        "SELECT * FROM charge_readings "
-        "WHERE UPPER(COALESCE(vehicle_plate, '')) NOT IN ('FREE', '')" + _c +
-        " ORDER BY vehicle_plate, timestamp", _p
+        "SELECT cr.* FROM charge_readings cr "
+        "LEFT JOIN charge_sessions cs ON cs.id = cr.session_id "
+        "WHERE COALESCE(cs.is_external, 0) = 0 "
+        "AND UPPER(COALESCE(cr.vehicle_plate, '')) NOT IN ('FREE', '')" + _c +
+        " ORDER BY cr.vehicle_plate, cr.timestamp", _p
     ).fetchall()
+
+    _c, _p = _scope("start_time")
+    db.execute("UPDATE charge_readings SET session_id = NULL WHERE session_id IN "
+               "(SELECT id FROM charge_sessions WHERE is_external = 0" + _c + ")", _p)
+    db.execute("DELETE FROM charge_sessions WHERE is_external = 0" + _c, _p)
 
     # plate -> device for InfluxDB SoC refinement (CAN telemetry beats the
     # coarse HA webhook SoC)
@@ -5478,9 +5480,13 @@ def _rebuild_charge_sessions_impl(db, since=None):
 
     # One shared Influx client for all per-session SoC lookups (was reconnecting
     # per session). Short timeout so a slow Influx can't hang the rebuild.
+    calculated = [charge_parts.totals(db, reads) for _, reads in groups]
+    if splits:
+        charge_parts.rebalance_parts(db, {
+            (plate, reads[0]["timestamp"]): row for (plate, reads), row in zip(groups, calculated)
+        })
     _soc_client = detector.get_influx(timeout_ms=2500)
-    for plate, reads in groups:
-        row = charge_parts.totals(db, reads)
+    for (plate, reads), row in zip(groups, calculated):
         main_reads = row.pop("main")
         row["odometer"], row["soc_start"], row["soc_end"] = session_soc(
             db, plate_device.get(plate), main_reads, row["start_time"], row["end_time"], row["odometer"], _soc_client)
@@ -5506,7 +5512,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
     # behind empty and poisons sorting/gap detection).
     db.execute(
         "DELETE FROM charge_sessions WHERE is_external = 0 AND id NOT IN "
-        "(SELECT session_id FROM charge_readings WHERE session_id IS NOT NULL)"
+        "(SELECT session_id FROM charge_readings WHERE session_id IS NOT NULL)" + _c, _p
     )
 
     # Restore user-assigned fields (only within the rebuilt range).
@@ -5625,14 +5631,14 @@ def _rebuild_charge_sessions_impl(db, since=None):
             WHERE vehicle_plate = ? ORDER BY datetime(start_time)
         """, (v['vehicle_plate'],)).fetchall()
         for i, s in enumerate(sessions):
-            if floor and s['start_time'] and s['start_time'] < floor:
+            if floor and s['start_time'] and charge_parts.time_key(s['start_time']) < floor:
                 continue  # preserved / billed → don't touch its distance
             if s['odometer'] is not None and i + 1 < len(sessions):
                 next_s = sessions[i + 1]
                 if next_s['odometer'] is not None:
-                    dist = next_s['odometer'] - s['odometer']
+                    dist = charge_parts.distance(s['odometer'], next_s['odometer'])
                     db.execute("UPDATE charge_sessions SET distance = ? WHERE id = ?",
-                               (round(dist, 1), s['id']))
+                               (dist, s['id']))
                     continue
             db.execute("UPDATE charge_sessions SET distance = NULL WHERE id = ?",
                        (s['id'],))
@@ -5649,7 +5655,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
     ).fetchall()
     for s in loc_sessions:
         # Skip external sessions with already set position
-        if s['lat'] and s['lon']:
+        if detector.valid_fix(s['lat'], s['lon']):
             loc = match_charge_location(db, s['lat'], s['lon']) or match_location(db, s['lat'], s['lon'])
             if loc and not db.execute("SELECT location_name FROM charge_sessions WHERE id = ?", (s['id'],)).fetchone()['location_name']:
                 db.execute("UPDATE charge_sessions SET location_name = ? WHERE id = ?",
@@ -5857,26 +5863,23 @@ def _real_consumption(db, plate, date_from=None, date_to=None):
     device = dev_row["device"] if dev_row else None
     eff = _get_charge_efficiency(db, plate)
 
-    _cap_cache = {}                 # 'YYYY-MM' → capacity (trend changes slowly)
+    _cap_cache = {}  # A battery replacement can change capacity within a month.
     def _cap_at(ts):
         if not (device and ts):
             return None
-        key = ts[:7]
+        key = ts[:10]
         if key not in _cap_cache:
             _cap_cache[key] = get_bat_kwh(db, device, at_time=ts)
         return _cap_cache[key]
 
     eff_dc = _get_charge_efficiency(db, plate, dc=True)
-    q = ("SELECT id, session_number, is_external, cost_total, total_kwh, avg_kw, note, "
-         "soc_start, soc_end, start_time, distance FROM charge_sessions "
-         "WHERE vehicle_plate = ?")
+    q = "vehicle_plate = ?"
     params = [plate]
     if date_from:
         q += " AND start_time >= ?"; params.append(date_from)
     if date_to:
         q += " AND start_time <= ?"; params.append(date_to + "T23:59:59")
-    q += " ORDER BY datetime(start_time)"
-    charges = db.execute(q, params).fetchall()
+    charges = charge_parts.sessions_with_distances(db, q, params)
     if len(charges) < 2:
         return None
 
@@ -6369,7 +6372,18 @@ def calibrate_efficiency():
              AND total_kwh IS NOT NULL AND total_kwh > {_CAP_MIN_KWH}
              AND soc_start IS NOT NULL AND soc_end IS NOT NULL
              AND soc_start >= {_CAP_SOC_START_MIN} AND soc_end <= {_CAP_SOC_END_MAX}
-             AND (soc_end - soc_start) >= {_CAP_DELTA_MIN}""",
+             AND (soc_end - soc_start) >= {_CAP_DELTA_MIN}
+             AND (avg_kw IS NULL OR avg_kw <= {fm.DC_MIN_KW})
+             AND (is_external = 0 OR (cost_total > 0 AND avg_kw > 0))
+             AND NOT EXISTS (SELECT 1 FROM charge_locations cl
+                             WHERE cl.name = charge_sessions.location_name
+                               AND LOWER(cl.type) IN ('dc', 'hpc'))
+             -- A slow DC session can average less than 22 kW. An explicit
+             -- DC flag from the same vehicle takes precedence over power.
+             AND NOT EXISTS (SELECT 1 FROM charges c JOIN vehicles v ON v.device = c.device
+                             WHERE v.plate = charge_sessions.vehicle_plate AND c.type = 'dc'
+                               AND datetime(c.start_time) < datetime(charge_sessions.end_time)
+                               AND datetime(c.end_time) > datetime(charge_sessions.start_time))""",
         (plate,),
     ).fetchall()
     raws = []
@@ -6387,7 +6401,7 @@ def calibrate_efficiency():
         raws.append(s["total_kwh"] / (delta / 100.0))  # grid-side, no factor
     if len(raws) < 3:
         db.close()
-        return jsonify({"error": "not enough internal charges to calibrate (need ≥3)"}), 400
+        return jsonify({"error": "not enough measured AC charges to calibrate (need ≥3)"}), 400
     raws.sort()
     mid = len(raws) // 2
     median_raw = raws[mid] if len(raws) % 2 else (raws[mid - 1] + raws[mid]) / 2.0
@@ -6642,6 +6656,51 @@ def list_tariffs():
     return jsonify([dict(r) for r in rows])
 
 
+def _change_tariffs(db, sql, args):
+    """Update the tariff and affected open wallbox amounts atomically."""
+    def rates():
+        return fm.flat_rates(db.execute("SELECT valid_from, pauschale_kwh FROM charge_tariffs"))
+
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            before = rates()
+            db.execute(sql, args)
+            after = rates()
+            floor = _billed_floor(db) or ""
+            def changed_costs(s):
+                ts = s["start_time"]
+                if not ts or charge_parts.time_key(ts) < floor or before(ts) == after(ts):
+                    return None
+                if s["total_kwh"] is None or s["cost_pauschale"] is None:
+                    return None
+                flat = round(s["total_kwh"] * after(ts), 4)
+                diff = None if s["cost_tibber"] is None else round(flat - s["cost_tibber"], 4)
+                return flat, diff
+
+            updates = []
+            for s in db.execute(
+                "SELECT id, start_time, total_kwh, cost_tibber, cost_pauschale FROM charge_sessions "
+                "WHERE is_external = 0 AND cost_pauschale IS NOT NULL"
+            ):
+                costs = changed_costs(s)
+                if costs is not None:
+                    updates.append((*costs, s["id"]))
+            db.executemany("UPDATE charge_sessions SET cost_pauschale = ?, cost_diff = ? WHERE id = ?", updates)
+
+            # Undo restores a snapshot. Refresh its open tariff as well so
+            # joining the parts later cannot reinstate the superseded price.
+            for split in db.execute("SELECT id, original FROM charge_splits WHERE original IS NOT NULL").fetchall():
+                original = json.loads(split["original"])
+                costs = changed_costs(original)
+                if costs is not None:
+                    original["cost_pauschale"], original["cost_diff"] = costs
+                    db.execute("UPDATE charge_splits SET original = ? WHERE id = ?",
+                               (json.dumps(original), split["id"]))
+    finally:
+        db.close()
+
+
 @app.route("/api/charge/tariffs", methods=["POST"])
 @admin_required  # FIXES 15.2: tariffs are system config (cost calculation) -- admin only
 def create_tariff():
@@ -6652,24 +6711,18 @@ def create_tariff():
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_tariff_fields_required"]}), 400
 
-    db = get_db()
-    db.execute(
-        """INSERT INTO charge_tariffs (valid_from, pauschale_kwh) VALUES (?, ?)
+    _change_tariffs(
+        get_db(), """INSERT INTO charge_tariffs (valid_from, pauschale_kwh) VALUES (?, ?)
            ON CONFLICT(valid_from) DO UPDATE SET pauschale_kwh = ?""",
         (valid_from, float(pauschale), float(pauschale))
     )
-    db.commit()
-    db.close()
     return jsonify({"ok": True})
 
 
 @app.route("/api/charge/tariffs/<int:tariff_id>", methods=["DELETE"])
 @admin_required  # FIXES 15.2: tariffs are system config -- admin only
 def delete_tariff(tariff_id):
-    db = get_db()
-    db.execute("DELETE FROM charge_tariffs WHERE id = ?", (tariff_id,))
-    db.commit()
-    db.close()
+    _change_tariffs(get_db(), "DELETE FROM charge_tariffs WHERE id = ?", (tariff_id,))
     return jsonify({"ok": True})
 
 
@@ -6728,7 +6781,7 @@ def best_charge_location(lat, lon, locations):
     """The charge geofence a point belongs to. Where fences overlap (an Allego
     and a Tesla park side by side) the SMALLEST containing one wins, so drawing
     one tighter makes it the more specific match; equal size → nearest centre."""
-    if lat is None or lon is None:
+    if not detector.valid_fix(lat, lon):
         return None
     best, best_key = None, None
     for loc in locations:
@@ -6746,7 +6799,7 @@ def best_charge_location(lat, lon, locations):
 
 def match_charge_location(db, lat, lon):
     """The charge location of a point (see best_charge_location)."""
-    if not lat or not lon:
+    if not detector.valid_fix(lat, lon):
         return None
     return best_charge_location(lat, lon, db.execute("SELECT * FROM charge_locations").fetchall())
 

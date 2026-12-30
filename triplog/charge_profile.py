@@ -110,7 +110,7 @@ def split_sessions(rows):
 def session_type(rows):
     if any((r.get("dc") or 0) >= 0.5 for r in rows):
         return "dc"
-    if any(abs(r.get("p") or 0) > DC_POWER_KW for r in rows):
+    if any((_power_kw(r) or 0) > DC_POWER_KW for r in rows):
         return "dc"
     return "ac"
 
@@ -139,7 +139,7 @@ def _session_buckets(rows, key_fn):
             continue
         slot = acc.setdefault(b, {m: [] for m in METRICS})
         for m in METRICS:
-            v = _value(r, m)
+            v = _power_kw(r) if m == "p" else _value(r, m)
             if v is not None:
                 slot[m].append(v)
     return {b: {m: (sum(vs) / len(vs)) for m, vs in slot.items() if vs} for b, slot in acc.items()}

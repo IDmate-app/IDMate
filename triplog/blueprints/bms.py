@@ -219,8 +219,8 @@ _model_cache = {}              # device -> (key, model)
 def _model(device, trips):
     """The speed model of these trips; fitted anew only when they changed
     (the fit checks four forms on held-out trips, a few 100 ms a year)."""
-    key = (len(trips), trips[-1]["start"] if trips else None, round(sum(t["km"] for t in trips)),
-           sum(1 for t in trips if t.get("temp") is not None))
+    fields = ("start", "km", "kwh", "cons", "v", "temp", "stood_h", "rain")
+    key = tuple(tuple(t.get(k) for k in fields) for t in trips)
     hit = _model_cache.get(device)
     if hit and hit[0] == key:
         return hit[1]

@@ -3823,8 +3823,9 @@
       const res = await fetch('/api/import', { method: 'POST', body: form });
       const el = document.getElementById('importResult');
       if (!res.ok) {
-        toast(T.import_error, 'error');
-        el.innerHTML = `<span class="c-danger">${T.import_error}</span>`;
+        const error = (await res.json().catch(() => ({}))).error || T.import_error;
+        el.textContent = error;
+        toast(error, 'error');
         return;
       }
       const d = await res.json().catch(() => ({}));

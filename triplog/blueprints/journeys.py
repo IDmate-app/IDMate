@@ -595,7 +595,7 @@ def _journey_segments(journey_id, bis=None):
     if gpx_trip_ids:
         placeholders = ",".join("?" * len(gpx_trip_ids))
         wpts = db.execute(
-            f"SELECT trip_id, lat, lon FROM gpx_waypoints WHERE trip_id IN ({placeholders}) ORDER BY trip_id, timestamp",
+            f"SELECT trip_id, lat, lon FROM gpx_waypoints WHERE trip_id IN ({placeholders}) ORDER BY trip_id, seq, id",
             gpx_trip_ids,
         ).fetchall()
         for w in wpts:
@@ -661,9 +661,9 @@ def _journey_segments(journey_id, bis=None):
     if not segments:
         for trip in trips:
             pts = []
-            if trip["start_lat"] and trip["start_lon"]:
+            if detector.valid_fix(trip["start_lat"], trip["start_lon"]):
                 pts.append([round(trip["start_lat"], 6), round(trip["start_lon"], 6)])
-            if trip["end_lat"] and trip["end_lon"] and ende_drin(trip):
+            if detector.valid_fix(trip["end_lat"], trip["end_lon"]) and ende_drin(trip):
                 pts.append([round(trip["end_lat"], 6), round(trip["end_lon"], 6)])
             if pts:
                 segments.append(pts)
@@ -864,7 +864,7 @@ def journey_gpx(journey_id):
     if gpx_ids:
         for w in db.execute(
                 f"SELECT trip_id, lat, lon, timestamp FROM gpx_waypoints WHERE trip_id IN ({','.join('?' * len(gpx_ids))}) "
-                "ORDER BY trip_id, timestamp", gpx_ids):
+                "ORDER BY trip_id, seq, id", gpx_ids):
             wegpunkte.setdefault(w["trip_id"], []).append((w["lat"], w["lon"], w["timestamp"], None))
     db.close()
 
@@ -890,16 +890,16 @@ def journey_gpx(journey_id):
                     for table in client.query_api().query(query, org=config.INFLUX_ORG):
                         for rec in table.records:
                             la, lo, t = rec.values.get("la"), rec.values.get("lo"), rec.values.get("_time")
-                            if la and lo:
+                            if detector.valid_fix(la, lo):
                                 punkte.append((la, lo, t.isoformat() if t else None, rec.values.get("v")))
                 except Exception:
                     log.exception("GPX export of journey %d: trip %d", journey_id, trip["id"])
             if not punkte:
                 punkte = wegpunkte.get(trip["id"]) or []
             if not punkte:
-                if trip["start_lat"] and trip["start_lon"]:
+                if detector.valid_fix(trip["start_lat"], trip["start_lon"]):
                     punkte.append((trip["start_lat"], trip["start_lon"], None, None))
-                if trip["end_lat"] and trip["end_lon"]:
+                if detector.valid_fix(trip["end_lat"], trip["end_lon"]):
                     punkte.append((trip["end_lat"], trip["end_lon"], None, None))
             if punkte:
                 tracks.append((f'{_t["journey_gpx_track_name"].format(i + 1)} ({trip["start_time"][:10]})', punkte))

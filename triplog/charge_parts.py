@@ -7,6 +7,7 @@ The parts are numbered 98a, 98b, …; undo restores the charge as it was."""
 
 import json
 from datetime import datetime, timedelta
+from decimal import Decimal, ROUND_HALF_UP
 
 import fahrzeugmodell as fm
 
@@ -19,6 +20,13 @@ class SplitError(ValueError):
     """Carries the translation key of the message."""
 
 
+def visible_readings(reads):
+    """The displayed charging window in chronological order, including DST folds."""
+    limit = max(max((r["kwh"] or 0) for r in reads) * 0.30, 0.1)
+    strong = [i for i, r in enumerate(reads) if (r["kwh"] or 0) >= limit]
+    return reads[strong[0]:strong[-1] + 1] if strong else reads
+
+
 def totals(db, reads):
     """Columns of charge_sessions from the ordered readings of one charge, plus
     'main': the readings of the visible time window.
@@ -29,10 +37,7 @@ def totals(db, reads):
     readings (the handshake is metered and paid, too). Threshold = max(30 % of
     the strongest reading, 0.1 kWh): keeps a uniform low-current charge intact.
     Low readings inside the window (pauses) stay."""
-    limit = max(max((r["kwh"] or 0) for r in reads) * 0.30, 0.1)
-    strong = [i for i, r in enumerate(reads) if (r["kwh"] or 0) >= limit]
-    main = reads[strong[0]:strong[-1] + 1] if strong else reads
-
+    main = visible_readings(reads)
     start, end = main[0]["timestamp"], main[-1]["timestamp"]
     kwh = sum(r["kwh"] or 0 for r in reads)
     odos = [r["odometer"] for r in reads if r["odometer"] is not None]
@@ -52,13 +57,16 @@ def totals(db, reads):
     except Exception:
         duration = 15
 
-    dyn = sum((r["kwh"] or 0) * (r["tibber_price"] or 0) + (r["tibber_grundgebuehr"] or 0) for r in reads)
+    priced = all(r["tibber_price"] is not None or not r["kwh"] for r in reads)
+    dyn = sum((r["kwh"] or 0) * (r["tibber_price"] or 0) + (r["tibber_grundgebuehr"] or 0)
+              for r in reads) if priced else None
     flat = kwh * fm.flat_rate(db, start)
     return {"start_time": start, "end_time": end, "meter_start": reads[0]["meter_start"],
             "meter_end": reads[-1]["meter_end"], "total_kwh": round(kwh, 3), "duration_minutes": duration,
             "avg_kw": round(kwh / (duration / 60), 2), "odometer": round(odos[-1]) if odos else None,
-            "cost_tibber": round(dyn, 4), "cost_pauschale": round(flat, 4), "cost_diff": round(flat - dyn, 4),
-            "avg_tibber_price": round(dyn / kwh if kwh > 0 else 0, 4), "main": main}
+            "cost_tibber": round(dyn, 4) if priced else None, "cost_pauschale": round(flat, 4),
+            "cost_diff": round(flat - dyn, 4) if priced else None,
+            "avg_tibber_price": round(dyn / kwh, 4) if priced and kwh > 0 else None, "main": main}
 
 
 def _gap(a, b):
@@ -135,6 +143,37 @@ def _write(db, sid, row):
     db.execute(f"UPDATE charge_sessions SET {', '.join(k + ' = ?' for k in row)} WHERE id = ?", [*row.values(), sid])
 
 
+def time_key(ts):
+    """Compare local CSV and webhook times including optional seconds."""
+    try:
+        return datetime.fromisoformat(str(ts)).isoformat()
+    except ValueError:
+        return str(ts or "")
+
+
+def distance(odo, next_odo):
+    if odo is None or next_odo is None or next_odo < odo:
+        return None
+    return round(next_odo - odo, 1)
+
+
+def sessions_with_distances(db, where, params, *, newest_first=False):
+    """Check odometer conflicts against the actual successor, including
+    beyond a date filter. Never edit stored distances in a read path."""
+    sql = ("SELECT * FROM (SELECT *, LEAD(odometer) OVER "
+           "(PARTITION BY vehicle_plate ORDER BY datetime(start_time), id) AS next_odo "
+           "FROM charge_sessions) WHERE " + where)
+    sql += " ORDER BY datetime(start_time) DESC, id DESC" if newest_first else " ORDER BY datetime(start_time), id"
+    rows = [dict(s) for s in db.execute(sql, params)]
+    for s in rows:
+        nxt = s.pop("next_odo")
+        s["distance_conflict"] = ((s["distance"] or 0) < 0 or
+                                  (s["odometer"] is not None and nxt is not None and nxt < s["odometer"]))
+        if s["distance_conflict"]:
+            s["distance"] = None
+    return rows
+
+
 def _distances(db, plate, lo, hi):
     """km to the next charge, for the charges from the one before ``lo`` up to ``hi``."""
     rows = db.execute("SELECT id, start_time, odometer FROM charge_sessions WHERE vehicle_plate = ? "
@@ -143,7 +182,50 @@ def _distances(db, plate, lo, hi):
     for a, b in zip(rows, rows[1:]):
         if (b["start_time"] or "").replace(" ", "T") >= lo and (a["start_time"] or "").replace(" ", "T") <= hi \
                 and a["odometer"] is not None and b["odometer"] is not None:
-            _write(db, a["id"], {"distance": round(b["odometer"] - a["odometer"], 1)})
+            _write(db, a["id"], {"distance": distance(a["odometer"], b["odometer"])})
+
+
+def _balance_costs(original, rows):
+    """Keep the original four-decimal totals across a split. Only absorb
+    rounding noise (half a unit per part and the original)."""
+    changes = {}
+    for key in ("cost_pauschale", "cost_tibber"):
+        values = [r[key] for r in rows]
+        if original[key] is None and None in values:
+            continue
+        if original[key] is None or None in values:
+            raise SplitError("charges_split_cost")
+        total = sum(Decimal(str(v)) for v in values)
+        delta = Decimal(str(original[key])) - total
+        if abs(delta) > Decimal("0.00005") * (len(rows) + 1):
+            raise SplitError("charges_split_cost")
+        if delta:
+            changes[key] = delta
+    if changes:
+        row = max(rows, key=lambda r: r["total_kwh"])
+        for key, delta in changes.items():
+            row[key] = float(Decimal(str(row[key])) + delta)
+        if row["cost_tibber"] is not None:
+            row["cost_diff"] = round(row["cost_pauschale"] - row["cost_tibber"], 4)
+
+
+def rebalance_parts(db, built):
+    """Repeat the rounding adjustment only for complete, rebuilt splits.
+    Never change earlier parts outside the rebuild, or override new prices."""
+    groups = {}
+    for r in db.execute("SELECT vehicle_plate, base, at_ts, original FROM charge_splits ORDER BY id"):
+        groups.setdefault((r["vehicle_plate"], r["base"]), []).append(r)
+    for (plate, _), group in groups.items():
+        rows = [built.get((plate, part["at_ts"])) for part in group]
+        if not group[0]["original"] or not all(rows):
+            continue
+        original = json.loads(group[0]["original"])
+        if round(sum(r["total_kwh"] for r in rows), 3) != original["total_kwh"]:
+            continue
+        try:
+            _balance_costs(original, rows)
+        except SplitError:
+            continue  # prices or measurements have changed since the split
 
 
 def split(db, sid, at, soc=None):
@@ -160,9 +242,6 @@ def split(db, sid, at, soc=None):
                   (plate, sess["session_number"])).fetchone():
         raise SplitError("charges_split_merged")
     parts, cut, reads = [], set(at), _readings(db, sid)
-    # Readings missing (entered or corrected by hand): the parts would lose kWh
-    if abs(sum(r["kwh"] or 0 for r in reads) - (sess["total_kwh"] or 0)) > 0.1:
-        raise SplitError("charges_split_readings")
     for r in reads:
         if not parts or r["timestamp"] in cut:
             cut.discard(r["timestamp"])          # the double hour has every time twice
@@ -171,11 +250,18 @@ def split(db, sid, at, soc=None):
     if len(parts) < 2 or len(parts) > MAX_PARTS or cut:
         raise SplitError("charges_split_none")
 
+    # Validate exactly the rows to be written, before modifying any links.
+    calculated = [totals(db, group) for group in parts]
+    energy = sum(Decimal(str(row["total_kwh"])) for row in calculated)
+    if energy != Decimal(str(sess["total_kwh"] or 0)).quantize(Decimal("0.001"), ROUND_HALF_UP):
+        raise SplitError("charges_split_readings")
+    _balance_costs(sess, calculated)
+
     manual = {f for f in (sess["manual_fields"] or "").split(",") if f}
     ids = []
     for i, reads in enumerate(parts):
         first, last = i == 0, i == len(parts) - 1
-        row = totals(db, reads)
+        row = calculated[i]
         main = row.pop("main")
         odo, s0, s1 = soc(main, row) if soc else (row["odometer"], None, None)
         # what was entered by hand or known for the whole stays at its end of it

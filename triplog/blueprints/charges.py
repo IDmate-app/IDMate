@@ -20,14 +20,14 @@ import ladekosten
 from datetime import datetime, timedelta, timezone
 
 import config
-from detector import sanitize_soc as _sanitize_soc
+from detector import sanitize_soc as _sanitize_soc, valid_fix
 from flask import (Response, Blueprint, jsonify, redirect, render_template, request,
                    session, url_for)
 from flask_login import current_user, login_required
 
 from app import (ENCRYPTED_SETTINGS, _billed_floor, _decrypt_setting,
                  _to_rfc3339, _to_rfc3339_padded, allowed_vehicle_ids,
-                 _operator_icon_map, _parse_german_num, _real_consumption,
+                 _operator_icon_map, _parse_german_num, _parse_local, _real_consumption,
                  _settings_fernet, _translations, active_device, active_vehicle,
                  admin_required, csrf, effective_date_range, get_bat_kwh, get_db,
                  get_language, haversine_m, log, match_charge_location,
@@ -62,9 +62,9 @@ def _vehicle_pos_at_charge(db, sess):
             "ORDER BY end_time DESC LIMIT 1",
             (dev["device"], mid)
         ).fetchone()
-        if trip:
+        if trip and valid_fix(trip["end_lat"], trip["end_lon"]):
             return trip["end_lat"], trip["end_lon"]
-    if sess["lat"] and sess["lon"]:
+    if valid_fix(sess["lat"], sess["lon"]):
         return sess["lat"], sess["lon"]
     return None, None
 
@@ -133,22 +133,22 @@ def charge_webhook():
                  kwh, vehicle)
         return jsonify({"ok": True, "skipped": True, "reason": "kwh_zero_or_negative"})
 
-    timestamp = data.get("timestamp", "")
-    # HA sends UTC — convert to local time (trips are Europe/Berlin)
-    if timestamp:
-        try:
-            from zoneinfo import ZoneInfo
-            dt = datetime.fromisoformat(timestamp.replace("Z", "+00:00"))
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=ZoneInfo("UTC"))
-            timestamp = dt.astimezone(config.LOCAL_TZ).strftime("%Y-%m-%dT%H:%M:%S")
-        except Exception:
-            log.warning("charge reading: timestamp normalisation failed for %r — kept as-is",
-                        timestamp, exc_info=True)
+    # Preserve the HA contract: timestamps without an offset mean UTC.
+    timestamp = data.get("timestamp")
+    try:
+        if not isinstance(timestamp, str) or not any(sep in timestamp.strip() for sep in ("T", "t", " ")):
+            raise ValueError
+        dt = datetime.fromisoformat(timestamp.strip().replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        timestamp = dt.astimezone(config.LOCAL_TZ).strftime("%Y-%m-%dT%H:%M:%S")
+    except (ValueError, OverflowError):
+        return jsonify({"error": "A valid ISO timestamp with date and time is required",
+                        "field": "timestamp"}), 400
     odometer_raw = data.get("odometer", "")
     odometer = float(odometer_raw) if odometer_raw not in ("", None) else None
 
-    tibber_price_raw = data.get("tibber_price", 0)
+    tibber_price_raw = data.get("tibber_price")
     tibber_grund_raw = data.get("tibber_grundgebuehr", 0)
     soc_raw = data.get("soc", None)
     soc = _sanitize_soc(soc_raw) if soc_raw not in ("", None) else None
@@ -283,7 +283,7 @@ def _overview_filters():
 
 def _overview_sessions(db, filter_vehicle, date_from, date_to):
     """The rows of the charge overview, newest first."""
-    query = "SELECT * FROM charge_sessions WHERE 1=1"
+    query = "1=1"
     params = []
 
     if filter_vehicle:
@@ -299,8 +299,7 @@ def _overview_sessions(db, filter_vehicle, date_from, date_to):
         query += " AND start_time <= ?"
         params.append(date_to + "T23:59:59")
 
-    query += " ORDER BY datetime(start_time) DESC"
-    return db.execute(query, params).fetchall()
+    return charge_parts.sessions_with_distances(db, query, params, newest_first=True)
 
 
 def _home_flat(db, sessions, tariffs):
@@ -650,6 +649,26 @@ def charges_print():
             excess = float(tk) - (float(me) - float(ms))
             if excess > _RTOL:
                 recon_over += excess
+    # A previous rebuild may have counted the same meter interval on
+    # both sides of midnight. Report the two numbers for review, also
+    # across months, without touching either record or estimating a loss.
+    overlaps = []
+    for s in own:
+        if s["meter_start"] is None or s["meter_end"] is None:
+            continue
+        earlier = db.execute(
+            """SELECT id, session_number FROM charge_sessions
+               WHERE vehicle_plate = ? AND is_external = 0 AND start_time < ?
+                 AND datetime(end_time) > datetime(?)
+                 AND meter_start < ? AND meter_end > ?
+                 AND ABS(total_kwh - (meter_end - meter_start)) <= ?
+               ORDER BY start_time DESC LIMIT 1""",
+            (s["vehicle_plate"], s["start_time"], s["start_time"],
+             s["meter_end"] - _RTOL, s["meter_start"] + _RTOL, _RTOL)
+        ).fetchone()
+        if earlier and abs((s["total_kwh"] or 0) - (s["meter_end"] - s["meter_start"])) <= _RTOL:
+            overlaps.append((earlier["session_number"] or earlier["id"], s["session_number"] or s["id"],
+                             s["vehicle_plate"]))
     # Gaps against the highest meter reached so far (fm.meter_gaps, as in the
     # gaps tab): when both cars charge on one day, one session can span the
     # other's, and "the previous session's end" is then not the meter.
@@ -658,6 +677,7 @@ def charges_print():
     recon = {
         "over_kwh": round(recon_over, 3),
         "gap_kwh": round(recon_gap, 3),
+        "overlaps": overlaps,
         "ok": recon_over <= _RTOL and recon_gap <= _RTOL,
     }
 
@@ -671,26 +691,54 @@ def charges_print():
 
     # Determine flat rate
     tariff_date = f"{year}-{month.zfill(2)}-01" if year and month else None
-    pauschale_kwh = fm.flat_rate(db, tariff_date)
+    rate_at = fm.flat_rates(db.execute("SELECT valid_from, pauschale_kwh FROM charge_tariffs"))
+    pauschale_kwh = rate_at(tariff_date)
 
     # Totals for own HOME sessions — including the ones reconstructed from
     # trips/SoC at the home location, which carry no meter span but did consume
     # own electricity. Their flat-rate cost falls out of the cost_pauschale
     # fallback below.
-    own_sessions = [s for s in sessions if s['is_home_charge']]
-    own_total_kwh = sum(s['total_kwh'] or 0 for s in own_sessions)
+    own_sessions = [dict(s) for s in sessions if s["is_home_charge"]]
+    own_total_kwh = sum(s["total_kwh"] or 0 for s in own_sessions)
+    # Price each line on its charging date. A locked line keeps the rate
+    # implied by its stored amount even after a retroactive tariff change.
+    floor = _billed_floor(db)
+    line_rates = {}
+    for s in own_sessions:
+        rate = rate_at(s["start_time"])
+        if s["cost_pauschale"] is None:
+            s["cost_pauschale"] = (s["total_kwh"] or 0) * rate
+        elif floor and charge_parts.time_key(s["start_time"]) < floor and s["total_kwh"]:
+            rate = round(s["cost_pauschale"] / s["total_kwh"], 4)
+        line_rates[s["id"]] = rate
+    mixed_rates = len(set(line_rates.values())) > 1
+    if mixed_rates and own_total_kwh:
+        pauschale_kwh = sum(s["cost_pauschale"] for s in own_sessions) / own_total_kwh
+    elif line_rates:
+        pauschale_kwh = next(iter(line_rates.values()))
     # Flat rate or actual cost (supplier's bill of the month), chosen per
     # calendar year: price, cost per charge and total come from ladekosten.
     year_rows = [tuple(r) for r in db.execute(
         "SELECT strftime('%Y-%m', start_time) AS ym, SUM(total_kwh) AS kwh, "
-        "SUM(COALESCE(cost_pauschale, COALESCE(total_kwh, 0) * ?)) AS flat, SUM(cost_tibber) AS dyn, "
-        "SUM(CASE WHEN cost_tibber IS NOT NULL THEN total_kwh END) AS dyn_kwh FROM charge_sessions "
+        "SUM(COALESCE(cost_pauschale, COALESCE(total_kwh, 0) * ?)) AS flat, "
+        "SUM(CASE WHEN p.missing > 0 THEN p.priced_cost ELSE cost_tibber END) AS dyn, "
+        "SUM(CASE WHEN p.missing > 0 THEN p.priced_kwh WHEN cost_tibber IS NOT NULL THEN total_kwh END) AS dyn_kwh "
+        "FROM charge_sessions LEFT JOIN ("
+        " SELECT session_id, SUM(CASE WHEN tibber_price IS NULL THEN kwh ELSE 0 END) AS missing, "
+        " SUM(CASE WHEN tibber_price IS NOT NULL THEN kwh END) AS priced_kwh, "
+        " SUM(kwh * tibber_price + COALESCE(tibber_grundgebuehr, 0)) AS priced_cost "
+        " FROM charge_readings GROUP BY session_id) p ON p.session_id = charge_sessions.id "
         "WHERE strftime('%Y', start_time) = ? AND (? = '' OR vehicle_plate = ?) AND " + _IS_HOME_SQL +
         " GROUP BY ym ORDER BY ym",
         (pauschale_kwh, year, filter_vehicle, filter_vehicle)).fetchall()]
     # the numbers of the statement's table, also used by its other pages
     labels = {s["id"]: str(s["session_number"] or i) for i, s in enumerate(sessions, 1)}
     billing = ladekosten.statement(db, year, month, own_sessions, pauschale_kwh, year_rows, labels)
+    billing["line_rates"] = line_rates
+    billing["mixed_rates"] = mixed_rates and billing["method"] == ladekosten.FLAT
+    if mixed_rates:
+        billing["flat_official"] = False
+        billing["flat_should_be"] = None
     price_kwh = billing["price"]
     own_total_cost = billing["total"]
 
@@ -886,10 +934,11 @@ def charges_print():
         charge_by_month = {}
         # Months billed at actual cost show that cost here too, so the
         # statistics never contradict the statement.
-        actual_rates = ladekosten.actual_rates(db)
+        actual_bills = ladekosten.actual_bills(db)
         for r in charge_rows:
-            m_cost = ((r['sum_kwh'] or 0) * actual_rates[r['ym']] if r['ym'] in actual_rates
-                      else r['sum_cost'] or 0)
+            bill = actual_bills.get(r["ym"])
+            m_cost = (float(ladekosten.cost(r["sum_kwh"], bill["amount"], bill["kwh"]))
+                      if bill else r["sum_cost"] or 0)
             charge_by_month[r['ym']] = {'kwh': r['sum_kwh'] or 0, 'cost': m_cost}
 
         # Consumption per 100km via the reference interval walk (see
@@ -908,8 +957,8 @@ def charges_print():
             (pauschale_kwh, filter_vehicle)
         ).fetchall()
         all_sessions_ordered = [
-            {**dict(r), 'session_cost': (r['total_kwh'] or 0) * actual_rates[r['ym']]}
-            if r['is_home_charge'] and r['ym'] in actual_rates else r
+            {**dict(r), 'session_cost': (r['total_kwh'] or 0) * actual_bills[r['ym']]['price']}
+            if r['is_home_charge'] and r['ym'] in actual_bills else r
             for r in all_sessions_ordered]
         cons_by_month, incl_by_month = _interval_walk(all_sessions_ordered)
 
@@ -1068,7 +1117,7 @@ def charges_print():
             # matches the chart denominators) — NOT the charge-interval sum,
             # which leaks the previous month's km.
             'month_dist': round(month_total_dist, 1),
-            'month_cost': round(cur_month.get('cost', 0), 2),
+            'month_cost': round(billing['total'], 2),
             'monthly_with_ext': monthly_with_ext,
             'ext_sessions': ext_sessions_fmt,
             'month_ext_kwh': round(cur_ext.get('kwh', 0), 2),
@@ -1477,7 +1526,7 @@ def charge_readings_relink():
         )
         db.commit()
     floor = _billed_floor(db)
-    blocked = bool(floor and earliest and earliest < floor)
+    blocked = bool(floor and earliest and charge_parts.time_key(earliest) < floor)
     if earliest and not blocked:
         rebuild_charge_sessions(db, since=earliest)
     db.close()
@@ -1497,7 +1546,7 @@ def _reading_rebuild_response(db, since):
     resp = {"ok": True, "since": since}
     if request.args.get("rebuild") != "0":
         floor = _billed_floor(db)
-        if floor and since and since < floor:
+        if floor and since and charge_parts.time_key(since) < floor:
             resp["frozen"] = True
             resp["billed_floor"] = floor
         else:
@@ -1616,43 +1665,43 @@ def update_charge_session(session_id):
         sets.append("manual_fields = ?")
         params.append(",".join(sorted(manual)) if manual else None)
 
+    kwh = data.get("total_kwh", sess["total_kwh"])
+    kwh = float(kwh) if kwh not in ("", None) else None
+    energy_changed = kwh != sess["total_kwh"]
+
     # An edited total_kwh must re-derive the flat-rate cost: the print's home
     # EUR/100km reads cost_pauschale, and a stale one silently diverges from
     # the corrected energy. External sessions carry user-entered cost_total
     # instead, and reconstructed home charges deliberately keep
     # cost_pauschale = NULL (the print falls back to kwh × tariff).
-    if ("total_kwh" in data and not sess["is_external"]
-            and sess["cost_pauschale"] is not None):
-        _kwh_val = data["total_kwh"]
-        _kwh_val = float(_kwh_val) if _kwh_val not in ("", None) else None
-        if _kwh_val is not None:
-            _pauschale = fm.flat_rate(db, data.get("start_time") or sess["start_time"])
-            _new_cp = round(_kwh_val * _pauschale, 4)
-            sets.append("cost_pauschale = ?")
-            params.append(_new_cp)
-            if sess["cost_tibber"] is not None:
-                sets.append("cost_diff = ?")
-                params.append(round(_new_cp - sess["cost_tibber"], 4))
+    if energy_changed and kwh is not None and not sess["is_external"] and sess["cost_pauschale"] is not None:
+        rate = fm.flat_rate(db, data.get("start_time") or sess["start_time"])
+        flat = round(kwh * rate, 4)
+        sets.append("cost_pauschale = ?")
+        params.append(flat)
+        if sess["cost_tibber"] is not None:
+            sets.append("cost_diff = ?")
+            params.append(round(flat - sess["cost_tibber"], 4))
 
-    # Recalculate duration + avg_kw
+    # Keep measured duration when only metadata changes. Subtract UTC
+    # instants, not local wall times, on daylight-saving transition days.
     start = data.get("start_time", sess["start_time"])
     end = data.get("end_time", sess["end_time"])
-    kwh = data.get("total_kwh", sess["total_kwh"])
-    if start and end:
-        try:
-            dt_start = datetime.fromisoformat(start)
-            dt_end = datetime.fromisoformat(end)
-            dur = int((dt_end - dt_start).total_seconds() / 60)
+    dur = sess["duration_minutes"]
+    try:
+        time_changed = any(field in data and data[field] and
+                           (not sess[field] or _parse_local(data[field]) != _parse_local(sess[field]))
+                           for field in ("start_time", "end_time"))
+        if time_changed and start and end:
+            dur = int((_parse_local(end).timestamp() - _parse_local(start).timestamp()) / 60)
             if dur > 0:
                 sets.append("duration_minutes = ?")
                 params.append(dur)
-                if kwh:
-                    avg = float(kwh) / (dur / 60)
-                    sets.append("avg_kw = ?")
-                    params.append(round(avg, 2))
-        except Exception:
-            log.warning("charge session edit: duration/avg_kw recalc failed (start=%r end=%r kwh=%r) — left unchanged",
-                        start, end, kwh, exc_info=True)
+        if (time_changed or energy_changed) and dur and dur > 0 and kwh is not None:
+            sets.append("avg_kw = ?")
+            params.append(round(kwh * 60 / dur, 2))
+    except (ValueError, OverflowError):
+        log.warning("charge session edit: invalid duration (start=%r end=%r)", start, end)
 
     if sets:
         params.append(session_id)
@@ -1779,7 +1828,7 @@ def merge_charge_sessions():
             return _fehler("charges_merge_not_adjacent", 409)
         plate = rows[0]["vehicle_plate"]
         floor = _billed_floor(db)
-        if floor and rows[0]["start_time"] < floor:
+        if floor and charge_parts.time_key(rows[0]["start_time"]) < floor:
             return _fehler("charges_merge_billed", 409)
         if any(charge_parts.is_part(db, r) for r in rows):
             return _fehler("charges_split_again", 409)
@@ -1821,7 +1870,7 @@ def unmerge_charge_session(session_id):
         if not b:
             return _fehler("charges_unmerge_none", 409)
         floor = _billed_floor(db)
-        if floor and s["start_time"] < floor:
+        if floor and charge_parts.time_key(s["start_time"]) < floor:
             return _fehler("charges_merge_billed", 409)
         db.execute("DELETE FROM charge_session_bridges WHERE id = ?", (b["id"],))
         db.commit()
@@ -1985,7 +2034,7 @@ def charge_gaps():
     bfloor = _billed_floor(db) or ""
 
     def _in_range(t):
-        return ((not bfloor or (t or "") >= bfloor)
+        return ((not bfloor or charge_parts.time_key(t) >= bfloor)
                 and (not date_from or (t or "") >= date_from)
                 and (not to_bound or (t or "") <= to_bound))
 
@@ -2165,7 +2214,7 @@ def charge_rebuild():
     # instead of reporting an unqualified success (the classic trap: deleted
     # duplicate readings, rebuild "ok", inflated frozen session lives on).
     floor = _billed_floor(db)
-    blocked = bool(floor and since and since < floor)
+    blocked = bool(floor and since and charge_parts.time_key(since) < floor)
     rebuild_charge_sessions(db, since=since)
     # Return all session IDs so client can find the right one
     rows = db.execute("SELECT id, vehicle_plate, odometer FROM charge_sessions ORDER BY id").fetchall()
@@ -2219,14 +2268,14 @@ def charge_recalc():
             (v['vehicle_plate'],)
         ).fetchall()
         for i, s in enumerate(sessions):
-            if floor and s['start_time'] and s['start_time'] < floor:
+            if floor and s['start_time'] and charge_parts.time_key(s['start_time']) < floor:
                 continue  # preserved / billed → don't touch its distance
             if s['odometer'] is not None and i + 1 < len(sessions):
                 next_s = sessions[i + 1]
                 if next_s['odometer'] is not None:
-                    dist = next_s['odometer'] - s['odometer']
+                    dist = charge_parts.distance(s['odometer'], next_s['odometer'])
                     db.execute("UPDATE charge_sessions SET distance = ? WHERE id = ?",
-                               (round(dist, 1), s['id']))
+                               (dist, s['id']))
                     continue
             db.execute("UPDATE charge_sessions SET distance = NULL WHERE id = ?", (s['id'],))
 

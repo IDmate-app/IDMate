@@ -23,6 +23,8 @@
   <div class="letter-text">{{ t.basis_actual }}</div>
   <div class="letter-text basis-quote">{{ t.basis_quote_actual }}</div>
   <div class="letter-text">{{ t.basis_actual_proof|replace('{0}', month_name ~ ' ' ~ year) }}</div>
+  {% elif billing.mixed_rates %}
+  <div class="letter-text">{{ t.print_rates_by_date }}</div>
   {% elif billing.flat_official %}
   <div class="letter-text">{{ t.basis_flat }}</div>
   <div class="letter-text">{{ t.basis_flat_source|replace('{1}', year)|replace('{2}', '%.0f' % (billing.price * 100)) }}</div>
@@ -42,7 +44,7 @@
       <tr><td>÷ {{ t.basis_row_house }}</td><td class="num">{{ '%.2f' % billing.bill.kwh }} kWh</td></tr>
       <tr><td>= {{ t.basis_row_price_actual }}</td><td class="num">{{ '%.4f' % (billing.price * 100) }} ct/kWh</td></tr>
       {% else %}
-      <tr><td>{{ t.print_electricity_price }}</td><td class="num">{{ '%.2f' % (billing.price * 100) }} ct/kWh</td></tr>
+      <tr><td>{{ t.print_average_rate if billing.mixed_rates else t.print_electricity_price }}</td><td class="num">{{ '%.2f' % (billing.price * 100) }} ct/kWh</td></tr>
       {% endif %}
       <tr><td>× {{ t.basis_row_car }}</td><td class="num">{{ '%.2f' % own_total_kwh }} kWh</td></tr>
     </tbody>

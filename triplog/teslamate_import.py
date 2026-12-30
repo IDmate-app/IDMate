@@ -217,19 +217,19 @@ def count_positions_per_day(car_ids: list, date_from: str = "",
     if not car_ids:
         return []
     sql = """
-        SELECT date_trunc('day', date)::date AS day,
+        SELECT (date AT TIME ZONE 'UTC' AT TIME ZONE %s)::date AS day,
                car_id,
                COUNT(*) AS n
         FROM positions
         WHERE car_id = ANY(%s)
     """
-    params: list = [list(car_ids)]
+    params: list = [_LOCAL_TZ.key, list(car_ids)]
     if date_from:
         sql += " AND date >= %s"
-        params.append(date_from + " 00:00:00")
+        params.append(_local_day_utc_bounds(date_from)[0])
     if date_to:
-        sql += " AND date <= %s"
-        params.append(date_to + " 23:59:59")
+        sql += " AND date < %s"
+        params.append(_local_day_utc_bounds(date_to)[1])
     sql += " GROUP BY day, car_id ORDER BY day ASC"
     with _connect() as conn:
         with conn.cursor() as cur:
@@ -244,19 +244,19 @@ def count_charges_per_day(car_ids: list, date_from: str = "",
     if not car_ids:
         return []
     sql = """
-        SELECT date_trunc('day', start_date)::date AS day,
+        SELECT (start_date AT TIME ZONE 'UTC' AT TIME ZONE %s)::date AS day,
                car_id,
                COUNT(*) AS n
         FROM charging_processes
         WHERE car_id = ANY(%s) AND end_date IS NOT NULL
     """
-    params: list = [list(car_ids)]
+    params: list = [_LOCAL_TZ.key, list(car_ids)]
     if date_from:
         sql += " AND start_date >= %s"
-        params.append(date_from + " 00:00:00")
+        params.append(_local_day_utc_bounds(date_from)[0])
     if date_to:
-        sql += " AND start_date <= %s"
-        params.append(date_to + " 23:59:59")
+        sql += " AND start_date < %s"
+        params.append(_local_day_utc_bounds(date_to)[1])
     sql += " GROUP BY day, car_id ORDER BY day ASC"
     with _connect() as conn:
         with conn.cursor() as cur:
@@ -295,10 +295,10 @@ def fetch_charges_list(car_id: int, date_from: str = "",
     params: list = [car_id]
     if date_from:
         sql += " AND cp.start_date >= %s"
-        params.append(date_from + " 00:00:00")
+        params.append(_local_day_utc_bounds(date_from)[0])
     if date_to:
-        sql += " AND cp.start_date <= %s"
-        params.append(date_to + " 23:59:59")
+        sql += " AND cp.start_date < %s"
+        params.append(_local_day_utc_bounds(date_to)[1])
     sql += " ORDER BY cp.start_date ASC"
 
     def _to_local(ts):

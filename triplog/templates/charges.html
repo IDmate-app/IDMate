@@ -176,13 +176,14 @@
         </tr>
       </thead>
       <tbody>
-        {% set ns = namespace(sum_kwh=0, sum_tibber=0, sum_pauschale=0, sum_diff=0, sum_dist=0, n_assigned=0, sum_ext=0) %}
+        {% set ns = namespace(sum_kwh=0, sum_tibber=0, sum_pauschale=0, sum_diff=0, sum_dist=0, n_assigned=0, sum_ext=0, missing_price=false) %}
         {% for s in sessions %}
         {# Unassigned = unidentified charge (OFF/unknown): shown for billing, but
            excluded from the per-vehicle totals until a plate is assigned. #}
         {% set unassigned = s.vehicle_plate and (s.vehicle_plate|upper in ['OFF', 'UNKNOWN']) %}
         {% if not unassigned %}
         {% set ns.sum_kwh = ns.sum_kwh + (s.total_kwh or 0) %}
+        {% if not s.is_external and s.cost_tibber is none and s.total_kwh %}{% set ns.missing_price = true %}{% endif %}
         {% set ns.sum_tibber = ns.sum_tibber + (s.cost_tibber or 0) %}
         {% set ns.sum_pauschale = ns.sum_pauschale + (s.cost_pauschale or 0) + (home_flat.get(s.id) or 0) %}
         {% if s.id not in home_ids %}{% set ns.sum_ext = ns.sum_ext + (s.cost_total or 0) %}{% endif %}
@@ -212,7 +213,7 @@
             {{ s.location_name or '--' }}
           </td>
           <td class="num">{{ '{:,.0f}'.format(s.odometer) if s.odometer else '--' }}</td>
-          <td class="num">{{ '%.0f' % s.distance if s.distance else '--' }}</td>
+          <td class="num">{% if s.distance_conflict %}<span class="neg" title="{{ t.charges_odo_conflict }}">⚠ {{ t.charges_odo_check }}</span>{% else %}{{ '%.0f' % s.distance if s.distance else '--' }}{% endif %}</td>
           <td class="num">{{ '%.2f' % s.total_kwh if s.total_kwh else '--' }}</td>
           <td class="num">
             {%- set wpk = wpk_by_id.get(s.id) -%}
@@ -252,7 +253,7 @@
           <td class="num">--</td>
           {% else %}
           <td class="num">{{ '%.2f' % s.cost_tibber if s.cost_tibber is not none else '--' }}</td>
-          <td class="num">{{ '%.1f' % (s.cost_tibber / s.total_kwh * 100) if s.cost_tibber and s.total_kwh else '--' }}</td>
+          <td class="num">{{ '%.1f' % (s.cost_tibber / s.total_kwh * 100) if s.cost_tibber is not none and s.total_kwh else '--' }}</td>
           <td class="num">{{ '%.2f' % s.cost_pauschale if s.cost_pauschale is not none else ('%.2f' % home_flat[s.id] if s.id in home_flat else '--') }}</td>
           <td class="num {% if s.cost_diff is not none %}{{ 'pos' if s.cost_diff >= 0 else 'neg' }}{% endif %}">
             {{ '%+.2f' % s.cost_diff if s.cost_diff is not none else '--' }}
@@ -270,10 +271,10 @@
           <td class="num">{{ '%.0f' % total_wpk if total_wpk else '--' }}</td>
           <td class="num"></td>
           <td class="num"></td>
-          <td class="num">{{ '%.2f' % ns.sum_tibber }}</td>
-          <td class="num">{{ '%.1f' % (ns.sum_tibber / ns.sum_kwh * 100) if ns.sum_kwh else '--' }}</td>
+          <td class="num">{{ '%.2f' % ns.sum_tibber if not ns.missing_price else '--' }}</td>
+          <td class="num">{{ '%.1f' % (ns.sum_tibber / ns.sum_kwh * 100) if ns.sum_kwh and not ns.missing_price else '--' }}</td>
           <td class="num">{{ '%.2f' % ns.sum_pauschale }}</td>
-          <td class="num {{ 'pos' if ns.sum_diff >= 0 else 'neg' }}">{{ '%+.2f' % ns.sum_diff }}</td>
+          <td class="num {{ 'pos' if ns.sum_diff >= 0 else 'neg' }}">{{ '%+.2f' % ns.sum_diff if not ns.missing_price else '--' }}</td>
         </tr>
         <tr class="total-row total-row-sub">
           <td colspan="15" class="num" style="text-align:right;font-weight:400;color:var(--text-2)">

@@ -262,7 +262,7 @@ with header `Authorization: Bearer <token>` and `Content-Type: application/json`
   "kwh": 1.234,
   "meter_start": 12345.67,
   "meter_end": 12346.90,
-  "timestamp": "2026-03-22T14:30:00",
+  "timestamp": "2026-03-22T14:30:00Z",
   "odometer": 45678.5,
   "tibber_price": 0.2845,
   "tibber_grundgebuehr": 0.0456,
@@ -276,9 +276,9 @@ with header `Authorization: Bearer <token>` and `Content-Type: application/json`
 | `kwh`                  | float  | **yes**  | energy charged since the last reading; `≤ 0` is ignored         |
 | `meter_start`          | float  | no       | meter reading at start                                          |
 | `meter_end`            | float  | no       | meter reading at end                                            |
-| `timestamp`            | string | no       | ISO 8601; normalized to Europe/Berlin                          |
+| `timestamp`            | string | **yes**  | ISO 8601 date and time, UTC assumed if no offset is supplied    |
 | `odometer`            | float  | no       | odometer (for efficiency)                                      |
-| `tibber_price`         | float  | no       | energy price EUR/kWh                                            |
+| `tibber_price`         | float  | no       | energy price EUR/kWh. Omit unknown prices. Zero means free.     |
 | `tibber_grundgebuehr`  | float  | no       | base fee share of this reading in EUR, added once per reading    |
 | `soc`                  | float  | no       | state of charge 0–100 %                                        |
 
@@ -298,12 +298,12 @@ rest_command:
       Authorization: !secret idmate_charge_token
     payload: >-
       {
-        "timestamp": "{{ now().strftime('%Y-%m-%d %H:%M') }}",
+        "timestamp": "{{ utcnow().strftime('%Y-%m-%dT%H:%M:%SZ') }}",
         "vehicle": "{{ states('input_select.wallbox_vehicle') }}",
         "kwh": {{ states('sensor.wallbox_energy_15m') | float(0) }},
         "meter_start": {{ states('sensor.wallbox_meter_start') | float(0) }},
         "meter_end": {{ states('sensor.wallbox_meter_end') | float(0) }},
-        "tibber_price": {{ states('sensor.tibber_price') | float(0) }},
+        "tibber_price": {{ states('sensor.tibber_price') | float(none) | to_json }},
         "tibber_grundgebuehr": {{ states('sensor.tibber_grundgebuehr_15m') | float(0) }},
         "odometer": {{ states('sensor.vehicle_odometer') | float(0) }}
       }

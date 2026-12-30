@@ -22,12 +22,12 @@ rest_command:
       Authorization: "Bearer {{ states('input_text.idmate_token') }}"
     payload: >-
       {
-        "timestamp": "{{ now().strftime('%Y-%m-%d %H:%M') }}",
+        "timestamp": "{{ utcnow().strftime('%Y-%m-%dT%H:%M:%SZ') }}",
         "vehicle": "{{ states('input_select.wallbox_vehicle') }}",
         "kwh": {{ states('sensor.wallbox_energy_15m') | float(0) }},
         "meter_start": {{ states('sensor.wallbox_meter_start') | float(0) }},
         "meter_end": {{ states('sensor.wallbox_meter_end') | float(0) }},
-        "tibber_price": {{ states('sensor.tibber_price') | float(0) }},
+        "tibber_price": {{ states('sensor.tibber_price') | float(none) | to_json }},
         "tibber_grundgebuehr": {{ states('sensor.tibber_grundgebuehr_15m') | float(0) }},
         "odometer": {{ states('sensor.vehicle_odometer') | float(0) }}
       }

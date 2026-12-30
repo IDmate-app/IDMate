@@ -183,21 +183,24 @@
   {% if (recon and not recon.ok) or billing.missing_bill %}
   <button class="btn-print" disabled style="opacity:0.45;cursor:not-allowed">{{ t.print_print }}</button>
   {% else %}
+  {% if not recon.overlaps %}
   <span style="display:inline-flex;align-items:center;gap:0.3rem;color:#3fb950;font-size:0.8rem">
     <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
     {{ t.print_recon_ok_short }}
   </span>
+  {% endif %}
   <button class="btn-print" id="printBtn" data-onclick="printPage" data-pdf-busy="{{ t.print_pdf_busy }}" data-pdf-share="{{ t.print_pdf_share }}" data-pdf-error="{{ t.print_pdf_error }}">{{ t.print_print }}</button>
   {% endif %}
   <span id="printPdfHint" hidden style="font-size:0.75rem;color:#777">{{ t.print_ios_pdf_hint }}</span>
 </div>
 
-{% if recon and not recon.ok %}
+{% if recon and (not recon.ok or recon.overlaps) %}
 <!-- Visible warning banner (native title tooltips do not work on disabled buttons) -->
 <div class="no-print" style="margin:0 0 0.9rem;padding:0.6rem 0.8rem;border:1px solid #d29922;border-radius:6px;background:rgba(210,153,34,0.12);color:#d29922;font-size:0.85rem;display:flex;gap:0.5rem;align-items:flex-start">
   <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;margin-top:0.05rem"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-  <span>{{ t.print_recon_warn_tip }}
-    <b>{{ t.print_recon_warn }}{% if recon.over_kwh %} +{{ '%.2f'|format(recon.over_kwh) }}{% endif %}{% if recon.gap_kwh %} −{{ '%.2f'|format(recon.gap_kwh) }}{% endif %} kWh</b>
+  <span>{% if not recon.ok %}{{ t.print_recon_warn_tip }}{% endif %}
+    {% for a, b, plate in recon.overlaps %}<b>{{ t.charges_overlap }} {{ a }} / {{ b }} ({{ plate }})</b><br>{% endfor %}
+    {% if recon.over_kwh or recon.gap_kwh %}<b>{{ t.print_recon_warn }}{% if recon.over_kwh %} +{{ '%.2f'|format(recon.over_kwh) }}{% endif %}{% if recon.gap_kwh %} −{{ '%.2f'|format(recon.gap_kwh) }}{% endif %} kWh</b>{% endif %}
   </span>
 </div>
 {% endif %}
@@ -239,9 +242,11 @@
   <div class="info-col">
     <div class="info-row"><span class="info-label">{{ t.print_year }}:</span><span class="info-val">{{ year }}</span></div>
     <div class="info-row"><span class="info-label">{{ t.print_month }}:</span><span class="info-val">{{ month_name }}</span></div>
-    <div class="info-row"><span class="info-label">{{ t.print_electricity_price }}:</span><span class="info-val">{{ ('%.4f' if billing.method == 'actual' else '%.2f') % billing.price if not billing.missing_bill else '--' }} EUR/kWh</span></div>
+    <div class="info-row"><span class="info-label">{{ t.print_average_rate if billing.mixed_rates else t.print_electricity_price }}:</span><span class="info-val">{{ ('%.4f' if billing.method == 'actual' or billing.mixed_rates else '%.2f') % billing.price if not billing.missing_bill else '--' }} EUR/kWh</span></div>
     {% if billing.method == 'actual' %}
     <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-size:9pt;min-width:auto">{{ t.print_actual_line }}</span></div>
+    {% elif billing.mixed_rates %}
+    <div class="info-row"><span class="info-label">{{ t.print_rates_by_date }}</span></div>
     {% else %}
     <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-size:9pt">{{ t.print_flat_rate }} {{ year }} = {{ '%.2f' % pauschale_kwh }} EUR/kWh</span></div>
     <div class="info-row"><span class="info-label" contenteditable="true" id="edTariffRef" style="font-size:9pt;min-width:auto">{{ invoice_tariff_ref|invoice_safe }}</span></div>
@@ -287,7 +292,7 @@
       <td class="num">{{ '%.2f' % s.meter_start if s.meter_start else '--' }}</td>
       <td class="num">{{ '%.2f' % s.meter_end if s.meter_end else '--' }}</td>
       <td class="num">{{ '%.2f' % s.total_kwh if s.total_kwh else '--' }}</td>
-      <td class="num">{{ ('%.2f' if billing.method == 'actual' else '%.1f') % (billing.price * 100) }}</td>
+      <td class="num">{{ '%.2f' % (billing.price * 100) if billing.method == 'actual' else '%.1f' % (billing.line_rates[s.id] * 100) }}</td>
       <td class="num">{{ '%.2f' % billing.rows[s.id] }} €</td>
     </tr>
     {% endif %}

@@ -4,7 +4,7 @@
 {% block page_title %}{{ t.charge_detail_title }} {{ '#' ~ session.session_number if session.session_number else t.charge_detail_external }}{% endblock %}
 
 {% block extra_head %}
-  {% if session.lat and session.lon %}
+  {% if valid_fix(session.lat, session.lon) %}
 {% include "_map_head.html" %}
   {% endif %}
 {% endblock %}
@@ -96,7 +96,7 @@
       <div class="item"><div class="label">{{ t.charge_detail_cost_dynamic }}</div><div class="val">{{ '%.2f' % session.cost_tibber if session.cost_tibber is not none else '--' }} EUR</div></div>
       <div class="item"><div class="label">{{ t.charge_detail_cost_flat }}</div><div class="val">{{ '%.2f' % session.cost_pauschale if session.cost_pauschale is not none else '--' }} EUR</div></div>
       <div class="item"><div class="label">{{ t.charge_detail_cost_diff }}</div><div class="val {{ 'pos' if session.cost_diff is not none and session.cost_diff >= 0 else 'neg' }}">{{ '%+.2f' % session.cost_diff if session.cost_diff is not none else '--' }} EUR</div></div>
-      <div class="item"><div class="label">{{ t.charge_detail_avg_price }}</div><div class="val">{{ '%.4f' % session.avg_tibber_price if session.avg_tibber_price else '--' }} EUR/kWh</div></div>
+      <div class="item"><div class="label">{{ t.charge_detail_avg_price }}</div><div class="val">{{ '%.4f' % session.avg_tibber_price if session.avg_tibber_price is not none else '--' }} EUR/kWh</div></div>
       {% else %}
       <div class="item"><div class="label">{{ t.charge_detail_cost_total }}</div><div class="val">{{ '%.2f' % session.cost_total if session.cost_total else '--' }} EUR</div></div>
       <div class="item"><div class="label">{{ t.common_note }}</div><div class="val">{{ session.note or '--' }}</div></div>
@@ -104,9 +104,9 @@
     </div>
 
     <!-- Map + chart side by side (desktop: 2 columns, mobile: 1 column) -->
-    <div style="margin-bottom:1rem;display:grid;grid-template-columns:{% if session.lat and session.lon %}1fr 1fr{% else %}1fr{% endif %};gap:0.6rem;align-items:stretch" class="map-chart-row">
+    <div style="margin-bottom:1rem;display:grid;grid-template-columns:{% if valid_fix(session.lat, session.lon) %}1fr 1fr{% else %}1fr{% endif %};gap:0.6rem;align-items:stretch" class="map-chart-row">
 
-    {% if session.lat and session.lon %}
+    {% if valid_fix(session.lat, session.lon) %}
     <!-- Mini-Map -->
     <div style="padding:0.6rem;border:1px solid var(--border);border-radius:8px;background:var(--bg-card)">
       <div id="detailMap" style="width:100%;height:200px;border-radius:6px;margin-bottom:0.5rem"></div>
@@ -144,8 +144,8 @@
     <div class="ext-edit" style="padding:0.8rem;border:1px solid var(--border);border-radius:8px;background:var(--bg-card);margin-bottom:1rem">
       <h3 style="font-size:0.85rem;color:var(--text-2);margin-bottom:0.6rem">{{ t.charge_detail_edit_external }}</h3>
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:0.5rem">
-        <div><label style="font-size:0.7rem;color:var(--text-2)">{{ t.common_start_time }}</label><input id="extStart" type="datetime-local" class="edit-input" value="{{ session.start_time[:16] if session.start_time else '' }}"></div>
-        <div><label style="font-size:0.7rem;color:var(--text-2)">{{ t.common_end_time }}</label><input id="extEnd" type="datetime-local" class="edit-input" value="{{ session.end_time[:16] if session.end_time else '' }}"></div>
+        <div><label style="font-size:0.7rem;color:var(--text-2)">{{ t.common_start_time }}</label><input id="extStart" type="datetime-local" class="edit-input" value="{{ session.start_time[:16]|replace(' ', 'T') if session.start_time else '' }}"></div>
+        <div><label style="font-size:0.7rem;color:var(--text-2)">{{ t.common_end_time }}</label><input id="extEnd" type="datetime-local" class="edit-input" value="{{ session.end_time[:16]|replace(' ', 'T') if session.end_time else '' }}"></div>
         <div><label style="font-size:0.7rem;color:var(--text-2)">kWh</label><input id="extKwh" type="number" step="0.01" class="edit-input" value="{{ session.total_kwh or '' }}"></div>
         <div><label style="font-size:0.7rem;color:var(--text-2)">{{ t.common_cost_eur }}</label><input id="extCost" type="number" step="0.01" class="edit-input" value="{{ session.cost_total or '' }}"></div>
         <div><label style="font-size:0.7rem;color:var(--text-2)">{{ t.common_odometer }}</label><input id="extOdo" type="number" step="1" class="edit-input" value="{{ session.odometer|int if session.odometer else '' }}"></div>
@@ -265,25 +265,23 @@
       });
     }
     async function saveExternal() {
-      const start = document.getElementById('extStart')?.value;
-      const end = document.getElementById('extEnd')?.value;
-      // 0 is a valid value (factory charger, solar) — || null would store it as
-      // NULL (falsy bug on numeric 0, cf. fix 1.2 / 8.12).
-      const numOrNull = (id) => {
-        const v = parseFloat(document.getElementById(id)?.value);
-        return Number.isFinite(v) ? v : null;
+      // The form shows only minutes and whole SoC percentages. Sending
+      // unchanged fields back would erase seconds and mark estimates as manual.
+      const fields = {
+        start_time: 'extStart', end_time: 'extEnd', total_kwh: 'extKwh',
+        cost_total: 'extCost', odometer: 'extOdo', soc_start: 'extSocStart',
+        soc_end: 'extSocEnd', note: 'extNote'
       };
-      const body = {
-        start_time: start ? start.replace('T', ' ') : null,
-        end_time: end ? end.replace('T', ' ') : null,
-        total_kwh: numOrNull('extKwh'),
-        cost_total: numOrNull('extCost'),
-        odometer: numOrNull('extOdo'),
-        soc_start: document.getElementById('extSocStart')?.value !== '' ? parseFloat(document.getElementById('extSocStart').value) : null,
-        soc_end: document.getElementById('extSocEnd')?.value !== '' ? parseFloat(document.getElementById('extSocEnd').value) : null,
-        note: document.getElementById('extNote')?.value || null,
-        operator: document.getElementById('operatorName')?.value.trim() || _belegOperator || null
-      };
+      const body = {};
+      for (const [field, id] of Object.entries(fields)) {
+        const input = document.getElementById(id);
+        if (!input || input.value === input.defaultValue) continue;
+        if (input.value === '') body[field] = null;
+        else if (input.type === 'number') body[field] = input.valueAsNumber;
+        else if (input.type === 'datetime-local') body[field] = input.value.replace('T', ' ');
+        else body[field] = input.value;
+      }
+      if (_belegOperator) body.operator = _belegOperator;
       const res = await fetch('/api/charge/sessions/{{ session.id }}', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -343,7 +341,7 @@
     }
   </script>
 
-  {% if session.lat and session.lon %}
+  {% if valid_fix(session.lat, session.lon) %}
 {% include "_map_scripts.html" %}
   <script nonce="{{ csp_nonce }}">
     (function() {

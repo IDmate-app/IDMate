@@ -1790,56 +1790,27 @@ def admin_influx_delete():
 @admin_bp.route("/api/admin/rescan", methods=["POST"])
 @admin_required
 def admin_rescan():
-    """Rescan trips and charges for active vehicle.
-    Deletes all trips/charges in the period first, then re-detects."""
+    """Fill gaps without replacing, extending or re-tagging existing records."""
     data = request.get_json() or {}
     date_from = data.get("date_from", "")
     date_to = data.get("date_to", "")
     try:
         since = datetime.fromisoformat(date_from).replace(tzinfo=detector.LOCAL_TZ).astimezone(timezone.utc) if date_from else datetime.now(timezone.utc) - timedelta(days=30)
-        until = (datetime.fromisoformat(date_to).replace(tzinfo=detector.LOCAL_TZ).astimezone(timezone.utc) + timedelta(days=1)) if date_to else None
+        until = (datetime.fromisoformat(date_to).replace(tzinfo=detector.LOCAL_TZ) + timedelta(days=1)).astimezone(timezone.utc) if date_to else None
     except ValueError:
         lang = get_language()
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"error": _t["err_invalid_date"]}), 400
 
     dev = active_device()
-    since_local = since.astimezone(detector.LOCAL_TZ).strftime("%Y-%m-%dT%H:%M:%S")
-    until_local = until.astimezone(detector.LOCAL_TZ).strftime("%Y-%m-%dT%H:%M:%S") if until else "9999-12-31T23:59:59"
-
-    db = detector.get_db()
     client = detector.get_influx()
     if not client:
-        db.close()
         lang = get_language()
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"error": _t["err_influx_unreachable"]}), 503
 
-    # Delete all existing trips + charges in the period for this device
-    deleted_trips = db.execute(
-        """DELETE FROM trips WHERE device = ?
-           AND datetime(start_time) >= datetime(?)
-           AND datetime(start_time) <= datetime(?)""",
-        (dev, since_local, until_local),
-    ).rowcount
-    # Clean up GPX waypoints and journey assignments
-    db.execute(
-        """DELETE FROM gpx_waypoints WHERE trip_id NOT IN (SELECT id FROM trips)""")
-    db.execute(
-        """DELETE FROM journey_trips WHERE trip_id NOT IN (SELECT id FROM trips)""")
-
-    deleted_charges = db.execute(
-        """DELETE FROM charges WHERE device = ?
-           AND datetime(start_time) >= datetime(?)
-           AND datetime(start_time) <= datetime(?)""",
-        (dev, since_local, until_local),
-    ).rowcount
-    db.commit()
-    log.info("Rescan %s: %d trips + %d charges deleted in period", dev, deleted_trips, deleted_charges)
-
-    # Re-detect
-    trips_found = 0
-    charges_found = 0
+    db = detector.get_db()
+    trips_found = charges_found = 0
     try:
         rows = detector.query_drive_data(client, since, dev, until=until)
         if rows:
@@ -1847,25 +1818,24 @@ def admin_rescan():
             from app import capacity_at
             trips = detector.detect_trips(rows, capacity_at(db, dev), device=dev)
             charges = detector.detect_charges(rows, device=dev)
-            if trips:
-                detector.save_trips(db, trips)
-                trips_found = len(trips)
-            if charges:
-                detector.save_charges(db, charges)
-                charges_found = len(charges)
-        detector.auto_categorize(db)
+            # Check for overlaps and write both sets under the same lock.
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                trips_found = detector.save_trips(db, trips, insert_only=True, commit=False)
+                charges_found = detector.save_charges(db, charges, commit=False)
+            if trips_found:
+                detector.journey_sync.sync_journeys_for_trips(db, trips)
     except Exception as e:
         log.exception("Error during rescan")
+        return jsonify({"error": str(e)}), 500
+    finally:
         db.close()
         client.close()
-        return jsonify({"error": str(e)}), 500
 
-    db.close()
-    client.close()
     return jsonify({
         "device": dev,
-        "deleted_trips": deleted_trips,
-        "deleted_charges": deleted_charges,
+        "deleted_trips": 0,
+        "deleted_charges": 0,
         "trips_found": trips_found,
         "charges_found": charges_found,
     })

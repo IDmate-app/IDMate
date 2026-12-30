@@ -17,7 +17,7 @@ container), creates an admin user and then walks all main pages:
 Exit 0 = clean; exit 1 = error list on stdout.
 Run: /tmp/idm/bin/python /tmp/browser_smoke.py [--port 5098]
 """
-import os, sys, time, subprocess, signal, tempfile
+import os, sys, time, subprocess, signal, sqlite3, tempfile
 from playwright.sync_api import sync_playwright
 
 PORT = int(sys.argv[sys.argv.index("--port")+1]) if "--port" in sys.argv else 5098
@@ -94,7 +94,7 @@ def main():
     errors = []   # (where, what)
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
+            browser = pw.chromium.launch(executable_path=os.environ.get("PW_CHROMIUM"))
             ctx = browser.new_context(ignore_https_errors=True)
             page = ctx.new_page()
             current = {"where": "init"}
@@ -130,10 +130,31 @@ def main():
             # ── Interactions ──
             current["where"] = "interact:/admin tabs"
             page.goto(BASE + "/admin", wait_until="load")
-            tabs = page.locator('[role="tab"]')
+            # A fresh database has no legacy route rules. Wait for the
+            # asynchronous rules lookup to hide exactly this tab.
+            legacy = page.locator("#tabbtn-routes")
+            legacy.wait_for(state="attached")
+            legacy.wait_for(state="hidden")
+            tabs = page.locator('[role="tab"]:not(#tabbtn-routes)')
             for i in range(tabs.count()):
                 tabs.nth(i).click(); page.wait_for_timeout(150)
 
+            current["where"] = "interact:external charge note"
+            with sqlite3.connect(db) as conn:
+                sid = conn.execute(
+                    "INSERT INTO charge_sessions (is_external,vehicle_plate,start_time,end_time,total_kwh,"
+                    "duration_minutes,avg_kw,soc_start,operator) "
+                    "VALUES (1,'TEST-1','2026-03-29 01:00:15','2026-03-29 05:00:12',24,179,8.04,33.5,'ABC')"
+                ).lastrowid
+            page.goto(f"{BASE}/charges/{sid}")
+            page.fill("#extNote", "Receipt")
+            with page.expect_response(f"{BASE}/api/charge/sessions/{sid}") as saved:
+                page.click('[data-onclick="saveExternal"]')
+            assert saved.value.ok and saved.value.request.post_data_json == {"note": "Receipt"}
+            with sqlite3.connect(db) as conn:
+                assert conn.execute(
+                    "SELECT note, duration_minutes, avg_kw, soc_start, operator FROM charge_sessions WHERE id=?",
+                    (sid,)).fetchone() == ("Receipt", 179, 8.04, 33.5, "ABC")
             current["where"] = "interact:veh-picker"
             page.goto(BASE + "/", wait_until="load")
             vp = page.locator(".veh-picker")

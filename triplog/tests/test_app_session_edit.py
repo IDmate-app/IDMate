@@ -24,7 +24,7 @@ def client(app_module, db):
         yield c
 
 
-def _seed_session(db, app_module):
+def _seed_session(db, app_module, price):
     db.execute("INSERT INTO vehicles (plate, device) VALUES ('EV1', '')")
     for ts, kwh, ms, me in [
         ("2024-06-01T10:00:00", 2.0, 1000.0, 1002.0),
@@ -33,16 +33,17 @@ def _seed_session(db, app_module):
     ]:
         db.execute(
             "INSERT INTO charge_readings (timestamp, vehicle_plate, "
-            "meter_start, meter_end, kwh) VALUES (?, 'EV1', ?, ?, ?)",
-            (ts, ms, me, kwh))
+            "meter_start, meter_end, kwh, tibber_price) VALUES (?, 'EV1', ?, ?, ?, ?)",
+            (ts, ms, me, kwh, price))
     db.commit()
     app_module.rebuild_charge_sessions(db)
     return db.execute("SELECT * FROM charge_sessions").fetchone()
 
 
 class TestSessionKwhEdit:
-    def test_total_kwh_edit_rederives_cost_pauschale(self, client, db, app_module):
-        s = _seed_session(db, app_module)
+    @pytest.mark.parametrize("price", [None, 0.0, 0.25])
+    def test_total_kwh_edit_rederives_cost_pauschale(self, client, db, app_module, price):
+        s = _seed_session(db, app_module, price)
         assert s["cost_pauschale"] == pytest.approx(6.0 * 0.34)
 
         r = client.post("/api/charge/sessions/%d" % s["id"], json={"total_kwh": 12.0})
@@ -52,8 +53,12 @@ class TestSessionKwhEdit:
                            (s["id"],)).fetchone()
         assert after["total_kwh"] == 12.0
         assert after["cost_pauschale"] == pytest.approx(12.0 * 0.34)
-        assert after["cost_diff"] == pytest.approx(
-            after["cost_pauschale"] - after["cost_tibber"])
+        if price is None:
+            assert after["cost_tibber"] is None and after["cost_diff"] is None
+        else:
+            assert after["cost_tibber"] == pytest.approx(6.0 * price)
+            assert after["cost_diff"] == pytest.approx(
+                after["cost_pauschale"] - after["cost_tibber"])
 
     def test_external_session_cost_pauschale_untouched(self, client, db):
         db.execute(

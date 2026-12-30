@@ -85,11 +85,11 @@ def delete_bill(db, ym):
     db.execute("DELETE FROM electricity_bills WHERE ym = ?", (ym,))
 
 
-def actual_rates(db):
-    """{'YYYY-MM': EUR/kWh} of the months that are billed at actual cost: the
-    year is set to it and the month has a bill."""
-    return {r["ym"]: r["amount"] / r["kwh"] for r in db.execute(
-        "SELECT b.ym, b.amount, b.kwh FROM electricity_bills b "
+def actual_bills(db):
+    """Monthly bills for years set to actual cost. Keep the two operands
+    so totals can use the same decimal calculation as the statement."""
+    return {r["ym"]: _bill(r) for r in db.execute(
+        "SELECT b.* FROM electricity_bills b "
         "JOIN billing_methods m ON m.year = substr(b.ym, 1, 4) WHERE m.method = ?", (ACTUAL,))}
 
 
@@ -108,6 +108,11 @@ def split(kwhs, amount, house_kwh):
     total = cost(sum(k or 0 for k in kwhs), amount, house_kwh)
     price = Decimal(str(amount)) / Decimal(str(house_kwh))
     raw = [Decimal(str(k or 0)) * price for k in kwhs]
+    return total, _line_amounts(total, raw)
+
+
+def _line_amounts(total, raw):
+    """Distribute the printed total in cents, largest remainders first."""
     out = [r.quantize(CENT, ROUND_FLOOR) for r in raw]
     rest = int((total - sum(out, Decimal(0))) / CENT)
     order = sorted(range(len(raw)), key=lambda i: raw[i] - out[i], reverse=True)
@@ -115,7 +120,7 @@ def split(kwhs, amount, house_kwh):
         if order:
             i = order[n % len(order)] if rest > 0 else order[-1 - n % len(order)]
             out[i] += CENT if rest > 0 else -CENT
-    return total, out
+    return out
 
 
 def readings_annex(db, own, labels):
@@ -163,10 +168,10 @@ def statement(db, year, month, own, flat_rate, year_rows, labels):
     actual_total, parts = split(kwhs, bill["amount"], bill["kwh"]) if bill else (None, [])
 
     billed = method == ACTUAL and bill is not None
-    if billed:
-        rows = {s["id"]: float(c) for s, c in zip(own, parts)}
-    else:
-        rows = {s["id"]: _flat_cost(s, flat_rate) for s in own}
+    if not billed:
+        raw = [Decimal(str(_flat_cost(s, flat_rate))) for s in own]
+        parts = _line_amounts(Decimal(f"{flat_total:.2f}"), raw)
+    rows = {s["id"]: float(c) for s, c in zip(own, parts)}
 
     # Estimate of the months without a bill. With Tibber it is what the bill will
     # say: the household's average of the month plus the monthly fees. Otherwise

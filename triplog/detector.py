@@ -79,6 +79,11 @@ def sanitize_soc(v):
     return v
 
 
+def valid_fix(lat, lon):
+    """Either coordinate may be zero. Both zero is the no-fix sentinel."""
+    return lat is not None and lon is not None and (lat != 0 or lon != 0)
+
+
 def haversine_m(lat1, lon1, lat2, lon2):
     """Distance in meters between two GPS coordinates."""
     R = 6371000
@@ -300,7 +305,7 @@ def detect_trips(rows, bat_kwh=fm.DEFAULT_BAT_KWH, device=None):
         lo = row.get("lo")
         if v is not None:
             moving = v > 0
-        elif la and lo and _prev_lat and _prev_lon:
+        elif valid_fix(la, lo) and valid_fix(_prev_lat, _prev_lon):
             dt_sec = (t - last_time).total_seconds() if last_time and t else 0
             gps_dist = haversine_m(_prev_lat, _prev_lon, la, lo)
             # > 50m in one interval = clearly moving (any pace: in a traffic
@@ -308,7 +313,7 @@ def detect_trips(rows, bat_kwh=fm.DEFAULT_BAT_KWH, device=None):
             moving = gps_dist > 50 and dt_sec > 0
         else:
             moving = False
-        if la and lo:
+        if valid_fix(la, lo):
             _prev_lat = la
             _prev_lon = lo
 
@@ -448,7 +453,7 @@ def _filter_gps_jumps(points):
     filtered = []
     for pt in points:
         la, lo, t = pt.get("la"), pt.get("lo"), pt.get("_time")
-        if la is None or lo is None or t is None:
+        if not valid_fix(la, lo) or t is None:
             filtered.append(pt)
             continue
         if not filtered:
@@ -457,7 +462,7 @@ def _filter_gps_jumps(points):
         # Find last point with valid GPS data
         prev = None
         for p in reversed(filtered):
-            if p.get("la") is not None and p.get("lo") is not None and p.get("_time") is not None:
+            if valid_fix(p.get("la"), p.get("lo")) and p.get("_time") is not None:
                 prev = p
                 break
         if prev is None:
@@ -479,8 +484,8 @@ def build_trip(start_row, end_row, points, bat_kwh=fm.DEFAULT_BAT_KWH, device=No
         return None
 
     # Start/end from filtered GPS points
-    gps_start = next((p for p in points if p.get("la") and p.get("lo")), start_row)
-    gps_end = next((p for p in reversed(points) if p.get("la") and p.get("lo")), end_row)
+    gps_start = next((p for p in points if valid_fix(p.get("la"), p.get("lo"))), start_row)
+    gps_end = next((p for p in reversed(points) if valid_fix(p.get("la"), p.get("lo"))), end_row)
 
     # Odometer: find first and last valid value from all points
     od_start = None
@@ -495,7 +500,7 @@ def build_trip(start_row, end_row, points, bat_kwh=fm.DEFAULT_BAT_KWH, device=No
 
     # GPS distance as fallback when no odometer available
     if distance is None:
-        gps_pts = [(pt.get("la"), pt.get("lo")) for pt in points if pt.get("la") and pt.get("lo")]
+        gps_pts = [(pt.get("la"), pt.get("lo")) for pt in points if valid_fix(pt.get("la"), pt.get("lo"))]
         if len(gps_pts) >= 2:
             dist_gps = sum(
                 haversine_m(gps_pts[i][0], gps_pts[i][1], gps_pts[i+1][0], gps_pts[i+1][1])
@@ -669,7 +674,7 @@ def matching_locations(lat, lon, locations=None, db=None):
     alias rows resolved to their parent (each parent at most once). Several
     geofences may overlap on purpose — one tags the destination, another the
     purpose, a third the reason — so callers merge over the whole list."""
-    if not lat or not lon:
+    if not valid_fix(lat, lon):
         return []
     if locations is None:
         locations = db.execute("SELECT * FROM locations").fetchall()
@@ -929,7 +934,7 @@ def location_defaults(loc):
 MERGE_LOOKBACK_HOURS = 2  # only re-examine trips this recent (perf cap)
 
 
-def save_trips(db, trips):
+def save_trips(db, trips, *, insert_only=False, commit=True):
     # Load saved locations once — match_location() would otherwise re-query
     # them on every call (up to 4× per trip). save_trips never writes the
     # locations table, so the snapshot stays valid for the whole loop.
@@ -946,6 +951,8 @@ def save_trips(db, trips):
                AND datetime(end_time)   > datetime(?)""",
             (t["device"], t["end_time"], t["start_time"]),
         ).fetchone()
+        if existing and insert_only:
+            continue
         if existing:
             # Start/end set by hand in the gap editor (or a trip filled in by
             # hand) is authoritative: the scan must not move that side again.
@@ -1024,7 +1031,7 @@ def save_trips(db, trips):
         # instead of creating a duplicate. Bounded by MERGE_LOOKBACK_HOURS so
         # this never scans the whole history.
         cutoff = (datetime.now(LOCAL_TZ) - timedelta(hours=MERGE_LOOKBACK_HOURS)).strftime("%Y-%m-%dT%H:%M:%S")
-        split = db.execute(
+        split = None if insert_only else db.execute(
             """SELECT id, start_time, end_time, start_lat, start_lon,
                       odo_start, soc_start, soc_end, energy_kwh, distance_km,
                       purpose, destination, visit_reason
@@ -1143,16 +1150,19 @@ def save_trips(db, trips):
             t,
         )
         new += 1
-    db.commit()
+    if commit:
+        db.commit()
     # Found vs. actually new: each scan re-reads the last 24 h, so the
     # already known trips come up again and are only checked, not stored.
     log.info("Saved: %d new trips (%d found)", new, len(trips))
     # A journey covering these days takes the fresh trips in right away —
     # nobody has to open the journey and tick them.
-    journey_sync.sync_journeys_for_trips(db, trips)
+    if commit:
+        journey_sync.sync_journeys_for_trips(db, trips)
+    return new
 
 
-def save_charges(db, charges):
+def save_charges(db, charges, *, commit=True):
     new = 0
     for c in charges:
         # Duplicate check: overlap with existing charge in same time window
@@ -1175,8 +1185,10 @@ def save_charges(db, charges):
                        :soc_start, :soc_end, :energy_kwh, :max_power_kw)""",
             c,
         )
-    db.commit()
+    if commit:
+        db.commit()
     log.info("Saved: %d new charging sessions (%d found)", new, len(charges))
+    return new
 
 
 def auto_categorize(db):

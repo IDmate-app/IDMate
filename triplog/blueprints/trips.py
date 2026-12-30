@@ -429,12 +429,28 @@ def merge_trips():
 
     t = [dict(r) for r in rows]
     # Sort chronologically
-    t.sort(key=lambda x: x["start_time"])
+    t.sort(key=lambda x: _parse_local(x["start_time"]).timestamp())
     a, b = t[0], t[1]
 
     if a["device"] != b["device"]:
         db.close()
         return jsonify({"error": _t["trip_merge_diff_vehicles"]}), 400
+
+    # A single SoC difference would silently subtract the energy charged
+    # during the break. Require evidence for this vehicle, not just a SoC jump.
+    if _parse_local(a["end_time"]).timestamp() < _parse_local(b["start_time"]).timestamp() and db.execute(
+        """SELECT 1 FROM charge_sessions s JOIN vehicles v ON v.plate = s.vehicle_plate
+           WHERE v.device = :device AND s.total_kwh > 0
+             AND datetime(s.start_time) < datetime(:right)
+             AND datetime(COALESCE(s.end_time, s.start_time)) > datetime(:left)
+           UNION ALL
+           SELECT 1 FROM charges WHERE device = :device AND energy_kwh > 0
+             AND datetime(start_time) < datetime(:right)
+             AND datetime(end_time) > datetime(:left) LIMIT 1""",
+        {"device": a["device"], "left": a["end_time"], "right": b["start_time"]},
+    ).fetchone():
+        db.close()
+        return jsonify({"error": _t["trip_merge_charge"]}), 409
 
     # Distance: prefer odometer difference, otherwise sum
     dist = None
@@ -472,6 +488,8 @@ def merge_trips():
         "purpose":      b.get("purpose") or a.get("purpose") or "",
         "destination":  b.get("destination") or a.get("destination") or "",
         "visit_reason": b.get("visit_reason") or a.get("visit_reason") or "",
+        "is_gpx":       bool(a["is_gpx"] and b["is_gpx"]),
+        "note":         "\n".join(dict.fromkeys(t["note"] for t in (a, b) if t["note"])) or None,
     }
 
     # Insert the merged trip first so new_id exists, then re-point the GPX
@@ -485,28 +503,28 @@ def merge_trips():
             """INSERT INTO trips
                (device, start_time, end_time, start_lat, start_lon, end_lat, end_lon,
                 odo_start, odo_end, distance_km, soc_start, soc_end, energy_kwh, consumption,
-                purpose, destination, visit_reason)
+                purpose, destination, visit_reason, is_gpx, note)
                VALUES (:device, :start_time, :end_time, :start_lat, :start_lon, :end_lat, :end_lon,
                        :odo_start, :odo_end, :distance_km, :soc_start, :soc_end,
-                       :energy_kwh, :consumption, :purpose, :destination, :visit_reason)""",
+                       :energy_kwh, :consumption, :purpose, :destination, :visit_reason, :is_gpx, :note)""",
             merged,
         )
         new_id = cur.lastrowid
 
-        # Re-hang GPX waypoints of both old trips onto the merged trip.
-        db.execute(
-            "UPDATE gpx_waypoints SET trip_id = ? WHERE trip_id IN (?, ?)",
-            (new_id, a["id"], b["id"]),
-        )
-        # Renumber seq across the merged track by timestamp so the combined
-        # track is ordered consistently (NULL timestamps sort last, stable).
+        # GPX times may use different offsets. Order by instants when
+        # possible, otherwise concatenate the two original track sequences.
         wps = db.execute(
-            "SELECT id FROM gpx_waypoints WHERE trip_id = ? "
-            "ORDER BY (timestamp IS NULL), timestamp, seq, id",
-            (new_id,),
+            "SELECT id, timestamp FROM gpx_waypoints WHERE trip_id IN (?, ?) "
+            "ORDER BY CASE WHEN trip_id = ? THEN 0 ELSE 1 END, seq, id",
+            (a["id"], b["id"], a["id"]),
         ).fetchall()
-        for new_seq, w in enumerate(wps):
-            db.execute("UPDATE gpx_waypoints SET seq = ? WHERE id = ?", (new_seq, w["id"]))
+        if all(w["timestamp"] for w in wps):
+            try:
+                wps = sorted(wps, key=lambda w: _parse_local(w["timestamp"]).timestamp())
+            except (ValueError, OverflowError):
+                log.warning("GPX merge: invalid waypoint time, keeping source order")
+        db.executemany("UPDATE gpx_waypoints SET trip_id = ?, seq = ? WHERE id = ?",
+                       [(new_id, seq, w["id"]) for seq, w in enumerate(wps)])
 
         # Re-hang journey memberships, deduplicated onto the merged trip. A
         # journey that had removed BOTH halves by hand keeps the merge out too
@@ -590,6 +608,24 @@ def import_csv_upload():
 
     text = f.read().decode("utf-8-sig")
     reader = csv.DictReader(io.StringIO(text))
+    # The export carries just the start date. Validate the entire file
+    # before writing, so the user can correct an ambiguous row and retry.
+    parsed = []
+    for row in reader:
+        datum = (row.get("Datum") or "").strip()
+        if not datum:
+            continue
+        try:
+            def clock(column):
+                return datetime.strptime(f"{datum} {(row.get(column) or '').strip()}", "%d.%m.%Y %H:%M")
+            start = clock("Uhrzeit Start")
+            end = clock("Uhrzeit Ende")
+            if end < start:      # past midnight; the same minute is just a short trip
+                end += timedelta(days=1)
+        except (ValueError, OverflowError):
+            tr = _translations.get(get_language(), _translations["DE"])
+            return jsonify({"error": tr["trip_csv_time"].format(line=reader.line_num)}), 400
+        parsed.append((row, start.isoformat(), end.isoformat()))
 
     db = get_db()
     bat_kwh = get_bat_kwh(db, device)
@@ -600,18 +636,7 @@ def import_csv_upload():
     # success, rolls back on any exception) — a malformed row mid-file no longer
     # leaves a half-imported set behind.
     with db:
-        for row in reader:
-            datum = row.get("Datum", "").strip()
-            if not datum:
-                continue
-
-            # Parse date + time -> ISO 8601
-            d, m, y = datum.split(".")
-            start_h = row.get("Uhrzeit Start", "00:00").strip()
-            end_h = row.get("Uhrzeit Ende", "00:00").strip()
-            start_time = f"{y}-{m}-{d}T{start_h}:00"
-            end_time = f"{y}-{m}-{d}T{end_h}:00"
-
+        for row, start_time, end_time in parsed:
             # Duplicate check
             existing = db.execute(
                 "SELECT id FROM trips WHERE device = ? AND start_time = ?",
@@ -922,7 +947,7 @@ def export_gpx():
     try:
         query = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
-          |> range(start: {date_from}T00:00:00Z, stop: {date_to}T23:59:59Z)
+          |> range(start: {_to_rfc3339(d_from)}, stop: {_to_rfc3339(d_to + timedelta(days=1))})
           |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
           |> filter(fn: (r) => r._field == "la" or r._field == "lo" or r._field == "v" or r._field == "s")
           |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
@@ -990,7 +1015,7 @@ def route_points(db, trip):
             for rec in raw:
                 lat = rec.get("la")
                 lon = rec.get("lo")
-                if lat and lon and lat != 0 and lon != 0:
+                if detector.valid_fix(lat, lon):
                     points.append([round(lat, 6), round(lon, 6)])
         except Exception:
             log.exception("Error loading GPS route for trip %d", trip["id"])
@@ -1194,7 +1219,7 @@ def split_trip(trip_id):
     except Exception:
         db.close()
         return jsonify({"error": _t["trip_split_point_invalid"]}), 400
-    if not (st_dt < at_dt < en_dt):
+    if not (st_dt.timestamp() < at_dt.timestamp() < en_dt.timestamp()):
         db.close()
         return jsonify({"error": _t["trip_split_point_range"]}), 400
 
@@ -1208,7 +1233,7 @@ def split_trip(trip_id):
         except Exception:
             log.debug("split_trip: unparseable telemetry timestamp %r — skipped", p.get("t"), exc_info=True)
             continue
-        d = abs((pd - at_dt).total_seconds())
+        d = abs(pd.timestamp() - at_dt.timestamp())
         if best_d is None or d < best_d:
             best_d, best, best_i = d, p, i
     if best:
@@ -1225,8 +1250,12 @@ def split_trip(trip_id):
         end_a = (p0["t"], p0["lat"], p0["lon"], p0["odo"], p0["soc"])
         start_b = (p1["t"], p1["lat"], p1["lon"], p1["odo"], p1["soc"])
 
-    total_sec = (en_dt - st_dt).total_seconds() or 1
-    frac = (at_dt - st_dt).total_seconds() / total_sec
+    # GPX timestamps can carry UTC offsets. Store both split boundaries in
+    # the same local format as the original trip, preserving raw waypoints.
+    end_local = _parse_local(end_a[0]).strftime("%Y-%m-%dT%H:%M:%S")
+    start_local = _parse_local(start_b[0]).strftime("%Y-%m-%dT%H:%M:%S")
+    total_sec = en_dt.timestamp() - st_dt.timestamp()
+    frac = (at_dt.timestamp() - st_dt.timestamp()) / total_sec
 
     odo_s, odo_e = t.get("odo_start"), t.get("odo_end")
     odo_split = sp_odo
@@ -1274,12 +1303,12 @@ def split_trip(trip_id):
         "destination": t.get("destination") or "", "visit_reason": t.get("visit_reason") or "",
         "note": t.get("note"), "is_manual": t.get("is_manual") or 0, "is_gpx": t.get("is_gpx") or 0,
     }
-    tripA = {**common, "start_time": t["start_time"], "end_time": end_a[0],
+    tripA = {**common, "start_time": t["start_time"], "end_time": end_local,
              "start_lat": t.get("start_lat"), "start_lon": t.get("start_lon"),
              "end_lat": end_a[1], "end_lon": end_a[2],
              "odo_start": odo_s, "odo_end": odo_split, "soc_start": soc_s, "soc_end": soc_a,
              "distance_km": distA, "energy_kwh": enA, "consumption": _cons(enA, distA)}
-    tripB = {**common, "start_time": start_b[0], "end_time": t["end_time"],
+    tripB = {**common, "start_time": start_local, "end_time": t["end_time"],
              "start_lat": start_b[1], "start_lon": start_b[2],
              "end_lat": t.get("end_lat"), "end_lon": t.get("end_lon"),
              "odo_start": odo_split, "odo_end": odo_e, "soc_start": soc_b, "soc_end": soc_e,
@@ -1308,7 +1337,7 @@ def split_trip(trip_id):
                     "SELECT id, timestamp FROM gpx_waypoints WHERE trip_id = ?", (trip_id,)).fetchall()
                 for w in wps:
                     try:
-                        in_a = _parse_local(w["timestamp"]) <= at_dt
+                        in_a = _parse_local(w["timestamp"]).timestamp() <= at_dt.timestamp()
                     except Exception:
                         in_a = True
                     db.execute("UPDATE gpx_waypoints SET trip_id = ? WHERE id = ?",

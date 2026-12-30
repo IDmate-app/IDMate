@@ -6,6 +6,7 @@ import csv
 import io
 from datetime import datetime, timezone
 
+import charge_parts
 import fahrzeugmodell as fm
 import ladekosten
 from flask import Blueprint, Response, jsonify, request
@@ -103,9 +104,8 @@ def export_all():
         date_from, date_to = request.args.get("from", ""), request.args.get("to", "")
         lo, hi = date_from or "0000", (date_to + "T23:59:59") if date_to else "9999"
 
-        sessions = db.execute(
-            "SELECT * FROM charge_sessions WHERE vehicle_plate = ? AND start_time >= ? AND start_time <= ? "
-            "ORDER BY datetime(start_time), id", (plate, lo, hi)).fetchall()
+        sessions = charge_parts.sessions_with_distances(
+            db, "vehicle_plate = ? AND start_time >= ? AND start_time <= ?", (plate, lo, hi))
         ids = {s["id"] for s in sessions}
         readings, orphans = {}, []
         for r in fm.order_readings(db.execute(
@@ -148,7 +148,12 @@ def export_all():
         flat = s["cost_pauschale"]
         if flat is None and (home or not ext) and s["total_kwh"]:
             flat = round(s["total_kwh"] * rate(s["start_time"]), 4)
-        start = rs[0]["_utc"] if rs else fm.order_readings([{"timestamp": s["start_time"]}])[0]["_utc"]
+        # A low-energy handshake may precede the displayed start. Use
+        # the matching reading's DST fold, including in the repeated hour.
+        visible = charge_parts.visible_readings(rs) if rs else []
+        start = next((r["_utc"] for r in visible if r["timestamp"] == s["start_time"]), None)
+        if start is None:
+            start = fm.order_readings([{"timestamp": s["start_time"]}])[0]["_utc"]
         w.writerow({
             "Zeile": "Ladung", "Ladung-ID": s["id"], "Nr": s["session_number"] or "",
             "Fahrzeug": _text(s["vehicle_plate"]), "Art": "Wallbox" if not ext else ("Zuhause" if home else "Extern"),

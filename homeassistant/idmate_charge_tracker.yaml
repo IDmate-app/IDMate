@@ -29,7 +29,7 @@
 #  WEBHOOK FORMAT (JSON) — NOTE: NO "kwh" field. The server
 #  computes meter_end - meter_start itself:
 #    {
-#      "timestamp":            "2026-03-22T14:30:00",
+#      "timestamp":            "2026-03-22T14:30:00Z",
 #      "vehicle":              "AB-CD 1234",
 #      "meter_start":          12345.670,
 #      "meter_end":            12346.900,
@@ -98,11 +98,11 @@ script:
           payload: >-
             {{
               {
-                "timestamp":            utcnow().strftime('%Y-%m-%dT%H:%M:%S'),
+                "timestamp":            utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
                 "vehicle":              plate,
                 "meter_start":          m_start | float | round(3),
                 "meter_end":            m_end | float | round(3),
-                "tibber_price":         states('sensor.electricity_price') | float(0) | round(4),
+                "tibber_price":         (states('sensor.electricity_price') | float | round(4) if is_number(states('sensor.electricity_price')) else none),
                 "tibber_grundgebuehr":  (4.49 / 300 * (m_end | float - m_start | float)) | round(4),
                 "odometer":             (states('sensor.vehicle_odometer') if has_value('sensor.vehicle_odometer') else '')
               } | to_json
