@@ -412,20 +412,25 @@ def get_charges_status() -> dict:
     return s
 
 
-def _find_duplicate_charge(db, plate: str, start_time: str) -> Optional[int]:
-    """Match a TM session against existing IDMate charge_sessions via
-    plate + start_time ±15min. Returns the existing id when found."""
+def find_duplicate_charge(db, plate: str, start_time: str) -> Optional[int]:
+    """Match a TM session against existing IDMate charge_sessions via plate +
+    start_time. Returns the existing id when found.
+
+    IDMate's own sessions: ±15min, because TM logs the API event while IDMate
+    polls, so the two starts drift apart. Sessions that came from TM carry TM's
+    own start time: only (nearly) the same start is the same session. Charging
+    that was interrupted and resumed minutes later is two sessions in TM, and
+    the second one must not be dropped as a duplicate of the first."""
     if not plate or not start_time:
         return None
-    # ±15min window — TM and IDMate detect charge start at different moments
-    # (TM logs the API event, IDMate detects via polling), so the start times
-    # can drift well beyond a few minutes.
     row = db.execute(
         """SELECT id FROM charge_sessions
            WHERE vehicle_plate = ?
-             AND ABS(strftime('%s', start_time) - strftime('%s', ?)) <= 900
+             AND ABS(strftime('%s', start_time) - strftime('%s', ?)) <=
+                 CASE WHEN COALESCE(session_number, '') LIKE 'TM-%' THEN 30 ELSE 900 END
+           ORDER BY ABS(strftime('%s', start_time) - strftime('%s', ?))
            LIMIT 1""",
-        (plate, start_time),
+        (plate, start_time, start_time),
     ).fetchone()
     return row["id"] if row else None
 
@@ -574,7 +579,7 @@ def _run_charges():
                                   last_session=item.get("start_time"))
                     continue
                 try:
-                    dup_id = _find_duplicate_charge(db, plate, item.get("start_time"))
+                    dup_id = find_duplicate_charge(db, plate, item.get("start_time"))
                     if dup_id:
                         cur = _read_state(_STATE_KEY_CHG)
                         cur["processed"] = idx

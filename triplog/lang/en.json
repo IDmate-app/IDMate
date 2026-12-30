@@ -1106,7 +1106,7 @@
   "admin_teslamate_import_restart_paused": "Paused after container restart — please resume explicitly.",
   "admin_teslamate_dates_required": "from+to date required",
   "admin_teslamate_charges_title": "Charging sessions",
-  "admin_teslamate_charges_desc": "Import TM charging processes as external sessions (is_external=1). Duplicates with same plate + start time ±15min are skipped.",
+  "admin_teslamate_charges_desc": "Import TM charging processes as external sessions (is_external=1). Sessions that already exist (same vehicle, start ±15 min) are skipped, those already imported from TeslaMate only if the start time is the same.",
   "admin_teslamate_charges_preview_btn": "Preview",
   "admin_teslamate_charges_list_btn": "Show sessions",
   "admin_teslamate_charges_new": "new",

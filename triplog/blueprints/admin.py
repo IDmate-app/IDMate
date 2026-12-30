@@ -1291,8 +1291,8 @@ def admin_teslamate_charges_preview():
 @admin_required
 def admin_teslamate_charges_list():
     """Return every TM charging_process in the range plus a per-row flag
-    indicating whether IDMate already has a matching session (plate +
-    start_time ±5min). Used by the UI for the side-by-side preview."""
+    indicating whether IDMate already has a matching session (same rule as
+    the import job). Used by the UI for the side-by-side preview."""
     if not teslamate_import.is_configured():
         return jsonify({"error": "TESLAMATE_PG_URL not set"}), 400
     data = request.get_json() or {}
@@ -1314,17 +1314,7 @@ def admin_teslamate_charges_list():
     db = get_db()
     out = []
     for it in items:
-        dup_id = None
-        if it.get("start_time"):
-            # ±15min window — same tolerance as the import job's dedup
-            row = db.execute(
-                """SELECT id FROM charge_sessions
-                   WHERE vehicle_plate = ?
-                     AND ABS(strftime('%s', start_time) - strftime('%s', ?)) <= 900
-                   LIMIT 1""",
-                (plate, it["start_time"]),
-            ).fetchone()
-            dup_id = row["id"] if row else None
+        dup_id = import_job.find_duplicate_charge(db, plate, it.get("start_time"))
         out.append({**it, "duplicate_of": dup_id})
     db.close()
     return jsonify({"items": out, "count": len(out)})

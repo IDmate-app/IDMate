@@ -1106,7 +1106,7 @@
   "admin_teslamate_import_restart_paused": "Nach Container-Neustart pausiert — bitte explizit fortsetzen.",
   "admin_teslamate_dates_required": "Datum von+bis erforderlich",
   "admin_teslamate_charges_title": "Lade-Sessions",
-  "admin_teslamate_charges_desc": "Import der TM-Ladevorgänge als externe Sessions (is_external=1). Duplikate gleicher Fahrzeug-Plate + Startzeit ±15min werden übersprungen.",
+  "admin_teslamate_charges_desc": "Import der TM-Ladevorgänge als externe Sessions (is_external=1). Bereits vorhandene Ladungen (gleiches Fahrzeug, Start ±15 min) werden übersprungen, schon aus TeslaMate importierte nur bei gleicher Startzeit.",
   "admin_teslamate_charges_preview_btn": "Vorschau",
   "admin_teslamate_charges_list_btn": "Sessions anzeigen",
   "admin_teslamate_charges_new": "neu",
