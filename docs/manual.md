@@ -150,7 +150,7 @@ Administration → **Exports**: every download in one place. Choose vehicle, per
 | Gaps | missing meter energy: backfill and edit |
 | Import | trips and charges from CSV, GPX tracks, TeslaMate |
 | Telemetry | stick battery, data volume, mobile carrier coverage |
-| Home Assistant | serve vehicle values to Home Assistant |
+| Interfaces | Home Assistant: per vehicle, values from or to Home Assistant; Tibber; read API |
 | Database / Diagnostics | maintenance, health checks, log, ZIP export for troubleshooting |
 | Settings | rescan trips, language, map style |
 

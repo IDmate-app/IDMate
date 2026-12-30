@@ -226,6 +226,8 @@ def ha_export_get():
     url_row = db.execute(
         "SELECT value FROM settings WHERE key = 'ha_export_url'"
     ).fetchone()
+    from blueprints.ha_link import receive_devices
+    receive = set(receive_devices(db))
     db.close()
 
     token = ""
@@ -250,6 +252,7 @@ def ha_export_get():
                 "plate": v["plate"],
                 "name": v["name"] or v["plate"],
                 "exposed": v["device"] in selected,
+                "direction": "receive" if v["device"] in receive else "send" if v["device"] in selected else "off",
             }
             for v in vehicles
         ],
@@ -261,7 +264,9 @@ def ha_export_get():
 def ha_export_save():
     """Save selected devices and optionally (re)generate or clear the token.
 
-    Body: {"devices": [...], "action": "save"|"regenerate"|"clear"}.
+    Body: {"devices": [...], "receive": [...], "action": "save"|"regenerate"|"clear"}.
+    devices: IDmate → Home Assistant, receive: Home Assistant → IDmate. A
+    vehicle goes one way only, otherwise its values would run in a circle.
     """
     data = request.get_json(force=True, silent=True) or {}
     action = data.get("action", "save")
@@ -271,6 +276,12 @@ def ha_export_save():
     devices = [str(d) for d in devices]
 
     db = get_db()
+    from blueprints.ha_link import receive_devices
+    receive = data.get("receive")
+    receive = [str(d) for d in receive] if isinstance(receive, list) else receive_devices(db)
+    devices = [d for d in devices if d not in receive]
+    db.execute("INSERT INTO settings (key, value) VALUES ('ha_receive_devices', ?) "
+               "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (json.dumps(receive),))
     db.execute(
         "INSERT INTO settings (key, value) VALUES ('ha_export_devices', ?) "
         "ON CONFLICT(key) DO UPDATE SET value = ?",
@@ -306,7 +317,7 @@ def ha_export_save():
     db.commit()
     db.close()
 
-    result = {"ok": True, "devices": devices}
+    result = {"ok": True, "devices": devices, "receive": receive}
     if token is not None:
         result["token"] = token
     return jsonify(result)

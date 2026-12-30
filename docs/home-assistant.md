@@ -6,7 +6,16 @@ Home Assistant sends the wallbox meter readings to IDmate every 15 minutes. IDma
 
 ![Charge flow](diagrams/charge-flow.svg)
 
-Ready-made files: [homeassistant/](../homeassistant/) — `idmate_charge_tracker.yaml` (wallbox readings) and `idmate_vehicle_telemetry.yaml` (vehicle data from a manufacturer integration, for cars without the stick).
+Ready-made files: [homeassistant/](../homeassistant/) — `idmate_charge_tracker.yaml` (wallbox readings) and `idmate_vehicle_telemetry.yaml` (older way for vehicle data; the integration below is easier).
+
+## Vehicle values (cars without the stick)
+
+The integration [IDMate-HA](https://github.com/IDmate-app/IDMate-HA) sends the values of a car that is already in Home Assistant to IDmate, or the other way round.
+
+1. In IDmate: **Settings → Interfaces → Home Assistant**: generate a token and set the vehicle to **Home Assistant → IDmate**.
+2. In Home Assistant: add **IDMate Telemetry** → **Export: Home Assistant → IDmate**, enter address and token, choose the vehicle, assign the sensors.
+
+Use one source per vehicle only: turn off `idmate_vehicle_telemetry.yaml` for this car.
 
 ## Wallbox readings
 

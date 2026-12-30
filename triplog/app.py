@@ -778,6 +778,7 @@ def require_login():
             return jsonify({"error": "not available for a display session"}), 403
         return
     if request.endpoint in ("auth.login", "static", "charges.charge_webhook", "auth.setup", "auth.setup_2fa", "auth.login_totp", "healthz", "ha_export_vehicles",
+                            "ha_link.ha_targets", "ha_link.ha_state",
                             "passkeys.login_begin", "passkeys.login_finish"):
         return
     if _setup_required:
@@ -4877,6 +4878,31 @@ def influx_write_v(writer, device, fields, ts):
     return err
 
 
+# ── Detector trigger: 5 min silence = trigger scan ──
+_device_timers = {}   # device → threading.Timer
+
+
+def _trigger_scan(device):
+    """Called when no data has arrived for 5 minutes."""
+    _device_timers.pop(device, None)
+    log.info("No data for 5 min for %s — triggering detector scan", device)
+    try:
+        detector.run_once()
+    except Exception:
+        log.exception("detector scan after silence failed")
+
+
+def reset_device_timer(device):
+    """New countdown from now (MQTT telegram or values from Home Assistant)."""
+    old = _device_timers.get(device)
+    if old:
+        old.cancel()
+    t = threading.Timer(5 * 60, _trigger_scan, args=(device,))
+    t.daemon = True
+    t.start()
+    _device_timers[device] = t
+
+
 def background_mqtt():
     """MQTT subscriber: connects to Mosquitto, collects messages and
     writes telemetry data (tele/+/data) to InfluxDB.
@@ -4982,29 +5008,6 @@ def background_mqtt():
         log.warning("MQTT→InfluxDB write error: %s", exc)
         return f"error: {exc}"
 
-    # ── MQTT→Detector trigger: 5 min silence = trigger scan ──
-    import threading
-    _device_timers = {}   # device → threading.Timer
-
-    def _trigger_scan(device):
-        """Called when no data has arrived for 5 minutes."""
-        _device_timers.pop(device, None)
-        log.info("MQTT: No data for 5 min for %s — triggering detector scan", device)
-        try:
-            detector.run_once()
-        except Exception:
-            log.exception("MQTT-triggered detector scan failed")
-
-    def _reset_device_timer(device):
-        """Reset timer for device — new countdown from now."""
-        old = _device_timers.get(device)
-        if old:
-            old.cancel()
-        t = threading.Timer(5 * 60, _trigger_scan, args=(device,))
-        t.daemon = True
-        t.start()
-        _device_timers[device] = t
-
     def on_message(client, userdata, msg):
         raw = msg.payload
         entry = {
@@ -5041,7 +5044,7 @@ def background_mqtt():
                 parts = msg.topic.split("/")
                 if len(parts) >= 3:
                     device = parts[1]
-                    _reset_device_timer(device)
+                    reset_device_timer(device)
                     # SSE: real-time push to connected dashboard clients
                     sse_publish(device, dict(data))
         _mqtt_messages.appendleft(entry)
@@ -7214,6 +7217,7 @@ from blueprints.model import model_bp  # noqa: E402
 from blueprints.compare import compare_bp  # noqa: E402
 from blueprints.exports import exports_bp  # noqa: E402
 from blueprints.power import power_bp  # noqa: E402
+from blueprints.ha_link import ha_link_bp  # noqa: E402
 from blueprints.report import report_bp  # noqa: E402
 from blueprints.bms import bms_bp  # noqa: E402
 from blueprints.readapi import readapi_admin_bp, readapi_bp  # noqa: E402
@@ -7235,6 +7239,7 @@ app.register_blueprint(model_bp)
 app.register_blueprint(compare_bp)
 app.register_blueprint(exports_bp)
 app.register_blueprint(power_bp)
+app.register_blueprint(ha_link_bp)
 app.register_blueprint(report_bp)
 app.register_blueprint(readapi_bp)
 app.register_blueprint(route_bp)
