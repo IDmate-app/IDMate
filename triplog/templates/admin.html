@@ -1741,6 +1741,8 @@
       db_tbl_electricity_bills: {{ t.admin_db_tbl_electricity_bills | tojson }},
       db_tbl_tibber_months: {{ t.admin_db_tbl_tibber_months | tojson }},
       db_tbl_tibber_hours: {{ t.admin_db_tbl_tibber_hours | tojson }},
+      db_tbl_tibber_quarters: {{ t.admin_db_tbl_tibber_quarters | tojson }},
+      db_tbl_grid_hours: {{ t.admin_db_tbl_grid_hours | tojson }},
       db_tbl_charge_readings: {{ t.admin_db_tbl_charge_readings | tojson }},
       db_tbl_charge_sessions: {{ t.admin_db_tbl_charge_sessions | tojson }},
       db_tbl_charge_locations: {{ t.admin_db_tbl_charge_locations | tojson }},
@@ -5946,7 +5948,7 @@
         const TABLE_LABELS = {
           trips:T.db_tbl_trips, locations:T.db_tbl_locations, charges:T.db_tbl_charges, route_rules:T.db_tbl_route_rules,
           users:T.db_tbl_users, purpose_meta:T.db_tbl_purpose_meta, preset_values:T.db_tbl_preset_values,
-          settings:T.db_tbl_settings, vehicles:T.db_tbl_vehicles, charge_tariffs:T.db_tbl_charge_tariffs, electricity_bills:T.db_tbl_electricity_bills, tibber_months:T.db_tbl_tibber_months, tibber_hours:T.db_tbl_tibber_hours,
+          settings:T.db_tbl_settings, vehicles:T.db_tbl_vehicles, charge_tariffs:T.db_tbl_charge_tariffs, electricity_bills:T.db_tbl_electricity_bills, tibber_months:T.db_tbl_tibber_months, tibber_hours:T.db_tbl_tibber_hours, tibber_quarters:T.db_tbl_tibber_quarters, grid_hours:T.db_tbl_grid_hours,
           charge_readings:T.db_tbl_charge_readings, charge_sessions:T.db_tbl_charge_sessions,
           charge_locations:T.db_tbl_charge_locations, gpx_waypoints:T.db_tbl_gpx_waypoints,
           journeys:T.db_tbl_journeys, journey_trips:T.db_tbl_journey_trips

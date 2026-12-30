@@ -34,6 +34,8 @@ PROVIDERS = {
                "note": "without a token 60 requests an hour"},
     "tibber": {"name": "Tibber (electricity prices and consumption)", "day": None, "month": None,
                "note": "own token; fetched about once a day"},
+    "energy-charts": {"name": "Energy-Charts (how green the grid is)", "day": None, "month": None,
+                      "note": "Fraunhofer ISE, CC BY 4.0, no fixed number published; fetched about once a day"},
 }
 
 _lock = threading.Lock()

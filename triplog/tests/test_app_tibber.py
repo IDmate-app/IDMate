@@ -66,14 +66,14 @@ def test_sync_pages_back_and_later_asks_only_for_the_missing_hours(client, db):
     fake = Fake()
     tb.sync(db, "geheim", fake, NOW)
     assert db.execute("SELECT COUNT(*), MAX(start) FROM tibber_hours").fetchone()[:] == (3000, "2027-02-10T12:00:00Z")
-    assert len(fake.asked) == 1 + 5                                   # months, 3000 / 744
+    assert len(fake.asked) == 1 + 5 + 1                               # months, 3000 / 744, quarter hours
     m = tb.months(db)
     assert m["2027-01"] == {"kwh": 1000.0, "cost": 380.0, "complete": True}
     # February from its hours: 1 Feb 00:00 to 10 Feb 13:00 local without the 5 late ones
     assert m["2027-02"]["kwh"] == 9 * 24 + 14 - 5 and not m["2027-02"]["complete"]
     fake2 = Fake(late=0)
     tb.sync(db, "geheim", fake2, NOW)
-    assert len(fake2.asked) == 2 and db.execute("SELECT COUNT(*) FROM tibber_hours WHERE kwh IS NULL").fetchone()[0] == 0
+    assert len(fake2.asked) == 3 and db.execute("SELECT COUNT(*) FROM tibber_hours WHERE kwh IS NULL").fetchone()[0] == 0
 
 
 def test_the_hour_that_happens_twice_is_stored_twice(client, db, monkeypatch):

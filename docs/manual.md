@@ -9,6 +9,7 @@ A short tour of every page. The vehicle in the header is the active one; most pa
 - [Journeys](#journeys)
 - [Charge tracker](#charge-tracker)
 - [Analysis](#analysis)
+- [Electricity and charging cost](#electricity-and-charging-cost)
 - [Exports](#exports)
 - [Settings](#settings)
 - [Profile](#profile)
@@ -112,6 +113,18 @@ Profile menu → **Compare vehicles**. A plain average compares roads and season
 - **Are the models any good?** checks each model: number of trips, error per speed range, and the consumption worked out from the energy charged.
 
 Trips older than a year need an outside temperature. IDmate fetches it once from the weather archive after the update; until then older trips are left out and the page says how many.
+
+## Electricity and charging cost
+
+Profile menu or charge tracker → **Electricity & charging cost** (for users who may see every vehicle). It answers: what if every charge were settled to the cent instead of by the flat rate?
+
+- **Gain or loss** = flat rate − energy at the price of its quarter hour − share of the fixed fees. The fees of a month are spread over all kWh of the household; the car carries the share of the kWh it charged.
+- The fixed fees come from Settings → Interfaces → Tibber. If the metering operator sends its own bill, enter the yearly amount there; it counts in this report only.
+- **Try another flat rate** recalculates everything with another amount.
+- **How green**: share of renewables and CO₂ of the country's grid in the hours of charging, from [Energy-Charts.info](https://www.energy-charts.info) (Fraunhofer ISE, CC BY 4.0). Not the mix of your own contract. Only the country and dates are sent; `GRID_MIX_COUNTRY` sets the country (default `de`), empty switches it off.
+- Charging by weekday and hour, the price over the day, how much the choice of time saved, all months and all charges as tables.
+
+It is a report, not a document for the statement.
 
 ## Exports
 

@@ -7213,6 +7213,7 @@ from blueprints.diagnostics import diagnostics_bp  # noqa: E402
 from blueprints.model import model_bp  # noqa: E402
 from blueprints.compare import compare_bp  # noqa: E402
 from blueprints.exports import exports_bp  # noqa: E402
+from blueprints.power import power_bp  # noqa: E402
 from blueprints.report import report_bp  # noqa: E402
 from blueprints.bms import bms_bp  # noqa: E402
 from blueprints.readapi import readapi_admin_bp, readapi_bp  # noqa: E402
@@ -7233,6 +7234,7 @@ app.register_blueprint(bms_bp)
 app.register_blueprint(model_bp)
 app.register_blueprint(compare_bp)
 app.register_blueprint(exports_bp)
+app.register_blueprint(power_bp)
 app.register_blueprint(report_bp)
 app.register_blueprint(readapi_bp)
 app.register_blueprint(route_bp)
@@ -7299,6 +7301,8 @@ if __name__ == "__main__":
     import tibber_api
     threading.Thread(target=tibber_api.loop, args=(get_db, lambda v: v and _decrypt_setting(_settings_fernet(), v)),
                      name="tibber", daemon=True).start()
+    import grid_mix
+    threading.Thread(target=grid_mix.loop, args=(get_db,), name="grid-mix", daemon=True).start()
     # journeys list pictures for anything missing (first run, rendering change)
     try:
         from blueprints.journeys import thumbs_alle_im_hintergrund

@@ -1,6 +1,6 @@
 import os
 
-VERSION = "1.2.378"
+VERSION = "1.2.379"
 # Projektseite, steht in den Fusszeilen der Ausdrucke
 REPO_URL = "github.com/IDmate-app/IDMate"
 # Stick firmware (IDTelemetry): the dashboard says when a newer release exists.
@@ -48,6 +48,9 @@ RAIN_DWD_URL = os.environ.get("RAIN_DWD_URL", "https://maps.dwd.de/geoserver/dwd
 RAIN_RV_URL = os.environ.get("RAIN_RV_URL", "https://api.rainviewer.com/public/weather-maps.json").strip()
 # Rain on the past trips (trip_rain.py): how far back the one-off fill reaches (days)
 RAIN_BACKFILL_DAYS = int(os.environ.get("RAIN_BACKFILL_DAYS", "365") or 365)
+# Country whose grid mix (share of renewables, CO2) is fetched once a day from
+# Energy-Charts for the charging report (grid_mix.py). Empty: off.
+GRID_MIX_COUNTRY = os.environ.get("GRID_MIX_COUNTRY", "de").strip().lower()
 # Vehicle mass incl. driver for the climb energy of the range per direction.
 VEHICLE_MASS_KG = float(os.environ.get("VEHICLE_MASS_KG", "2200") or 2200)
 # Long ferries on request (map button): OpenStreetMap via Overpass. Only a box

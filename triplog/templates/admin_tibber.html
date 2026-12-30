@@ -9,12 +9,15 @@
     <input type="text" inputmode="decimal" id="tibberFee" autocomplete="off" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.35rem 0.5rem;font-size:0.82rem;color:var(--text-1)"></label>
   <label style="flex:0 1 220px;font-size:0.78rem;color:var(--text-2)">{{ t.tibber_fee31 }}
     <input type="text" inputmode="decimal" id="tibberFee31" autocomplete="off" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.35rem 0.5rem;font-size:0.82rem;color:var(--text-1)"></label>
+  <label style="flex:0 1 220px;font-size:0.78rem;color:var(--text-2)">{{ t.tibber_meter_fee }}
+    <input type="text" inputmode="decimal" id="tibberMeter" autocomplete="off" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.35rem 0.5rem;font-size:0.82rem;color:var(--text-1)"></label>
 </div>
-<p style="font-size:0.75rem;color:var(--text-2);margin:0.4rem 0 0.6rem;line-height:1.45">{{ t.tibber_hint }}</p>
+<p style="font-size:0.75rem;color:var(--text-2);margin:0.4rem 0 0.6rem;line-height:1.45">{{ t.tibber_hint }} {{ t.tibber_meter_hint }}</p>
 <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
   <button class="btn-sm btn-save" data-onclick="tibberPost" data-args='["save"]'>{{ t.common_save }}</button>
   <button class="btn-sm" data-onclick="tibberPost" data-args='["fetch"]'>{{ t.tibber_fetch }}</button>
   <button class="btn-sm danger" data-onclick="tibberPost" data-args='["clear"]'>{{ t.tibber_clear }}</button>
+  <a class="btn-sm" href="/power">{{ t.nav_power }}</a>
   <span id="tibberMsg" role="status" style="font-size:0.8rem"></span>
 </div>
 <div id="tibberState" style="font-size:0.8rem;color:var(--text-2);margin-top:0.6rem"></div>
@@ -24,7 +27,7 @@
     const T = {{ {'none': t.tibber_none, 'saved': t.tibber_saved, 'state': t.tibber_state, 'running': t.tibber_running, 'month': t.print_month, 'cost': t.tibber_col_cost, 'fee': t.tibber_col_fee, 'never': t.read_api_never}|tojson }};
     const nf = (v, d) => Number(v).toLocaleString(document.documentElement.lang || undefined, {minimumFractionDigits: d, maximumFractionDigits: d});
     document.getElementById('tibberToken').placeholder = s.configured ? T.saved : '';
-    for (const [id, v] of [['tibberFee', s.fee], ['tibberFee31', s.fee31]]) document.getElementById(id).value = v == null ? '' : String(v).replace('.', ',');
+    for (const [id, v] of [['tibberFee', s.fee], ['tibberFee31', s.fee31], ['tibberMeter', s.meter_fee]]) document.getElementById(id).value = v == null ? '' : String(v).replace('.', ',');
     document.getElementById('tibberState').textContent = !s.configured && !s.hours ? T.none
       : T.state.replace('{0}', s.last_sync ? new Date(s.last_sync).toLocaleString() : T.never).replace('{1}', nf(s.hours, 0))
           .replace('{2}', s.from || '–').replace('{3}', s.to || '–') + (s.last_error ? ' ' + s.last_error : '');
@@ -44,7 +47,7 @@
     try {
       const r = await fetch('/api/admin/tibber', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({action, token: tok.value, fee: document.getElementById('tibberFee').value,
-          fee31: document.getElementById('tibberFee31').value})});
+          fee31: document.getElementById('tibberFee31').value, meter_fee: document.getElementById('tibberMeter').value})});
       const s = await r.json();
       msg.textContent = r.ok ? '✓' : '✕ ' + (s.error || '');
       msg.style.color = r.ok ? 'var(--accent)' : 'var(--danger)';

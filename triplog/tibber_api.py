@@ -7,6 +7,7 @@ What the statement of the home charges (ladekosten.py) can use of it:
   worked out for the length of each month. The
   figures prefill the electricity bill; the bill itself stays the document.
 * hours: price and consumption, also of the hours without charging.
+* quarter hours: the price only (Tibber gives the consumption by the hour).
 
 Only read queries are sent, and never name or address. The token is stored
 encrypted (settings, tibber_token). Prices never change, so stored hours are
@@ -36,6 +37,12 @@ MONTHS = """{ viewer { homes { id currentSubscription { status }
 HOURS = """query($home: ID!, $before: String) { viewer { home(id: $home) {
   consumption(resolution: HOURLY, last: %d, before: $before) {
     pageInfo { startCursor hasPreviousPage } nodes { from consumption unitPrice } } } } }""" % PAGE
+
+QUARTER_PAGE = 672              # a week, the most Tibber gives per request
+QUARTER_PAGES = 90              # not quite two years; the limit is 100 requests in 5 minutes
+QUARTERS = """query($home: ID!, $before: String) { viewer { home(id: $home) { currentSubscription {
+  priceInfoRange(resolution: QUARTER_HOURLY, last: %d, before: $before) {
+    pageInfo { startCursor hasPreviousPage } nodes { total startsAt } } } } } }""" % QUARTER_PAGE
 
 
 class TibberError(Exception):
@@ -101,6 +108,37 @@ def sync(db, token, opener=None, now=None):
         if not nodes or _utc(nodes[0]["from"]) <= stop or not before or not c["pageInfo"].get("hasPreviousPage"):
             break
     db.commit()
+    try:
+        _quarters(db, token, home["id"], opener)
+    except TibberError as e:    # the hours alone are enough to go on with
+        log.warning("Tibber: prices by the quarter hour failed: %s", e)
+
+
+def _quarters(db, token, home, opener):
+    """The prices by the quarter hour, backwards to the last stored one, the
+    first time to the first charge at home. A first fetch that broke off has
+    a gap below its oldest page: tibber_quarters_done says it once got there."""
+    done = _get(db, "tibber_quarters_done")
+    first = db.execute("SELECT MIN(start_time) FROM charge_sessions WHERE is_external = 0").fetchone()[0]
+    stop = done or (first[:10] if first else (datetime.now(timezone.utc) - timedelta(days=60)).strftime("%Y-%m-%d"))
+    before, newest = None, None
+    for _ in range(QUARTER_PAGES):
+        sub = (ask(token, QUARTERS, {"home": home, "before": before}, opener).get("home") or {}).get("currentSubscription") or {}
+        c = sub.get("priceInfoRange") or {}
+        nodes = [n for n in c.get("nodes") or [] if n and n["total"] is not None]
+        for n in nodes:
+            db.execute("INSERT INTO tibber_quarters (start, price) VALUES (?, ?) "
+                       "ON CONFLICT(start) DO UPDATE SET price = excluded.price", (_utc(n["startsAt"]), n["total"]))
+        db.commit()
+        if not nodes:
+            break
+        newest = newest or _utc(nodes[-1]["startsAt"])
+        before = (c.get("pageInfo") or {}).get("startCursor")
+        if _utc(nodes[0]["startsAt"]) <= stop or not before or not c["pageInfo"].get("hasPreviousPage"):
+            break
+    if newest:
+        put(db, "tibber_quarters_done", newest)
+        db.commit()
 
 
 # ── Settings and background ─────────────────────────────────
@@ -140,6 +178,20 @@ def fee(db, ym):
         return None
     day = f31 - f30 if f31 is not None else f30 / 30
     return round(f30 + (calendar.monthrange(int(ym[:4]), int(ym[5:7]))[1] - 30) * day, 2)
+
+
+def meter_fee(db, ym=None):
+    """What the metering operator charges apart from the electricity bill (EUR,
+    gross): per year as entered, or its share of the month 'YYYY-MM'. None =
+    not entered."""
+    try:
+        year = float(_get(db, "metering_fee_year"))
+    except ValueError:
+        return None
+    if ym is None:
+        return year
+    y, m = int(ym[:4]), int(ym[5:7])
+    return year * calendar.monthrange(y, m)[1] / (366 if calendar.isleap(y) else 365)
 
 
 def run(db, token, opener=None):
@@ -193,6 +245,7 @@ def status(db):
     h = db.execute("SELECT COUNT(*) AS n, MIN(local) AS a, MAX(CASE WHEN kwh IS NOT NULL THEN local END) AS b "
                    "FROM tibber_hours").fetchone()
     return {"configured": bool(_get(db, "tibber_token")), "fee": fees(db)[0], "fee31": fees(db)[1],
+            "meter_fee": meter_fee(db),
             "last_sync": _get(db, "tibber_last_sync"), "last_error": _get(db, "tibber_last_error"),
             "hours": h["n"], "from": (h["a"] or "")[:10], "to": (h["b"] or "")[:10],
             "months": [{"ym": ym, **{k: round(v, 2) if k != "complete" else v for k, v in m.items()},

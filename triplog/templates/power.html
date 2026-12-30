@@ -1,0 +1,97 @@
+{% extends "_base.html" %}
+{# Electricity at home (blueprints/power.py, power_stats.py); drawn by static/power.js. #}
+{% block doc_title %}IDmate — {{ t.pw_title }}{% endblock %}
+{% block page_title %}{{ t.pw_title }}{% endblock %}
+{% block hdr_vehicle %}{% endblock %}
+{% block extra_style %}
+<style nonce="{{ csp_nonce }}">
+  :root{--s1:#3987e5;--s2:#d95926}
+  html[data-theme="light"]{--s1:#2a78d6;--s2:#d9541e}
+  [hidden]{display:none!important}
+  .content{max-width:1200px;margin:0 auto;padding:0.8rem}
+  .pw-bar{display:flex;flex-wrap:wrap;gap:0.6rem 1rem;align-items:center;margin-bottom:1rem;color:var(--text-2);font-size:0.8rem}
+  .pw-bar select,.pw-bar input{background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text-1);padding:0.4rem 0.5rem;font-size:0.9rem;min-height:38px}
+  .pw-bar input{width:5.2rem;text-align:right}
+  .pw-bar label{display:flex;align-items:center;gap:0.45rem}
+  .pw-card{background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;padding:1rem;margin-bottom:1rem;min-width:0}
+  .pw-card h3{font-size:0.9rem;font-weight:600;margin-bottom:0.2rem}
+  .pw-card>p,.pw-note{font-size:0.77rem;color:var(--text-2);line-height:1.5;max-width:85ch}
+  .pw-hero h2{font-size:clamp(1.15rem,3.6vw,1.6rem);font-weight:650;line-height:1.3;letter-spacing:-0.01em;margin-bottom:0.8rem;max-width:34ch}
+  .pw-sum{width:auto;min-width:min(100%,420px);font-size:0.86rem;margin-bottom:0.7rem}
+  .pw-sum td{padding:0.32rem 0}
+  .pw-sum td:nth-child(2),.pw-sum td:nth-child(3){text-align:right;font-variant-numeric:tabular-nums;padding-left:1.4rem;white-space:nowrap}
+  .pw-sum td:nth-child(3){color:var(--text-2)}
+  .pw-sum tr.sum td{font-weight:650;border-bottom:0}
+  .pw-warn{border-left:3px solid var(--warn);padding-left:0.7rem;font-size:0.8rem;line-height:1.5;margin-top:0.6rem;color:var(--text-1)}
+  .pw-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:0.7rem;margin-bottom:1rem}
+  .pw-tile{background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;padding:0.8rem 0.9rem}
+  .pw-tile b{display:block;font-size:1.35rem;font-weight:650;line-height:1.25}
+  .pw-tile b small{font-size:0.75rem;font-weight:400;color:var(--text-2)}
+  .pw-tile span{font-size:0.75rem;color:var(--text-2);line-height:1.4;display:block}
+  .pw-two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:0 1rem}
+  .vz-legend{display:flex;gap:0.3rem 1rem;flex-wrap:wrap;font-size:0.75rem;color:var(--text-2);margin:0.4rem 0 0.2rem}
+  .vz-legend span,.vz-tip div{display:inline-flex;align-items:center;gap:0.4rem}
+  .vz-key{display:inline-block;width:16px;height:3px;border-radius:2px;flex:none}
+  .vz-key.bar{width:11px;height:11px;border-radius:3px}
+  .vz-plot{position:relative;touch-action:pan-y;margin-top:0.4rem}
+  .vz-plot svg{display:block;width:100%;height:auto}
+  .vz-plot svg:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+  .vz-plot text{fill:var(--text-2);font-size:11px;font-variant-numeric:tabular-nums}
+  .vz-tip{position:absolute;top:0;pointer-events:none;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:0.45rem 0.6rem;font-size:0.75rem;color:var(--text-2);white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.3);z-index:5}
+  .vz-tip div{display:flex;margin-top:0.2rem}
+  .vz-tip b{color:var(--text-1)}
+  .pw-scroll{overflow-x:auto}
+  .pw-tbl{font-size:0.8rem}
+  .pw-tbl th,.pw-tbl td{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+  .pw-tbl th:first-child,.pw-tbl td:first-child{text-align:left}
+  .pw-tbl .minus{color:var(--warn)}
+  .pw-heat{border-collapse:separate;border-spacing:2px;min-width:640px;font-size:0.68rem;table-layout:fixed}
+  .pw-heat th{padding:0;border:0;text-align:center;font-weight:400;font-size:0.68rem}
+  .pw-heat th:first-child{width:2.2rem;text-align:left}
+  .pw-heat td{padding:0;height:24px;border:0;border-radius:3px;background:var(--bg-hover)}
+  .pw-heat td:focus-visible,.pw-heat td:hover{outline:2px solid var(--text-1)}
+  #pwCell{min-height:1.4em;font-size:0.78rem;color:var(--text-1);margin-top:0.4rem}
+  details.pw-card summary{cursor:pointer;font-size:0.86rem;font-weight:600}
+  details.pw-card[open] summary{margin-bottom:0.7rem}
+  #pwBody.wait{opacity:0.45}
+</style>
+{% endblock %}
+{% block content %}
+<div class="content">
+  {% if not cars %}
+  <p class="txt-hint">{{ t.pw_no_charges }}</p>
+  {% else %}
+  <div class="pw-bar">
+    <select id="pwCar" aria-label="{{ t.exp_vehicle }}">{% for c in cars %}<option value="{{ c.id }}" {{ 'selected' if c.id == active_id }}>{{ c.name or c.plate }}</option>{% endfor %}{% if cars|length > 1 %}<option value="">{{ t.pw_all_cars }}</option>{% endif %}</select>
+    <select id="pwYear" aria-label="{{ t.exp_range }}">{% for y in years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}<option value="">{{ t.exp_all_time }}</option></select>
+    <label>{{ t.pw_whatif }} <input type="text" inputmode="decimal" id="pwRate" autocomplete="off" placeholder="{{ '%.0f'|format(flat_next * 100) if flat_next else '32' }}"> ct</label>
+  </div>
+  <p id="pwState" class="txt-hint" role="status">{{ t.pw_loading }}</p>
+  <div id="pwBody" hidden>
+    <section class="pw-card pw-hero" id="pwHero"></section>
+    <div class="pw-tiles" id="pwTiles"></div>
+    <section class="pw-card"><h3>{{ t.pw_gain_h }}</h3><p>{{ t.pw_gain_d }}</p><div class="vz-legend" id="pwL1"></div><div class="vz-plot" id="pwP1"></div></section>
+    <div class="pw-two">
+      <section class="pw-card"><h3>{{ t.pw_price_h }}</h3><p>{{ t.pw_price_d }}</p><div class="vz-legend" id="pwL2"></div><div class="vz-plot" id="pwP2"></div></section>
+      <section class="pw-card" id="pwGreen"><h3>{{ t.pw_green_h }}</h3><p>{{ t.pw_green_d }}</p><div class="vz-legend" id="pwL3"></div><div class="vz-plot" id="pwP3"></div></section>
+    </div>
+    <section class="pw-card"><h3>{{ t.pw_week_h }}</h3><p>{{ t.pw_week_d }}</p><div class="pw-scroll"><table class="pw-heat" id="pwHeat"></table></div><div id="pwCell" role="status"></div></section>
+    <section class="pw-card"><h3>{{ t.pw_day_h }}</h3><p>{{ t.pw_day_d }}</p>
+      <div class="pw-two"><div><div class="vz-legend">{{ t.pw_day_kwh }}</div><div class="vz-plot" id="pwP4"></div></div>
+      <div><div class="vz-legend">{{ t.pw_day_price }}</div><div class="vz-plot" id="pwP5"></div></div>
+      <div id="pwDayGreen"><div class="vz-legend">{{ t.pw_day_ren }}</div><div class="vz-plot" id="pwP6"></div></div></div></section>
+    <details class="pw-card"><summary>{{ t.pw_months }}</summary><div class="pw-scroll"><table class="pw-tbl" id="pwMonths"></table></div></details>
+    <details class="pw-card"><summary>{{ t.pw_charges }}</summary><div class="pw-scroll"><table class="pw-tbl" id="pwCharges"></table></div></details>
+    <p class="pw-note">{{ t.pw_note }}</p>
+    <p class="pw-note">{{ t.pw_source }} <a href="https://www.energy-charts.info" target="_blank" rel="noopener">Energy-Charts.info</a> (Fraunhofer ISE, CC BY 4.0)</p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+{% if cars %}
+<script nonce="{{ csp_nonce }}">window.PW_T = { {%- for k, v in t.items() if k.startswith('pw_') -%} {{ k[3:]|tojson }}: {{ v|tojson }}, {%- endfor -%} };</script>
+<script src="{{ url_for('static', filename='viz.js') }}?v={{ app_version }}"></script>
+<script src="{{ url_for('static', filename='power.js') }}?v={{ app_version }}"></script>
+{% endif %}
+{% endblock %}

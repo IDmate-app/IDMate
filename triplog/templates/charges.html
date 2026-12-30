@@ -112,6 +112,7 @@
       <button class="settings-btn" data-onclick="toggleImport" style="border-color:var(--success);color:var(--success)">{{ t.charges_external_charge }}</button>
       <button class="settings-btn" data-onclick="openPrint">{{ t.charges_print_view }}</button>
       <a class="settings-btn" href="/exports?{% if filter_vehicle %}vehicle={{ filter_vehicle|urlencode }}&{% endif %}from={{ date_from }}&to={{ date_to }}#charges">{{ t.exp_link }}</a>
+      {% if current_user.is_admin %}<a class="settings-btn" href="/power">{{ t.nav_power }}</a>{% endif %}
       <span class="stats" id="stats"></span>
     </div>
 

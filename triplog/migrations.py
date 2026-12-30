@@ -1209,6 +1209,24 @@ def m091_charge_splits(db, log):
     log.info("Migration: charge_splits added")
 
 
+def m092_power_stats(db, log):
+    """What the household and charging report needs (power_stats.py): Tibber's
+    price of every quarter hour and, per hour, how green the grid was."""
+    tables = _tables(db)
+    if "tibber_quarters" not in tables:
+        db.execute("""CREATE TABLE tibber_quarters (
+            start       TEXT PRIMARY KEY,
+            price       REAL NOT NULL
+        )""")
+    if "grid_hours" not in tables:
+        db.execute("""CREATE TABLE grid_hours (
+            start       TEXT PRIMARY KEY,
+            ren         REAL,
+            co2         REAL
+        )""")
+    log.info("Migration: tibber_quarters, grid_hours added")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1301,6 +1319,7 @@ MIGRATIONS = [
     (89, "charge_billing",         m089_charge_billing),
     (90, "tibber",                 m090_tibber),
     (91, "charge_splits",          m091_charge_splits),
+    (92, "power_stats",            m092_power_stats),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

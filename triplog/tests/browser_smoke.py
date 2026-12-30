@@ -30,7 +30,7 @@ GPX = (b'<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.co
        b'<trkpt lat="48.2" lon="11.6"><time>2026-06-01T10:30:00Z</time></trkpt></trkseg></trk></gpx>')
 
 PAGES = ["/", "/trips", "/journeys", "/journeys/1", "/trips/1",
-         "/charges", "/analysis", "/exports", "/compare", "/admin", "/profile", "/login"]
+         "/charges", "/analysis", "/exports", "/compare", "/power", "/admin", "/profile", "/login"]
 
 # Console messages that are not a page bug (missing backends in the smoke setup)
 IGNORE = ["favicon", "tile.openstreetmap", "ERR_CONNECTION", "ERR_NAME",

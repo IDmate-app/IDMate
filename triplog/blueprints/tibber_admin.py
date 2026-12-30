@@ -34,7 +34,7 @@ def tibber_get():
 @tibber_admin_bp.route("/api/admin/tibber", methods=["POST"])
 @admin_required
 def tibber_save():
-    """{action: save|fetch|clear, token?, fee?, fee31?}. save stores what is given and
+    """{action: save|fetch|clear, token?, fee?, fee31?, meter_fee?}. save stores what is given and
     fetches at once when there is a token; clear removes the token, the fetched
     figures stay."""
     d = request.get_json(silent=True) or {}
@@ -47,7 +47,8 @@ def tibber_save():
             db.commit()
             return jsonify({"ok": True, **_status(db)})
         if action == "save":
-            for field, key in (("fee", "tibber_monthly_fee"), ("fee31", "tibber_monthly_fee_31")):
+            for field, key in (("fee", "tibber_monthly_fee"), ("fee31", "tibber_monthly_fee_31"),
+                               ("meter_fee", "metering_fee_year")):
                 if field not in d:
                     continue
                 raw = str(d.get(field) or "").strip()

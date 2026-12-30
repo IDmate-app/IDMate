@@ -79,6 +79,8 @@ services:
       # Optional: weather from Open-Meteo – wind arrows on the map, outside temperature and
       # rain per trip (for the consumption model). Any non-empty value switches it on.
       - WIND_SOURCE=${WIND_SOURCE:-}
+      # How green the grid was, once a day from Energy-Charts (country code; empty: off)
+      - GRID_MIX_COUNTRY=${GRID_MIX_COUNTRY-de}
       # With the weather on, the rain radar is on too: Deutscher Wetterdienst first,
       # RainViewer where the DWD has no data. Uncomment to change it:
       #   RAIN_SOURCE=dwd               only the DWD;  RAIN_SOURCE=  rain radar off
