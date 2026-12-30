@@ -1,0 +1,60 @@
+{# Settings → Interfaces: TeslaMate (blueprints/teslamate_admin.py). Included in admin.html. #}
+{% set tm_css = "width:100%;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.35rem 0.5rem;font-size:0.82rem;color:var(--text-1)" %}
+<hr style="border:0;border-top:1px solid var(--border-soft);margin:1.6rem 0 1.2rem">
+<h3 class="h-sec2">TeslaMate</h3>
+<p style="font-size:0.8rem;color:var(--text-2);margin-bottom:0.8rem;line-height:1.45">{{ t.tm_desc }}</p>
+<div style="display:flex;gap:0.8rem;align-items:flex-end;flex-wrap:wrap">
+  <label style="flex:1 1 200px;font-size:0.78rem;color:var(--text-2)">{{ t.tm_vehicle }}
+    <select id="tmDevice" style="{{ tm_css }}"></select></label>
+  <label style="flex:2 1 220px;font-size:0.78rem;color:var(--text-2)">{{ t.tm_host }}
+    <input type="text" id="tmHost" placeholder="192.168.x.x" autocomplete="off" autocapitalize="off" style="{{ tm_css }}"></label>
+  <label style="flex:0 1 90px;font-size:0.78rem;color:var(--text-2)">{{ t.tm_port }}
+    <input type="text" inputmode="numeric" id="tmPort" autocomplete="off" style="{{ tm_css }}"></label>
+  <label style="flex:1 1 160px;font-size:0.78rem;color:var(--text-2)">{{ t.tm_user }}
+    <input type="text" id="tmUser" autocomplete="off" autocapitalize="off" style="{{ tm_css }}"></label>
+  <label style="flex:1 1 160px;font-size:0.78rem;color:var(--text-2)">{{ t.tm_pass }}
+    <input type="password" id="tmPass" autocomplete="new-password" style="{{ tm_css }}"></label>
+  <label style="flex:1 1 200px;font-size:0.78rem;color:var(--text-2)">{{ t.tm_car }}
+    <input type="text" inputmode="numeric" id="tmCar" autocomplete="off" style="{{ tm_css }}"></label>
+</div>
+<p style="font-size:0.75rem;color:var(--text-2);margin:0.4rem 0 0.6rem;line-height:1.45">{{ t.tm_hint }}</p>
+<button class="btn-sm btn-save" data-onclick="teslamateSave">{{ t.common_save }}</button>
+<span id="tmMsg" role="status" style="font-size:0.8rem;margin-left:0.5rem"></span>
+<div id="tmState" style="font-size:0.8rem;color:var(--text-2);margin-top:0.6rem"></div>
+<script nonce="{{ csp_nonce }}">
+  const TM_T = {{ {'off': t.tm_s_off, 'connecting': t.tm_s_connecting, 'waiting': t.tm_s_waiting, 'ok': t.tm_s_ok, 'auth': t.tm_s_auth, 'unreachable': t.tm_s_unreachable, 'lost': t.tm_s_lost, 'never': t.tm_never, 'none': t.tm_off, 'saved': t.tm_saved}|tojson }};
+  const tmEl = id => document.getElementById(id);
+  function tmStatus(s) {
+    const at = x => x ? new Date(x * 1000).toLocaleString() : TM_T.never;
+    tmEl('tmState').textContent = (TM_T[s.state] || '').replace('{0}', at(s.last_message)).replace('{1}', at(s.last_stored));
+  }
+  function tmShow(s) {
+    const sel = tmEl('tmDevice');
+    sel.replaceChildren(new Option(TM_T.none, ''), ...s.vehicles.map(v => new Option(v.name, v.device)));
+    sel.value = s.device;
+    tmEl('tmHost').value = s.host; tmEl('tmPort').value = s.port; tmEl('tmUser').value = s.user; tmEl('tmCar').value = s.car;
+    tmEl('tmPass').value = ''; tmEl('tmPass').placeholder = s.has_password ? TM_T.saved : '';
+    tmStatus(s);
+  }
+  async function loadTeslamate() {
+    try { const r = await fetch('/api/admin/teslamate'); if (r.ok) tmShow(await r.json()); } catch (e) { /* the tab works without it */ }
+  }
+  async function teslamateSave() {
+    const msg = tmEl('tmMsg');
+    msg.textContent = '…'; msg.style.color = 'var(--text-2)';
+    try {
+      const r = await fetch('/api/admin/teslamate', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({device: tmEl('tmDevice').value, host: tmEl('tmHost').value, port: tmEl('tmPort').value,
+          user: tmEl('tmUser').value, password: tmEl('tmPass').value, car: tmEl('tmCar').value})});
+      const s = await r.json();
+      msg.textContent = r.ok ? '✓' : '✕ ' + (s.error || '');
+      msg.style.color = r.ok ? 'var(--accent)' : 'var(--danger)';
+      if (!r.ok) return;
+      tmShow(s);
+      for (let i = 0; i < 5 && s.device; i++) {       // the connection takes a moment
+        await new Promise(ok => setTimeout(ok, 1500));
+        const n = await fetch('/api/admin/teslamate'); if (n.ok) tmStatus(await n.json());
+      }
+    } catch (e) { msg.textContent = '✕'; msg.style.color = 'var(--danger)'; }
+  }
+</script>

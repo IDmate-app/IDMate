@@ -1038,7 +1038,7 @@
       <span id="haExportMsg" style="font-size:0.8rem;margin-left:0.5rem"></span>
     </div>
 
-    {% if current_user.is_admin %}{% include "admin_tibber.html" %}{% endif %}
+    {% if current_user.is_admin %}{% include "admin_teslamate.html" %}{% include "admin_tibber.html" %}{% endif %}
 
     <!-- Read API (/api/v1, blueprints/readapi.py) -->
     <hr style="border:0;border-top:1px solid var(--border-soft);margin:1.6rem 0 1.2rem">
@@ -1847,7 +1847,7 @@
       if (name === 'users') loadUsers();
       if (name === 'database' && !document.getElementById('dbSqlite').dataset.loaded) loadDbStats();
       if (name === 'telemetry') { loadStickBattery(); loadDataVolume(); loadCarrierAll(); }
-      if (name === 'homeassistant') { loadHaExport(); loadTibber(); loadReadApi(); loadApiUsage(); }
+      if (name === 'homeassistant') { loadHaExport(); loadTeslamate(); loadTibber(); loadReadApi(); loadApiUsage(); }
       if (name === 'diagnostics') initDiagTab();
       if (name === 'gaps') initGapsTab();
     }

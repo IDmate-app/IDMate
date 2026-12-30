@@ -10,6 +10,7 @@ import threading
 from flask import Blueprint, jsonify, request
 
 import config
+import teslamate_mqtt
 from app import (_ha_export_token, _plausible_ts, _sanitize_range, _sanitize_soc, csrf, get_db, influx_write_v, log,
                  reset_device_timer, sse_publish)
 
@@ -75,6 +76,12 @@ def clean(values):
     return {k: v for k, v in out.items() if v is not None}
 
 
+def store(device, values, ts):
+    """Write one cleaned row. Returns None, or the error."""
+    writer = _influx()
+    return "no InfluxDB token" if writer is None else influx_write_v(writer, device, values, int(ts))
+
+
 @ha_link_bp.route("/api/ha/targets")
 def ha_targets():
     """The vehicles Home Assistant may feed, for the choice in the integration."""
@@ -113,8 +120,9 @@ def ha_state():
         db.close()
     if not allowed:
         return jsonify({"error": "not_released"}), 403
-    writer = _influx()
-    if writer is None:
+    if teslamate_mqtt.feeds(device):            # one source per vehicle
+        return jsonify({"ok": True, "stored": 0, "source": "teslamate"})
+    if _influx() is None:
         return jsonify({"error": "no_influx"}), 503
     stored, newest = 0, None
     for row in rows:
@@ -123,7 +131,7 @@ def ha_state():
         values = clean(row["v"])
         if not values:
             continue
-        err = influx_write_v(writer, device, values, int(row["ts"]))
+        err = store(device, values, row["ts"])
         if err is not None:
             log.warning("Home Assistant → InfluxDB write error for %s: %s", device, err)
             return jsonify({"error": "write_failed", "stored": stored}), 503

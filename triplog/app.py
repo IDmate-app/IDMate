@@ -514,12 +514,12 @@ ENCRYPTED_SETTINGS = {
     "invoice_data_info",
     # Home Assistant export read-token — a secret, stored encrypted at rest.
     "ha_export_token",
-    "tibber_token",
+    "tibber_token", "teslamate_mqtt",
 }
 
 # Never part of the general settings API (every logged-in user may read it):
 # each of them has its own admin route or none.
-SECRET_SETTINGS = {"secret_key", "ha_export_token", "tibber_token"}
+SECRET_SETTINGS = {"secret_key", "ha_export_token", "tibber_token", "teslamate_mqtt"}
 
 def _settings_fernet():
     """Fernet instance derived from the stored SECRET_KEY."""
@@ -4918,6 +4918,7 @@ def background_mqtt():
     from influxdb_client import InfluxDBClient, WritePrecision
     from influxdb_client.client.write_api import SYNCHRONOUS
     import telegram
+    import teslamate_mqtt
 
     aes_key = bytes.fromhex(config.MQTT_AES_KEY)
 
@@ -5035,6 +5036,8 @@ def background_mqtt():
                 entry["decoded"] = dict(data)
                 entry["written"] = "implausible_ts"
                 _warn_implausible_ts(msg.topic, data.get("ts"))
+            elif len(parts) >= 3 and teslamate_mqtt.feeds(parts[1]):
+                entry["decoded"], entry["written"] = dict(data), "teslamate"   # one source per vehicle
             else:
                 # Include ts in decoded for debug visibility
                 entry["decoded"] = dict(data)
@@ -7218,6 +7221,7 @@ from blueprints.compare import compare_bp  # noqa: E402
 from blueprints.exports import exports_bp  # noqa: E402
 from blueprints.power import power_bp  # noqa: E402
 from blueprints.ha_link import ha_link_bp  # noqa: E402
+from blueprints.teslamate_admin import start_teslamate, teslamate_admin_bp  # noqa: E402
 from blueprints.report import report_bp  # noqa: E402
 from blueprints.bms import bms_bp  # noqa: E402
 from blueprints.readapi import readapi_admin_bp, readapi_bp  # noqa: E402
@@ -7240,6 +7244,7 @@ app.register_blueprint(compare_bp)
 app.register_blueprint(exports_bp)
 app.register_blueprint(power_bp)
 app.register_blueprint(ha_link_bp)
+app.register_blueprint(teslamate_admin_bp)
 app.register_blueprint(report_bp)
 app.register_blueprint(readapi_bp)
 app.register_blueprint(route_bp)
@@ -7303,6 +7308,7 @@ if __name__ == "__main__":
     threading.Thread(target=_trip_rain_loop, name="trip-rain", daemon=True).start()
     threading.Thread(target=_rain_keeper_boot, name="rain-boot", daemon=True).start()
     threading.Thread(target=background_mqtt, daemon=True).start()
+    start_teslamate()
     import tibber_api
     threading.Thread(target=tibber_api.loop, args=(get_db, lambda v: v and _decrypt_setting(_settings_fernet(), v)),
                      name="tibber", daemon=True).start()
