@@ -1,0 +1,20 @@
+{# The one tab row of the analysis. `view` = the open tab. Trips, vehicle and charging are
+   panels of analysis.html; power cost and comparison are pages of their own that show this row. #}
+<style>
+  .sub-tabs{display:flex;justify-content:safe center;max-width:1200px;margin:0 auto;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .sub-tabs::-webkit-scrollbar{display:none}
+  .sub-tab{padding:0.6rem 1.2rem;font-size:0.85rem;font-family:inherit;color:var(--text-2);cursor:pointer;background:none;border:none;text-decoration:none;white-space:nowrap;flex:none}
+  .sub-tab:hover{color:var(--text-1)}
+  .sub-tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px}
+  .sub-tab.active{color:var(--accent);text-shadow:0 0 8px color-mix(in srgb,var(--accent) 70%,transparent),0 0 18px color-mix(in srgb,var(--accent) 35%,transparent)}
+  @media(max-width:520px){.sub-tab{padding:0.7rem 0.5rem;font-size:0.8rem}}
+</style>
+{% set inside = view in ('fahrten', 'fahrzeug', 'laden') %}
+<nav class="sub-tabs" aria-label="{{ t.nav_analysis }}">
+  {% for id, name in (('fahrten', t.analysis_tab_trips), ('fahrzeug', t.analysis_tab_vehicle), ('laden', t.analysis_tab_charging)) %}
+  {% if inside %}<button type="button" class="sub-tab{{ ' active' if view == id }}" data-tab="{{ id }}" data-onclick="showTab" data-args='["{{ id }}"]'>{{ name }}</button>
+  {% else %}<a class="sub-tab" href="/analysis?tab={{ id }}">{{ name }}</a>{% endif %}
+  {% endfor %}
+  {% if current_user.is_admin %}<a class="sub-tab{{ ' active' if view == 'power' }}" href="/power"{% if view == 'power' %} aria-current="page"{% endif %}>{{ t.nav_power }}</a>{% endif %}
+  <a class="sub-tab{{ ' active' if view == 'compare' }}" href="/compare"{% if view == 'compare' %} aria-current="page"{% endif %}>{{ t.nav_compare }}</a>
+</nav>

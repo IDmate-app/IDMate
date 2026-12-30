@@ -1,14 +1,15 @@
 {% extends "_base.html" %}
 {# Electricity at home (blueprints/power.py, power_stats.py); drawn by static/power.js. #}
 {% block doc_title %}IDmate — {{ t.pw_title }}{% endblock %}
-{% block page_title %}{{ t.pw_title }}{% endblock %}
+{% block page_title %}{{ t.nav_analysis }}{% endblock %}
 {% block hdr_vehicle %}{% endblock %}
 {% block extra_style %}
 <style nonce="{{ csp_nonce }}">
   :root{--s1:#3987e5;--s2:#d95926}
   html[data-theme="light"]{--s1:#2a78d6;--s2:#d9541e}
   [hidden]{display:none!important}
-  .content{max-width:1200px;margin:0 auto;padding:0.8rem}
+  .content{max-width:1200px;margin-left:auto;margin-right:auto;padding:0 0.8rem 0.8rem}
+  .sub-tabs{margin-bottom:0.6rem}
   .pw-bar{display:flex;flex-wrap:wrap;gap:0.6rem 1rem;align-items:center;margin-bottom:1rem;color:var(--text-2);font-size:0.8rem}
   .pw-bar select,.pw-bar input{background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text-1);padding:0.4rem 0.5rem;font-size:0.9rem;min-height:38px}
   .pw-bar input{width:5.2rem;text-align:right}
@@ -58,6 +59,7 @@
 {% endblock %}
 {% block content %}
 <div class="content">
+  {% with view = 'power' %}{% include '_analysis_tabs.html' %}{% endwith %}
   {% if not cars %}
   <p class="txt-hint">{{ t.pw_no_charges }}</p>
   {% else %}

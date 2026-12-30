@@ -1,12 +1,12 @@
 {% extends "_base.html" %}
 {# Every download on one page (blueprints/exports.py). The addresses come from its CATALOG. #}
 {% block doc_title %}IDmate — {{ t.exp_title }}{% endblock %}
-{% block page_title %}{{ t.exp_title }}{% endblock %}
+{% block page_title %}{{ t.nav_admin }}{% endblock %}
 {% block hdr_vehicle %}{% endblock %}
 {% block extra_style %}
 <style nonce="{{ csp_nonce }}">
   [hidden]{display:none!important}
-  .content{max-width:1200px;margin-left:auto;margin-right:auto;padding:0.8rem}
+  .content{padding:0.8rem}
   .ex-intro{color:var(--text-2);font-size:0.85rem;line-height:1.5;max-width:70ch;margin-bottom:1rem}
   .ex-bar{display:flex;flex-wrap:wrap;gap:0.8rem 1.4rem;align-items:flex-end;background:var(--bg-card);border:1px solid var(--border-soft);border-radius:10px;padding:0.9rem 1rem;margin-bottom:1.4rem}
   .ex-bar label,.ex-lab{font-size:0.75rem;color:var(--text-2);display:block;margin-bottom:0.25rem}
@@ -36,7 +36,9 @@
 </style>
 {% endblock %}
 {% block content %}
-<div class="content">
+<div class="content adm">
+  {% with here = 'exports' %}{% include '_admin_nav.html' %}{% endwith %}
+  <div>
   <p class="ex-intro">{{ t.exp_intro }}</p>
   <div class="ex-bar">
     <div><label for="exCar">{{ t.exp_vehicle }}</label>
@@ -60,8 +62,7 @@
       <div class="ex-card ex-wide">
         <h3>{{ t.exp_models_zip }}<span class="ex-fmt">ZIP</span></h3>
         <p>{{ t.exp_models_zip_d }}</p>
-        <div class="ex-act"><button type="button" class="btn" id="exModels">{{ t.exp_download }}</button>
-          {% if cars|length > 1 %}<a class="btn btn-outline" href="/compare">{{ t.cmp_title }}</a>{% endif %}</div>
+        <div class="ex-act"><button type="button" class="btn" id="exModels">{{ t.exp_download }}</button></div>
       </div>
       {% endif %}
       {% for id, group, fmt, url, need, pack in catalog if group == g and (id != 'journey_gpx' or journeys) %}
@@ -91,6 +92,7 @@
     <button type="button" class="btn" id="exZip">{{ t.exp_zip }}</button>
     <span class="ex-state" id="exState" role="status"></span>
   </div>
+</div>
 </div>
 {% endblock %}
 {% block scripts %}

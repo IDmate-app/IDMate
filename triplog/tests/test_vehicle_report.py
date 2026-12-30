@@ -65,7 +65,7 @@ def test_report_endpoint(app_module, client):
 
 def test_analysis_page_has_vehicle_tab(client):
     html = client.get("/analysis").get_data(as_text=True)
-    assert 'id="tab-fahrzeug"' in html and "loadVehicleReport" in html
+    assert 'id="tab-bericht"' in html and "loadVehicleReport" in html
 
 
 def test_monthly_consumption_and_temperature_fit():

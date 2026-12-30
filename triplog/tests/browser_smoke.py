@@ -130,12 +130,9 @@ def main():
             # ── Interactions ──
             current["where"] = "interact:/admin tabs"
             page.goto(BASE + "/admin", wait_until="load")
-            # A fresh database has no legacy route rules. Wait for the
-            # asynchronous rules lookup to hide exactly this tab.
-            legacy = page.locator("#tabbtn-routes")
-            legacy.wait_for(state="attached")
-            legacy.wait_for(state="hidden")
-            tabs = page.locator('[role="tab"]:not(#tabbtn-routes)')
+            # A fresh database has no legacy route rules, so no entry for them.
+            assert page.locator("#tabbtn-routes").count() == 0
+            tabs = page.locator('[role="tab"]')
             for i in range(tabs.count()):
                 tabs.nth(i).click(); page.wait_for_timeout(150)
 

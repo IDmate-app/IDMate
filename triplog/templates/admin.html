@@ -62,19 +62,11 @@
   .dg-form{display:flex;flex-wrap:wrap;gap:0.5rem 1.2rem;align-items:center;font-size:0.8rem;color:var(--text-2);margin-bottom:0.4rem}
   .dg-form input[type=date],.dg-form select{background:var(--bg);border:1px solid var(--border);border-radius:4px;color:var(--text-1);padding:0.2rem 0.35rem;font-size:0.8rem}
   .dg-log{max-height:360px;overflow:auto;background:var(--bg);border:1px solid var(--border-soft);border-radius:6px;padding:0.5rem;font-size:0.72rem;line-height:1.4;color:var(--text-2);white-space:pre-wrap;word-break:break-word}
-    .content{max-width:900px;margin:0 auto;padding:0.8rem}
+    .content{padding:0.8rem}
 
-    /* Tabs */
-    /* safe center: centers when all tabs fit, falls back to left-aligned on
-       overflow — otherwise the first tab gets clipped and is not
-       scrollable (classic flex+overflow-x bug). */
-    .tabs{display:flex;justify-content:safe center;gap:0;margin-bottom:1rem;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
-    .tabs::-webkit-scrollbar{display:none}
-    .tab{padding:0.5rem 0.7rem;cursor:pointer;color:var(--text-2);font-size:0.8rem;transition:all .2s;white-space:nowrap;flex-shrink:0}
-    .tab:hover{color:var(--text-1)}
-    .tab.active{color:var(--accent);text-shadow:0 0 8px color-mix(in srgb,var(--accent) 70%,transparent),0 0 18px color-mix(in srgb,var(--accent) 35%,transparent)}
-    .tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:4px;color:var(--text-1)}
-    .tab-content{display:none}
+    .tab-content{display:none;min-width:0}
+    .sub-tabs{overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+    .sub-tab{white-space:nowrap;flex:none}
     .tab-content.active{display:block}
 
     /* List items */
@@ -261,27 +253,8 @@
 {% endblock %}
 
 {% block content %}
-  <div class="content">
-  <!-- Tabs -->
-  <div class="tabs" role="tablist" aria-label="{{ t.nav_admin }}">
-    <div class="tab active" role="tab" id="tabbtn-tripbook" data-tab="tripbook" aria-controls="tab-tripbook" aria-selected="true" tabindex="0" data-onclick="switchTab" data-args='["tripbook"]' data-onkeydown="tabKey">{{ t.admin_tab_tripbook }}</div>
-    <div class="tab" role="tab" id="tabbtn-geofencing" data-tab="geofencing" aria-controls="tab-geofencing" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["geofencing"]' data-onkeydown="tabKey">{{ t.admin_tab_geofencing }}</div>
-    {# FIXES 15.3 — role-aware: all config/system tabs for admins only. Non-
-       admins see only Tripbook (own tags) + Geofencing (shared master data). #}
-    {% if current_user.is_authenticated and current_user.is_admin %}
-    <div class="tab" role="tab" id="tabbtn-routes" data-tab="routes" aria-controls="tab-routes" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["routes"]' data-onkeydown="tabKey">{{ t.admin_tab_routes }}</div>
-    <div class="tab" role="tab" id="tabbtn-vehicles" data-tab="vehicles" aria-controls="tab-vehicles" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["vehicles"]' data-onkeydown="tabKey">{{ t.admin_tab_vehicles }}</div>
-    <div class="tab" role="tab" id="tabbtn-users" data-tab="users" aria-controls="tab-users" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["users"]' data-onkeydown="tabKey">{{ t.admin_tab_users }}</div>
-    <div class="tab" role="tab" id="tabbtn-import" data-tab="import" aria-controls="tab-import" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["import"]' data-onkeydown="tabKey">{{ t.admin_tab_import }}</div>
-    <div class="tab" role="tab" id="tabbtn-charges" data-tab="charges" aria-controls="tab-charges" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["charges"]' data-onkeydown="tabKey">{{ t.admin_tab_charges }}</div>
-    <div class="tab" role="tab" id="tabbtn-settings" data-tab="settings" aria-controls="tab-settings" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["settings"]' data-onkeydown="tabKey">{{ t.admin_tab_settings }}</div>
-    <div class="tab" role="tab" id="tabbtn-gaps" data-tab="gaps" aria-controls="tab-gaps" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["gaps"]' data-onkeydown="tabKey">{{ t.admin_tab_gaps }}</div>
-    <div class="tab" role="tab" id="tabbtn-telemetry" data-tab="telemetry" aria-controls="tab-telemetry" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["telemetry"]' data-onkeydown="tabKey">{{ t.admin_tab_telemetry }}</div>
-    <div class="tab" role="tab" id="tabbtn-homeassistant" data-tab="homeassistant" aria-controls="tab-homeassistant" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["homeassistant"]' data-onkeydown="tabKey">{{ t.admin_tab_homeassistant }}</div>
-    <div class="tab" role="tab" id="tabbtn-database" data-tab="database" aria-controls="tab-database" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["database"]' data-onkeydown="tabKey">{{ t.admin_tab_database }}</div>
-    <div class="tab" role="tab" id="tabbtn-diagnostics" data-tab="diagnostics" aria-controls="tab-diagnostics" aria-selected="false" tabindex="-1" data-onclick="switchTab" data-args='["diagnostics"]' data-onkeydown="tabKey">{{ t.admin_tab_diagnostics }}</div>
-    {% endif %}
-  </div>
+  <div class="content adm">
+  {% with here = 'admin' %}{% include '_admin_nav.html' %}{% endwith %}
 
   {# FIXES 15.3 — admin-only content blocks (import/settings/charging) #}
   {% if current_user.is_authenticated and current_user.is_admin %}
@@ -848,6 +821,16 @@
       <button class="btn-sm btn-save" data-onclick="saveDefaultVehicle">{{ t.admin_save_as_default }}</button>
       <span id="defaultVehMsg" style="font-size:0.8rem"></span>
     </div>
+
+    <!-- Consumption model per vehicle (blueprints/bms.py model_view) -->
+    <hr style="border:0;border-top:1px solid var(--border-soft);margin:1.6rem 0 1.2rem">
+    <h3 class="h-sec2">{{ t.mdl_title }}</h3>
+    <p style="font-size:0.8rem;color:var(--text-2);margin-bottom:0.6rem;line-height:1.45">{{ t.mdl_desc }}</p>
+    <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.6rem">
+      <select id="mdlVehicle" data-onchange="loadModelView" style="background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.3rem 0.4rem;color:var(--text-1);font-size:0.82rem"></select>
+      <a id="mdlExport" class="btn-sm" href="/exports#models">{{ t.exp_link }}</a>
+    </div>
+    <div id="mdlBody" class="mdl"></div>
   </div>
 
   <!-- Benutzer -->
@@ -1080,17 +1063,6 @@
         <p style="font-size:0.75rem;color:var(--text-2);line-height:1.4">{{ t.read_api_once }}</p>
       </div>
     </div>
-
-    <!-- Consumption model per vehicle (blueprints/bms.py model_view) -->
-    <hr style="border:0;border-top:1px solid var(--border-soft);margin:1.6rem 0 1.2rem">
-    <h3 class="h-sec2">{{ t.mdl_title }}</h3>
-    <p style="font-size:0.8rem;color:var(--text-2);margin-bottom:0.6rem;line-height:1.45">{{ t.mdl_desc }}</p>
-    <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.6rem">
-      <select id="mdlVehicle" data-onchange="loadModelView" style="background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.3rem 0.4rem;color:var(--text-1);font-size:0.82rem"></select>
-      <a id="mdlExport" class="btn-sm" href="/exports#models">{{ t.exp_link }}</a>
-      <a class="btn-sm" href="/compare">{{ t.nav_compare }}</a>
-    </div>
-    <div id="mdlBody" class="mdl"></div>
 
     <!-- Outside services: requests per day and month (api_usage.py) -->
     <hr style="border:0;border-top:1px solid var(--border-soft);margin:1.6rem 0 1.2rem">
@@ -1823,7 +1795,7 @@
     function tabKey(...args){
       // delegated: the tab's data-args (for the click) come first, the event last
       const e = args[args.length - 1];
-      const tabs = [...document.querySelectorAll('.tabs > .tab')];
+      const tabs = [...document.querySelectorAll('.tabs > [role=tab]')];
       const i = tabs.indexOf(this);      // delegated: `this` is the tab, currentTarget the document
       if (i < 0) return;
       let j = null;
@@ -1856,25 +1828,26 @@
       if (name === 'locations') { name = 'geofencing'; setTimeout(() => switchSubTab('geo-trips'), 50); }
       if (name === 'chargelocations') { name = 'geofencing'; setTimeout(() => switchSubTab('geo-charges'), 50); }
 
-      document.querySelectorAll('.tabs > .tab').forEach(t => {
+      document.querySelectorAll('.tabs > [role=tab]').forEach(t => {
         // Compare by data-tab instead of by index — the old TAB_NAMES index
         // logic did not know 'gaps' and shifted the highlight assignment.
         const isActive = t.dataset.tab === name;
         t.classList.toggle('active', isActive);
         t.setAttribute('aria-selected', isActive ? 'true' : 'false');
         t.tabIndex = isActive ? 0 : -1;
-        if (isActive) t.scrollIntoView({behavior:'smooth', inline:'center', block:'nearest'});
       });
       document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
       document.getElementById('tab-' + name).classList.add('active');
+      document.getElementById('admPick').value = name;
+      if (!location.search) history.replaceState(null, '', '#' + name);
       if (name === 'geofencing' && locMap) setTimeout(() => locMap.invalidateSize(), 100);
       if (name === 'geofencing' && clMap) setTimeout(() => clMap.invalidateSize(), 100);
       if (name === 'settings') setTimeout(() => { initMapPreview(); updateMapPreview(document.getElementById('setMapStyle').value); previewMap.invalidateSize(); }, 100);
-      if (name === 'vehicles') loadVehicles();
+      if (name === 'vehicles') { loadVehicles(); loadModelVehicles(); }
       if (name === 'users') loadUsers();
       if (name === 'database' && !document.getElementById('dbSqlite').dataset.loaded) loadDbStats();
       if (name === 'telemetry') { loadStickBattery(); loadDataVolume(); loadCarrierAll(); }
-      if (name === 'homeassistant') { loadHaExport(); loadTibber(); loadReadApi(); loadModelVehicles(); loadApiUsage(); }
+      if (name === 'homeassistant') { loadHaExport(); loadTibber(); loadReadApi(); loadApiUsage(); }
       if (name === 'diagnostics') initDiagTab();
       if (name === 'gaps') initGapsTab();
     }
@@ -7504,7 +7477,11 @@
         btn.disabled = false;
       }
     }
-    // /admin#diagnostics opens that tab (link from the export page)
-    if (/^#[a-z]+$/.test(location.hash) && document.getElementById('tabbtn-' + location.hash.slice(1))) switchTab(location.hash.slice(1));
+    // /admin#diagnostics opens that part (links from the export page)
+    function tabFromHash() {
+      if (/^#[a-z]+$/.test(location.hash) && document.getElementById('tabbtn-' + location.hash.slice(1))) switchTab(location.hash.slice(1));
+    }
+    window.addEventListener('hashchange', tabFromHash);
+    tabFromHash();
   </script>
 {% endblock %}

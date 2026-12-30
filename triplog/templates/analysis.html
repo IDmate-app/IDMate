@@ -20,14 +20,7 @@
     .toolbar .quick-btn:hover,.toolbar .quick-btn.active{color:var(--text-1);border-color:var(--accent)}
 
     .page-header{position:sticky;top:0;z-index:1000;background:var(--bg);overflow-x:clip}
-    .sub-tabs{overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none}
-    .sub-tabs::-webkit-scrollbar{display:none}
-
-    /* Sub-tabs */
-    .sub-tabs{display:flex;justify-content:center;gap:0;max-width:1200px;margin:0 auto}
-    .sub-tab{padding:0.6rem 1.2rem;font-size:0.85rem;color:var(--text-2);cursor:pointer;background:none;border:none}
-    .sub-tab:hover{color:var(--text-1)}
-    .sub-tab.active{color:var(--accent);text-shadow:0 0 8px color-mix(in srgb,var(--accent) 70%,transparent),0 0 18px color-mix(in srgb,var(--accent) 35%,transparent)}
+    .an-h{font-size:1rem;font-weight:600;color:var(--text-1);padding:1.4rem 1rem 0;margin:0}
     .tab-panel{display:none;max-width:1200px;margin:0 auto;overflow-x:hidden}
     .tab-panel.active{display:block}
 
@@ -213,19 +206,11 @@
 {% block content %}
 <div class="content">
 
+  {% with view = 'fahrten' %}{% include '_analysis_tabs.html' %}{% endwith %}
   <div class="toolbar">
     {% include "_daterange.html" %}
   </div>
 
-  <div class="sub-tabs">
-    <button class="sub-tab active" data-onclick="showTab" data-args='["fahrten"]'>{{ t.analysis_tab_trips }}</button>
-    <button class="sub-tab" data-onclick="showTab" data-args='["zwecke"]'>{{ t.analysis_tab_purposes }}</button>
-    <button class="sub-tab" data-onclick="showTab" data-args='["batterie"]'>{{ t.analysis_tab_battery }}</button>
-    <button class="sub-tab" data-onclick="showTab" data-args='["effizienz"]'>{{ t.analysis_tab_efficiency }}</button>
-    <button class="sub-tab" data-onclick="showTab" data-args='["laden"]'>{{ t.analysis_tab_charging }}</button>
-    <button class="sub-tab" data-onclick="showTab" data-args='["karte"]'>{{ t.analysis_tab_map }}</button>
-    <button class="sub-tab" data-onclick="showTab" data-args='["fahrzeug"]'>{{ t.analysis_tab_vehicle }}</button>
-  </div>
   </div><!-- /page-header -->
 
   <!-- Tab: Trips -->
@@ -238,31 +223,14 @@
 
   <!-- Tab: Purposes -->
   <div class="tab-panel" id="tab-zwecke">
+    <h2 class="an-h">{{ t.analysis_tab_purposes }}</h2>
     <div class="summary" id="purposeSummary"></div>
     <div class="charts" id="chartsPurpose"></div>
   </div>
 
-  <!-- Tab: Battery -->
-  <div class="tab-panel" id="tab-batterie">
-    <div class="charts" id="chartsBattery"></div>
-  </div>
-
-  <!-- Tab: Efficiency -->
-  <div class="tab-panel" id="tab-effizienz">
-    <div class="summary" id="effSummary"></div>
-    <div class="charts" id="chartsEfficiency"></div>
-  </div>
-
-  <!-- Tab: Charging -->
-  <div class="tab-panel" id="tab-laden">
-    <div class="summary" id="chargeSummary"></div>
-    <div class="charts" id="chartsChargeCycles"></div>
-    <div class="charts" id="chartsCharge"></div>
-    <div class="charts" id="chartsChargeProfile"></div>
-  </div>
-
   <!-- Tab: World Map -->
   <div class="tab-panel" id="tab-karte">
+    <h2 class="an-h">{{ t.analysis_tab_map }}</h2>
     <div id="scratchMapWrap" style="position:relative;padding:1rem">
       <div id="scratchMap" style="height:520px;border-radius:8px;border:1px solid var(--border-soft);background:var(--bg)"></div>
       <div id="scratchStats" style="margin-top:0.6rem;font-size:0.82rem;color:var(--text-2);text-align:center"></div>
@@ -276,13 +244,35 @@
     </div>
   </div>
 
+  <!-- Tab: Battery -->
+  <div class="tab-panel" id="tab-batterie">
+    <h2 class="an-h">{{ t.analysis_tab_battery }}</h2>
+    <div class="charts" id="chartsBattery"></div>
+  </div>
+
+  <!-- Tab: Efficiency -->
+  <div class="tab-panel" id="tab-effizienz">
+    <h2 class="an-h">{{ t.analysis_tab_efficiency }}</h2>
+    <div class="summary" id="effSummary"></div>
+    <div class="charts" id="chartsEfficiency"></div>
+  </div>
+
   <!-- Tab: Vehicle report (blueprints/report.py), whole history, not the date range -->
-  <div class="tab-panel" id="tab-fahrzeug">
+  <div class="tab-panel" id="tab-bericht">
+    <h2 class="an-h">{{ t.exp_certificate }}</h2>
     <div class="vr-bar">
       <span class="txt-hint">{{ t.vr_intro }}</span>
       <button class="btn-sm" id="vrPdf" data-onclick="vrPdf" data-pdf-busy="{{ t.print_pdf_busy }}" data-pdf-share="{{ t.print_pdf_share }}" data-pdf-error="{{ t.print_pdf_error }}">{{ t.vr_pdf }}</button>
     </div>
     <div id="vrCert" class="vr-cert"><div class="vr-loading">{{ t.vr_loading }}</div></div>
+  </div>
+
+  <!-- Tab: Charging -->
+  <div class="tab-panel" id="tab-laden">
+    <div class="summary" id="chargeSummary"></div>
+    <div class="charts" id="chartsChargeCycles"></div>
+    <div class="charts" id="chartsCharge"></div>
+    <div class="charts" id="chartsChargeProfile"></div>
   </div>
 
 {% include "_map_scripts.html" %}
@@ -298,17 +288,21 @@
   // and then calls this hook instead of reloading, so Analysis re-fetches via AJAX.
   window.onDateRangeApply = function(){ loadAnalysis(); reloadHeatmap(); };
 
+    // One tab shows one or more panels below each other. The name of a single
+    // panel (old links) opens its tab and scrolls there.
+    const TAB_PANELS = { fahrten: ['fahrten', 'zwecke', 'karte'], fahrzeug: ['batterie', 'effizienz', 'bericht'], laden: ['laden'] };
     function showTab(name) {
-      document.querySelectorAll('.sub-tab').forEach(t => t.classList.remove('active'));
-      document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-      const btn = document.querySelector(`.sub-tab[onclick*="'${name}'"]`);
-      if (btn) btn.classList.add('active');
-      document.getElementById('tab-' + name).classList.add('active');
-      // C2: Lazy rendering for data tabs
-      renderTab(name);
-      if (name === 'fahrzeug') loadVehicleReport();
-      // Leaflet map tabs: invalidateSize is applied later in the showTab hook
-      // (line ~1495) after loadScratchMap/loadHeatMap with a double RAF.
+      const tab = Object.keys(TAB_PANELS).find(k => k === name || TAB_PANELS[k].includes(name));
+      if (!tab) return;
+      document.querySelectorAll('.sub-tab[data-tab]').forEach(b => {
+        b.classList.toggle('active', b.dataset.tab === tab);
+        b.setAttribute('aria-current', b.dataset.tab === tab ? 'page' : 'false');
+      });
+      document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', TAB_PANELS[tab].includes(p.id.slice(4))));
+      TAB_PANELS[tab].forEach(renderTab);          // only what is not drawn yet
+      if (tab === 'fahrzeug') loadVehicleReport();
+      history.replaceState(null, '', '/analysis?tab=' + tab);
+      if (name !== tab) setTimeout(() => document.getElementById('tab-' + name).scrollIntoView({block: 'start'}), 400);
     }
 
     const chartInstances = {};
@@ -663,10 +657,9 @@
         _cachedBatKwh = analysisData.bat_kwh || null;
         _cachedReal = analysisData.real || null;
 
-        // Only render active tab immediately, rest lazy (C2)
-        const activeTab = document.querySelector('.tab-panel.active')?.id?.replace('tab-', '') || 'fahrten';
+        // Only the panels on show, the rest when their tab is opened (C2)
         _tabDirty = { fahrten: true, zwecke: true, batterie: true, effizienz: true, laden: true };
-        await renderTab(activeTab);
+        await Promise.all([...document.querySelectorAll('.tab-panel.active')].map(p => renderTab(p.id.slice(4))));
       } catch (e) {
         console.error('loadAnalysis error:', e);
         document.getElementById('tripsSummary').innerHTML = '';
@@ -2444,11 +2437,9 @@
     setTimeout(() => heatMapInstance.invalidateSize(), 100);
   }
 
-  // Map hook: showTab already calls renderTab(), here only map init
-  const _origShowTab2 = window.showTab;
-  window.showTab = function(name) {
-    _origShowTab2(name);
-    if (name === 'karte') {
+  // The maps load when they scroll into view, not with the trips above them.
+  new IntersectionObserver(seen => {
+    if (!seen.some(e => e.isIntersecting)) return;
       Promise.all([loadScratchMap(), loadHeatMap()]).then(() => {
         // Multiple invalidateSize calls at staggered delays - a single RAF/100ms
         // was not enough on a slower tab switch. Plus a fitBounds re-apply so the
@@ -2466,10 +2457,9 @@
         };
         [50, 250, 600, 1500].forEach(d => setTimeout(reflow, d));
       });
-    }
-  };
-  // /analysis?tab=fahrzeug opens that tab (link from the export page)
-  { const tab = new URLSearchParams(location.search).get('tab'); if (tab && /^[a-z]+$/.test(tab) && document.getElementById('tab-' + tab)) showTab(tab); }
+  }, {rootMargin: '300px'}).observe(document.getElementById('tab-karte'));
+  // /analysis?tab=fahrzeug opens that tab (an old panel name too)
+  { const tab = new URLSearchParams(location.search).get('tab'); if (tab) showTab(tab); }
   </script>
 </div>
 {% endblock %}

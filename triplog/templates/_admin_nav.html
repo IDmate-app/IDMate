@@ -1,0 +1,56 @@
+{# The menu of the administration, sorted by subject: a list beside the content, on the phone one
+   select. `here` = the page it is shown on ('admin' or 'exports'); `has_routes`: old route rules exist. #}
+{% set adm = current_user.is_authenticated and current_user.is_admin %}
+{% set menu = [
+  (t.admin_nav_book, [('tripbook', t.admin_tab_tripbook, True), ('geofencing', t.admin_tab_geofencing, True),
+    ('routes', t.admin_tab_routes, adm and has_routes), ('gaps', t.admin_tab_gaps, adm), ('charges', t.admin_tab_charges, adm)]),
+  (t.admin_nav_cars, [('vehicles', t.admin_tab_vehicles, adm), ('telemetry', t.admin_tab_telemetry, adm)]),
+  (t.admin_nav_data, [('exports', t.nav_exports, True), ('import', t.admin_tab_import, adm)]),
+  (t.admin_nav_system, [('settings', t.admin_tab_settings, adm), ('users', t.admin_tab_users, adm), ('homeassistant', t.admin_tab_homeassistant, adm),
+    ('database', t.admin_tab_database, adm), ('diagnostics', t.admin_tab_diagnostics, adm)]),
+] %}
+<style>
+  .adm{max-width:1200px;margin-left:auto;margin-right:auto}
+  .adm-pick{display:none}
+  .tabs h2{font-size:0.7rem;font-weight:600;color:var(--text-3);margin:1rem 0 0.2rem;padding:0 0.7rem}
+  .tabs h2:first-child{margin-top:0}
+  .tab{display:block;padding:0.42rem 0.7rem;cursor:pointer;color:var(--text-2);font-size:0.85rem;border-radius:6px;text-decoration:none}
+  .tab:hover{color:var(--text-1);background:var(--bg-hover)}
+  .tab.active{color:var(--accent);background:var(--bg-card)}
+  .tab:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;color:var(--text-1)}
+  @media(min-width:900px){
+    .adm{display:grid;grid-template-columns:180px minmax(0,1fr);column-gap:1.6rem;align-items:start}
+    .adm > *{grid-column:2}
+    .adm > .adm-nav{grid-column:1;grid-row:1 / span 60;position:sticky;top:110px;max-height:calc(100vh - 120px);overflow-y:auto}
+  }
+  @media(max-width:899px){
+    .adm-nav{margin-bottom:1rem}
+    .tabs{display:none}
+    .adm-pick{display:block;width:100%;min-height:44px;background:var(--bg-card);border:1px solid var(--border);border-radius:8px;color:var(--text-1);font-size:1rem;padding:0.5rem 0.7rem}
+  }
+</style>
+<div class="adm-nav">
+  <select class="adm-pick" id="admPick" aria-label="{{ t.nav_admin }}">
+    {% for group, items in menu %}{% if items | selectattr(2) | list %}
+    <optgroup label="{{ group }}">{% for id, name, on in items if on %}<option value="{{ id }}"{{ ' selected' if id == here or (here == 'admin' and id == 'tripbook') }}>{{ name }}</option>{% endfor %}</optgroup>
+    {% endif %}{% endfor %}
+  </select>
+  <div class="tabs"{% if here == 'admin' %} role="tablist" aria-orientation="vertical"{% endif %} aria-label="{{ t.nav_admin }}">
+    {% for group, items in menu %}{% if items | selectattr(2) | list %}
+    <h2{% if here == 'admin' %} role="presentation"{% endif %}>{{ group }}</h2>
+    {% for id, name, on in items if on %}
+    {% if id == 'exports' or here != 'admin' %}
+    <a class="tab{{ ' active' if id == here }}" href="{{ '/exports' if id == 'exports' else '/admin#' ~ id }}"{% if id == here %} aria-current="page"{% endif %}>{{ name }}</a>
+    {% else %}
+    <div class="tab{{ ' active' if id == 'tripbook' }}" role="tab" id="tabbtn-{{ id }}" data-tab="{{ id }}" aria-controls="tab-{{ id }}" aria-selected="{{ 'true' if id == 'tripbook' else 'false' }}" tabindex="{{ 0 if id == 'tripbook' else -1 }}" data-onclick="switchTab" data-args='["{{ id }}"]' data-onkeydown="tabKey">{{ name }}</div>
+    {% endif %}
+    {% endfor %}{% endif %}{% endfor %}
+  </div>
+</div>
+<script nonce="{{ csp_nonce }}">
+document.getElementById('admPick').addEventListener('change', function () {
+  if (this.value === 'exports') location.href = '/exports';
+  else if (window.switchTab) switchTab(this.value);
+  else location.href = '/admin#' + this.value;
+});
+</script>

@@ -87,7 +87,7 @@
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="19" r="2"/><path d="M18 9.5c0 2.6-3 5.5-3 5.5s-3-2.9-3-5.5a3 3 0 0 1 6 0z"/><circle cx="15" cy="9.5" r="0.9" fill="currentColor" stroke="none"/><path d="M8 19h5.5a3 3 0 0 0 0-6H11"/></svg>
     {{ t.nav_route }}
   </a>
-  <a href="/analysis" class="{% if _p.startswith('/analysis') %}active{% endif %}" aria-label="{{ t.nav_analysis }}">
+  <a href="/analysis" class="{% if _p.startswith('/analysis') or _p in ('/power', '/compare') %}active{% endif %}" aria-label="{{ t.nav_analysis }}">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V3M3 21h18M7 17V11M12 17V6M17 17V13"/></svg>
     {{ t.nav_analysis }}
   </a>

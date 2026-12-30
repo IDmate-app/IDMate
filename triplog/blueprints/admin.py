@@ -49,6 +49,7 @@ def admin_page():
     session_start = int(start_row['value']) if start_row else 1
     bu_row = db.execute("SELECT value FROM settings WHERE key = 'charge_billed_until'").fetchone()
     billed_until = bu_row['value'] if bu_row and bu_row['value'] else ''
+    has_routes = db.execute("SELECT 1 FROM route_rules LIMIT 1").fetchone() is not None
     db.close()
     # Telemetry coverage map: own range, default the last 30 days.
     today = datetime.now(detector.LOCAL_TZ).date()
@@ -58,6 +59,7 @@ def admin_page():
                            prefill_lat=prefill_lat,
                            prefill_lon=prefill_lon,
                            prefill_tab=prefill_tab,
+                           has_routes=has_routes,
                            prefill_name=prefill_name,
                            vehicles=vehicles,
                            tariffs=tariffs,

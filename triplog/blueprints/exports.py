@@ -41,7 +41,7 @@ CATALOG = (
     ("learn", "models", "JSON", "/api/bms-learn/export?vehicle={id}", (), True),
 )
 # Pages that make a document of their own: only linked. (id, group, address, admins only)
-PAGES = (("statement", "charges", "/charges/print", False), ("certificate", "models", "/analysis?tab=fahrzeug", False),
+PAGES = (("statement", "charges", "/charges/print", False), ("certificate", "models", "/analysis?tab=bericht", False),
          ("diagnostics", "service", "/admin#diagnostics", True))
 MODEL_SET = ("model_data", "training", "learn")
 KEEP_S = 30 * 60
@@ -68,10 +68,11 @@ def exports_page():
         av = vehicle_pick.requested(db)
         journeys = [dict(r) for r in db.execute(
             "SELECT id, title, date_from, device FROM journeys ORDER BY date_from DESC").fetchall()]
+        has_routes = db.execute("SELECT 1 FROM route_rules LIMIT 1").fetchone() is not None
     finally:
         db.close()
     seen = {c["device"] for c in cars}
-    return render_template("exports.html", cars=cars, active_id=av["id"] if av else None, catalog=CATALOG, pages=PAGES,
+    return render_template("exports.html", cars=cars, has_routes=has_routes, active_id=av["id"] if av else None, catalog=CATALOG, pages=PAGES,
                            journeys=[j for j in journeys if j["device"] in seen], month=_last_month(),
                            date_from=request.args.get("from", ""), date_to=request.args.get("to", ""), gpx_days=GPX_MAX_DAYS)
 

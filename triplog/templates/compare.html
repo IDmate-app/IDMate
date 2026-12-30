@@ -1,14 +1,15 @@
 {% extends "_base.html" %}
 {# Two vehicles side by side (blueprints/compare.py, vehicle_compare.py); drawn by static/compare.js. #}
 {% block doc_title %}IDmate — {{ t.cmp_title }}{% endblock %}
-{% block page_title %}{{ t.cmp_title }}{% endblock %}
+{% block page_title %}{{ t.nav_analysis }}{% endblock %}
 {% block hdr_vehicle %}{% endblock %}
 {% block extra_style %}
 <style nonce="{{ csp_nonce }}">
   :root{--car-a:#3987e5;--car-b:#d95926}
   html[data-theme="light"]{--car-a:#2a78d6;--car-b:#d9541e}
   [hidden]{display:none!important}
-  .content{max-width:1200px;margin:0 auto;padding:0.8rem}
+  .content{max-width:1200px;margin-left:auto;margin-right:auto;padding:0 0.8rem 0.8rem}
+  .sub-tabs{margin-bottom:0.6rem}
   .cp-bar{display:flex;flex-wrap:wrap;gap:0.6rem 0.8rem;align-items:center;margin-bottom:1rem;color:var(--text-2);font-size:0.85rem}
   .cp-bar select{background:var(--bg-card);border:1px solid var(--border);border-radius:6px;color:var(--text-1);padding:0.4rem 0.5rem;font-size:0.9rem;min-height:38px;max-width:44vw}
   .cp-pick{display:flex;align-items:center;gap:0.45rem}
@@ -65,11 +66,11 @@
   details.cp-card summary{cursor:pointer;font-size:0.85rem;font-weight:600}
   details.cp-card[open] summary{margin-bottom:0.7rem}
   #cpBody.wait{opacity:0.45}
-  .cp-foot{margin:1rem 0 0.4rem}
 </style>
 {% endblock %}
 {% block content %}
 <div class="content">
+  {% with view = 'compare' %}{% include '_analysis_tabs.html' %}{% endwith %}
   {% if cars|length < 2 %}
   <p class="txt-hint">{{ t.cmp_few }}</p>
   {% else %}
@@ -98,7 +99,6 @@
     <h2 class="cp-sec" style="margin-top:1.4rem">{{ t.cmp_check }}</h2>
     <div class="cp-two" id="cpCheck"></div>
     <details class="cp-card"><summary>{{ t.cmp_table }}</summary><div class="cp-scroll"><table class="cp-tbl" id="cpTable"></table></div></details>
-    <p class="cp-foot"><a class="btn btn-outline" href="/exports#models">{{ t.cmp_export }}</a></p>
   </div>
   {% endif %}
 </div>

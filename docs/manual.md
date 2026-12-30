@@ -73,17 +73,15 @@ A table shows flat rate, actual cost and an estimate for every month of the year
 
 ![Analysis](screenshots/Analysis%20Overview.png)
 
-All tabs use the date range at the top.
+Five tabs. Trips, vehicle and charging use the date range at the top.
 
 | Tab | Shows |
 |---|---|
-| Trips | distance, time, consumption per month, heatmap |
-| Trip purposes | business vs. private, by purpose |
-| Battery | SoC, energy per trip, range, **state of health** (own measurement, median, trend) next to what the BMS reports |
-| Efficiency | consumption vs. temperature and speed |
+| Trips | distance, time, consumption per month, business vs. private by purpose, world map and heatmap |
+| Vehicle | battery (SoC, energy per trip, range, **state of health**: own measurement, median, trend, next to what the BMS reports), consumption vs. temperature and speed, **vehicle report** for the whole history as PDF |
 | Charging | home vs. external, AC/DC, operators, cost |
-| World map | everywhere you have driven |
-| Vehicle | **vehicle report** for the whole history, as PDF |
+| Power cost | [flat rate against real cost](#electricity-and-charging-cost), times of charging, grid mix (admins) |
+| Compare | two vehicles under the same conditions |
 
 ### Vehicle report
 
@@ -105,7 +103,7 @@ A one-page certificate of the car:
 
 ### Comparing two vehicles
 
-Profile menu → **Compare vehicles**. A plain average compares roads and seasons, not cars. So both consumption models answer for the **same trips**, and only for speeds and temperatures both cars have driven.
+Analysis → **Compare**. A plain average compares roads and seasons, not cars. So both consumption models answer for the **same trips**, and only for speeds and temperatures both cars have driven.
 
 - The first sentence says who uses less and by how much; the range shows how sure the trips make that. It does not cover a wrongly learned battery capacity, which would shift a car's whole curve.
 - The **cross-check** compares trips of equal speed and temperature without any model. If it disagrees, the page says so.
@@ -116,7 +114,7 @@ Trips older than a year need an outside temperature. IDmate fetches it once from
 
 ## Electricity and charging cost
 
-Profile menu or charge tracker → **Electricity & charging cost** (for users who may see every vehicle). It answers: what if every charge were settled to the cent instead of by the flat rate?
+Analysis → **Power cost** (for users who may see every vehicle). It answers: what if every charge were settled to the cent instead of by the flat rate?
 
 - **Gain or loss** = flat rate − energy at the price of its quarter hour − share of the fixed fees. The fees of a month are spread over all kWh of the household; the car carries the share of the kWh it charged.
 - The fixed fees come from Settings → Interfaces → Tibber. If the metering operator sends its own bill, enter the yearly amount there; it counts in this report only.
@@ -128,7 +126,7 @@ It is a report, not a document for the statement.
 
 ## Exports
 
-Profile menu → **Exports**: every download in one place. Choose vehicle, period and month at the top, then fetch files one by one or tick several and get **one ZIP**, for all vehicles if you like. Parts that could not be made are listed in the ZIP.
+Administration → **Exports**: every download in one place. Choose vehicle, period and month at the top, then fetch files one by one or tick several and get **one ZIP**, for all vehicles if you like. Parts that could not be made are listed in the ZIP.
 
 | Group | Files |
 |---|---|
