@@ -1586,8 +1586,24 @@ def _fetch_influx_state(device: str) -> dict:
         client.close()
 
 
+def _merge_stored(cached, fresh, shown_only):
+    """The stored state over the cached one. shown_only: this vehicle also has
+    values that are shown but not stored (TeslaMate, standing still) — the
+    newer one of them stays. The position always comes from the storage, which
+    has been checked for plausibility."""
+    if not shown_only:
+        return {**cached, **fresh}
+    old, new = cached.get("field_times") or {}, fresh.get("field_times") or {}
+    keep = {k for k, t in old.items() if k in cached and k not in ("lat", "lon") and t > new.get(k, "")}
+    merged = {**cached, **{k: v for k, v in fresh.items() if k not in keep}}
+    merged["field_times"] = {**old, **new, **{k: old[k] for k in keep}}
+    merged["time"] = max(cached.get("time") or "", fresh.get("time") or "")
+    return merged
+
+
 def _state_poller():
     """Background thread: update state cache every 10 seconds."""
+    import teslamate_mqtt
     log.info("State poller started")
     first = True
     while True:
@@ -1608,8 +1624,8 @@ def _state_poller():
                 fresh = _fetch_influx_state(dev)
                 if fresh:
                     with _state_lock:
-                        merged = dict(_state_cache.get(dev, {}))
-                        merged.update(fresh)
+                        merged = _merge_stored(dict(_state_cache.get(dev, {})), fresh,
+                                               teslamate_mqtt.feeds(dev))
                         _state_cache[dev] = merged
                         log.debug("State cache updated for %s: soc=%s",
                                   dev, fresh.get("soc"))

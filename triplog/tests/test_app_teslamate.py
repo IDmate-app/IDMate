@@ -74,6 +74,46 @@ def test_drive_stop_and_charge():
     assert len(c.rows) == n + 4 and c.rows[-1][1]["s"] == 81
 
 
+@pytest.mark.parametrize("per_second", [1, 2, 3, 5, 10])
+def test_many_messages_do_not_hold_back_the_drive(per_second):
+    """TeslaMate passes on Tesla's stream: several messages a second and never a pause."""
+    f, rows = tm.Feed(), []
+    for k, v in (("state", "driving"), ("shift_state", "D"), ("battery_level", "80")):
+        f.message(k, v, True, T0)
+    for i in range(300 * per_second):
+        t = T0 + i / per_second
+        f.message("speed", str(50 + i % 7), False, t)
+        f.message("location", json.dumps(_at(50 + i * 1e-5)), False, t)
+        if i % per_second == per_second - 1 and (row := f.tick(t + 0.01)):
+            rows.append((t, row))
+    gaps = [b[0] - a[0] for a, b in zip(rows, rows[1:])]
+    assert len(rows) >= 95 and max(gaps) <= 3.1 and all("la" in r for _, r in rows)
+
+
+def test_standing_still_changes_are_shown_not_stored():
+    c, shown = Car(), []
+    for i in range(60):
+        c.say(outside_temp=5 + i // 20, power=-(i // 20))
+        c.run(1)
+        if v := c.f.live(c.t):
+            shown.append(v)
+    assert len(c.rows) == 1 and 3 <= len(shown) <= 31 and shown[-1]["et"] == 7 and shown[-1]["pk"] == 1
+    c.run(5)
+    c.f.live(c.t)                                            # the last change, then nothing new
+    assert c.f.live(c.t + 60) is None
+
+
+def test_poller_keeps_newer_shown_values(app_module):
+    old = {"ext_temp": 7, "lat": 1, "speed": 0, "time": "2026-01-01T10:05:00Z",
+           "field_times": {"ext_temp": "2026-01-01T10:05:00Z", "lat": "2026-01-01T10:05:00Z", "speed": "2026-01-01T10:00:00Z"}}
+    fresh = {"ext_temp": 5, "lat": 2, "speed": 3, "soc": 50, "time": "2026-01-01T10:01:00Z",
+             "field_times": dict.fromkeys(("ext_temp", "lat", "speed", "soc"), "2026-01-01T10:01:00Z")}
+    m = app_module._merge_stored(old, fresh, True)
+    assert (m["ext_temp"], m["lat"], m["speed"], m["soc"], m["time"]) == (7, 2, 3, 50, "2026-01-01T10:05:00Z")
+    assert m["field_times"]["ext_temp"].startswith("2026-01-01T10:05") and m["field_times"]["speed"].startswith("2026-01-01T10:01")
+    assert app_module._merge_stored(old, fresh, False)["ext_temp"] == 5
+
+
 def test_silence_ends_the_drive():
     c = Car()
     c.say(state="driving", shift_state="D", speed=90)

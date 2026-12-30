@@ -3,7 +3,7 @@
 TeslaMate publishes one topic per value and only what has changed, all of it
 retained. Feed keeps the current values and decides when a row is stored, like
 the stick: while driving on every change, a few points after stopping, then
-only when the state of charge changes. Link holds the connection to the broker.
+only when the state of charge changes. Other changes are shown, not stored. Link holds the connection to the broker.
 Topics: https://docs.teslamate.org/docs/integrations/mqtt"""
 
 import json
@@ -17,8 +17,10 @@ from position_guard import PositionGuard
 
 log = logging.getLogger("triplog.teslamate")
 
-SETTLE_S = 0.5         # a summary arrives as a burst of topics: wait for its end
+SETTLE_S = 0.5         # a summary arrives as a burst of topics: wait for its end …
+MAX_WAIT_S = 1.5       # … but no longer: while driving there may be several a second, without a pause
 MIN_GAP_S = 2          # at most one row in this time while driving
+LIVE_GAP_S = 2         # the same for the dashboard, which also shows changes that are not stored
 HEARTBEAT_S = 60       # standing in traffic: nothing changes, still a point
 SILENT_S = 600         # without any message: the drive is over, no heartbeat
 STILL_POINTS, STILL_GAP_S = 3, 10
@@ -44,7 +46,8 @@ class Feed:
         self.raw, self._guard = {}, PositionGuard()
         self._pos = None                        # from "location"; preferred over the two single topics
         self._changed = self._message = 0.0     # arrival of the last change / message
-        self._sent = 0.0
+        self._sent = self._shown = 0.0
+        self._waiting = None                    # arrival of the first change not looked at yet
         self._soc = None                        # state of charge last stored
         self._moving, self._still = False, 0
 
@@ -63,6 +66,8 @@ class Feed:
         self.raw[name] = text
         if not retained:
             self._changed = self._message = now
+            if self._waiting is None:
+                self._waiting = now
 
     def _values(self, now):
         out = {short: x for name, short in NUMBERS.items() if (x := _number(self.raw.get(name, ""))) is not None}
@@ -84,9 +89,19 @@ class Feed:
         return {"name": self.raw.get("display_name", ""), "soc": num("battery_level"), "km": num("odometer"),
                 "position": self._pos is not None or None not in (num("latitude"), num("longitude"))}
 
+    def _settled(self, now):
+        return now - self._changed >= SETTLE_S or (self._waiting is not None and now - self._waiting >= MAX_WAIT_S)
+
+    def live(self, now):
+        """Changed values that tick() did not return, for the dashboard, or None. Call after tick()."""
+        if self._changed <= self._shown or now - self._shown < LIVE_GAP_S or not self._settled(now):
+            return None
+        self._shown, self._waiting = now, None
+        return self._values(now)
+
     def tick(self, now):
         """The row to store now, or None. Call about once a second."""
-        if not self._message or now - self._changed < SETTLE_S:
+        if not self._message or not self._settled(now):
             return None
         speed = _number(self.raw.get("speed", "")) or 0
         driving = self.raw.get("state", "driving") == "driving" and (speed > 0 or self.raw.get("shift_state") in ("D", "R", "N"))
@@ -105,7 +120,7 @@ class Feed:
             due = new and _number(self.raw.get("battery_level", "")) != self._soc
         if not due:
             return None
-        self._moving, self._sent = driving, now
+        self._moving, self._sent, self._shown, self._waiting = driving, now, now, None
         row = self._values(now)
         self._soc = row.get("s")
         return row
@@ -114,8 +129,9 @@ class Feed:
 class Link:
     """One connection for the vehicle in the settings; start() again after a change."""
 
-    def __init__(self, store):
+    def __init__(self, store, show=None):
         self._store = store                     # store(device, values, ts, live) → None or error
+        self._show = show                       # show(device, values): dashboard only
         self._lock = threading.Lock()
         self._client = self._stop = self._feed = None
         self.cfg, self.state, self.last_message, self.last_stored = None, "off", None, None
@@ -178,6 +194,9 @@ class Link:
                 now = time.time()
                 with lock:
                     row = feed.tick(now)
+                    seen = feed.live(now) if row is None else None
+                if seen and self._show:
+                    self._show(device, seen)
                 if row:
                     queue.append((row, now))
                 if failed and int(now) % 15:     # InfluxDB away: not every second

@@ -26,6 +26,12 @@ def _store(device, values, ts, live):
     return err
 
 
+def _show(device, values):
+    values = ha_link.clean(values)
+    if values:
+        sse_publish(device, values)
+
+
 def _config(db):
     row = db.execute("SELECT value FROM settings WHERE key = 'teslamate_mqtt'").fetchone()
     if not row or not row["value"]:
@@ -46,7 +52,7 @@ def start_teslamate():
     finally:
         db.close()
     if teslamate_mqtt.link is None:
-        teslamate_mqtt.link = teslamate_mqtt.Link(_store)
+        teslamate_mqtt.link = teslamate_mqtt.Link(_store, _show)
     try:
         teslamate_mqtt.link.start(cfg if cfg.get("device") else None)
     except Exception:                           # never keep IDmate from starting
