@@ -17,7 +17,7 @@ The integration [IDMate-HA](https://github.com/IDmate-app/IDMate-HA) sends the v
 
 Use one source per vehicle only: turn off `idmate_vehicle_telemetry.yaml` for this car.
 
-**Tesla with TeslaMate:** no Home Assistant needed. Under **Settings → Interfaces → TeslaMate** choose the vehicle and enter the MQTT broker TeslaMate sends to. The broker's port must be reachable from the IDmate container (TeslaMate's own compose file publishes it only on the server itself: `127.0.0.1:1883:1883`). While TeslaMate delivers values, those of other sources for this vehicle are not stored.
+**Tesla with TeslaMate:** no Home Assistant needed. Under **Settings → Interfaces → TeslaMate** choose the vehicle and enter the MQTT broker TeslaMate sends to. The broker's port must be reachable from the IDmate container (in TeslaMate's own compose file the `ports` lines of `mosquitto` are commented out). While TeslaMate delivers values, those of other sources for this vehicle are not stored.
 
 ## Wallbox readings
 
