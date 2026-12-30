@@ -1043,7 +1043,7 @@
   "ha_dir_receive": "Home Assistant → IDmate",
   "ha_dir_send": "IDmate → Home Assistant",
   "ha_export_title": "Home Assistant",
-  "ha_export_desc": "Verbindet IDmate mit der Home-Assistant-Integration „IDMate Telemetry“. Dort Adresse und Token eintragen. Unten je Fahrzeug festlegen, in welche Richtung die Werte laufen.",
+  "ha_export_desc": "Verbindet IDmate mit der Home-Assistant-Integration „IDmate Connect“. Dort Adresse und Token eintragen. Unten je Fahrzeug festlegen, in welche Richtung die Werte laufen.",
   "ha_export_url_label": "Basis-URL (in Home Assistant eintragen)",
   "ha_export_url_hint": "Die LAN-IP des Servers verwenden, z.B. http://192.168.x.y:3004 — Home Assistant muss diese Adresse direkt erreichen (nicht die externe Domain). Leer = automatisch aus der aktuellen Zugriffs-URL.",
   "ha_export_token_label": "Token",

@@ -1,4 +1,4 @@
-"""Vehicle values from Home Assistant to IDmate (integration "IDMate Telemetry",
+"""Vehicle values from Home Assistant to IDmate (integration "IDmate Connect",
 menu "Export"): which vehicles may be fed, and the values themselves. The other
 direction is /api/ha/vehicles in app.py. Same token for both; writing works only
 for vehicles the admin has set to "Home Assistant → IDmate"."""

@@ -13,7 +13,7 @@ Ready-made files: [homeassistant/](../homeassistant/) — `idmate_charge_tracker
 The integration [IDMate-HA](https://github.com/IDmate-app/IDMate-HA) sends the values of a car that is already in Home Assistant to IDmate, or the other way round.
 
 1. In IDmate: **Settings → Interfaces → Home Assistant**: generate a token and set the vehicle to **Home Assistant → IDmate**.
-2. In Home Assistant: add **IDMate Telemetry** → **Export: Home Assistant → IDmate**, enter address and token, choose the vehicle, assign the sensors.
+2. In Home Assistant: add **IDmate Connect** → **Export: Home Assistant → IDmate**, enter address and token, choose the vehicle, assign the sensors.
 
 Use one source per vehicle only: turn off `idmate_vehicle_telemetry.yaml` for this car.
 
@@ -71,4 +71,4 @@ Adapt the entity IDs to your installation.
 
 ## Vehicles as HA sensors
 
-Admin → Interfaces serves the latest values of selected vehicles over a token-protected API. The "IDMate Telemetry" Home Assistant integration reads them with the base URL and the token.
+Admin → Interfaces serves the latest values of selected vehicles over a token-protected API. The "IDmate Connect" Home Assistant integration reads them with the base URL and the token.
