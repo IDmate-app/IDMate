@@ -7,6 +7,8 @@
     <input type="password" id="tibberToken" autocomplete="off" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.35rem 0.5rem;font-size:0.82rem;color:var(--text-1)"></label>
   <label style="flex:0 1 220px;font-size:0.78rem;color:var(--text-2)">{{ t.tibber_fee }}
     <input type="text" inputmode="decimal" id="tibberFee" autocomplete="off" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.35rem 0.5rem;font-size:0.82rem;color:var(--text-1)"></label>
+  <label style="flex:0 1 220px;font-size:0.78rem;color:var(--text-2)">{{ t.tibber_fee31 }}
+    <input type="text" inputmode="decimal" id="tibberFee31" autocomplete="off" style="width:100%;background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.35rem 0.5rem;font-size:0.82rem;color:var(--text-1)"></label>
 </div>
 <p style="font-size:0.75rem;color:var(--text-2);margin:0.4rem 0 0.6rem;line-height:1.45">{{ t.tibber_hint }}</p>
 <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
@@ -19,10 +21,10 @@
 <div style="overflow-x:auto"><table class="cs-table" id="tibberMonths" style="margin-top:0.4rem"></table></div>
 <script nonce="{{ csp_nonce }}">
   function tibberShow(s) {
-    const T = {{ {'none': t.tibber_none, 'saved': t.tibber_saved, 'state': t.tibber_state, 'running': t.tibber_running, 'month': t.print_month, 'cost': t.tibber_col_cost, 'never': t.read_api_never}|tojson }};
+    const T = {{ {'none': t.tibber_none, 'saved': t.tibber_saved, 'state': t.tibber_state, 'running': t.tibber_running, 'month': t.print_month, 'cost': t.tibber_col_cost, 'fee': t.tibber_col_fee, 'never': t.read_api_never}|tojson }};
     const nf = (v, d) => Number(v).toLocaleString(document.documentElement.lang || undefined, {minimumFractionDigits: d, maximumFractionDigits: d});
     document.getElementById('tibberToken').placeholder = s.configured ? T.saved : '';
-    document.getElementById('tibberFee').value = s.fee == null ? '' : String(s.fee).replace('.', ',');
+    for (const [id, v] of [['tibberFee', s.fee], ['tibberFee31', s.fee31]]) document.getElementById(id).value = v == null ? '' : String(v).replace('.', ',');
     document.getElementById('tibberState').textContent = !s.configured && !s.hours ? T.none
       : T.state.replace('{0}', s.last_sync ? new Date(s.last_sync).toLocaleString() : T.never).replace('{1}', nf(s.hours, 0))
           .replace('{2}', s.from || '–').replace('{3}', s.to || '–') + (s.last_error ? ' ' + s.last_error : '');
@@ -30,8 +32,8 @@
     tb.textContent = '';
     if (!s.months.length) return;
     const row = (cells, tag) => { const r = tb.insertRow(); cells.forEach(c => { const e = document.createElement(tag); e.textContent = c; e.style.textAlign = r.cells.length ? 'right' : 'left'; r.appendChild(e); }); };
-    row([T.month, 'kWh', T.cost, 'ct/kWh'], 'th');
-    s.months.forEach(m => row([m.ym + (m.complete ? '' : ' ' + T.running), nf(m.kwh, 1), nf(m.cost, 2), nf(m.ct, 2)], 'td'));
+    row([T.month, 'kWh', T.cost, 'ct/kWh', T.fee], 'th');
+    s.months.forEach(m => row([m.ym + (m.complete ? '' : ' ' + T.running), nf(m.kwh, 1), nf(m.cost, 2), nf(m.ct, 2), m.fee == null ? '–' : nf(m.fee, 2)], 'td'));
   }
   async function loadTibber() {
     try { const r = await fetch('/api/admin/tibber'); if (r.ok) tibberShow(await r.json()); } catch (e) { /* the tab works without it */ }
@@ -41,7 +43,8 @@
     msg.style.color = 'var(--text-2)'; msg.textContent = {{ t.tibber_busy|tojson }};
     try {
       const r = await fetch('/api/admin/tibber', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({action, token: tok.value, fee: document.getElementById('tibberFee').value})});
+        body: JSON.stringify({action, token: tok.value, fee: document.getElementById('tibberFee').value,
+          fee31: document.getElementById('tibberFee31').value})});
       const s = await r.json();
       msg.textContent = r.ok ? '✓' : '✕ ' + (s.error || '');
       msg.style.color = r.ok ? 'var(--accent)' : 'var(--danger)';

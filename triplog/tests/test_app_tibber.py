@@ -120,11 +120,27 @@ def test_token_is_stored_encrypted_and_never_given_out(client, db, app_module, m
     assert client.post("/api/admin/tibber", json={"token": "x"}).status_code == 403
 
 
+def test_fee_follows_the_length_of_the_month(client, db):
+    assert tb.fee(db, "2026-10") is None
+    save = lambda **d: client.post("/api/admin/tibber", json=d)
+    # both amounts known: exact, 0.16 a day
+    assert save(fee="8,88", fee31="9,04").status_code == 200
+    assert [tb.fee(db, m) for m in ("2026-11", "2026-10", "2027-02", "2028-02")] == [8.88, 9.04, 8.56, 8.72]
+    # only the month of 30 days: everything by the day
+    assert save(fee="8,88", fee31="").get_json()["fee31"] is None
+    assert [tb.fee(db, m) for m in ("2026-11", "2026-10", "2027-02")] == [8.88, 9.18, 8.29]
+    # swapped or mistyped: refused, nothing stored
+    for f30, f31 in (("9,04", "8,88"), ("8,88", "90,4"), ("", "9,04")):
+        assert save(fee=f30, fee31=f31).status_code == 400
+    assert tb.fees(db) == (8.88, None)
+
+
 def test_print_is_prefilled_and_compares_both_methods(client, db):
     tb.sync(db, "geheim", Fake(), NOW)
     html = client.get("/charges/print?year=2027&month=01").get_data(as_text=True)
     assert 'value="380,00"' in html and "noch ohne Monatsgebühren" in html
     tb.put(db, "tibber_monthly_fee", 20.0)
+    tb.put(db, "tibber_monthly_fee_31", 20.0)      # the same in every month
     db.commit()
     html = client.get("/charges/print?year=2027&month=01").get_data(as_text=True)
     assert 'value="400,00"' in html and 'value="1000.0"'.replace(".", ",") in html and 'value="20,00"' in html

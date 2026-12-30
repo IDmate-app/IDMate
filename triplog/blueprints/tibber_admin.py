@@ -34,7 +34,7 @@ def tibber_get():
 @tibber_admin_bp.route("/api/admin/tibber", methods=["POST"])
 @admin_required
 def tibber_save():
-    """{action: save|fetch|clear, token?, fee?}. save stores what is given and
+    """{action: save|fetch|clear, token?, fee?, fee31?}. save stores what is given and
     fetches at once when there is a token; clear removes the token, the fetched
     figures stay."""
     d = request.get_json(silent=True) or {}
@@ -47,12 +47,18 @@ def tibber_save():
             db.commit()
             return jsonify({"ok": True, **_status(db)})
         if action == "save":
-            if "fee" in d:
-                raw = str(d.get("fee") or "").strip()
+            for field, key in (("fee", "tibber_monthly_fee"), ("fee31", "tibber_monthly_fee_31")):
+                if field not in d:
+                    continue
+                raw = str(d.get(field) or "").strip()
                 try:
-                    tibber_api.put(db, "tibber_monthly_fee", ladekosten.parse_amount(raw) if raw else "")
+                    tibber_api.put(db, key, ladekosten.parse_amount(raw) if raw else "")
                 except ValueError:
                     return jsonify({"error": _text("err_tibber_fee")}), 400
+            f30, f31 = tibber_api.fees(db)
+            # one day more never costs less, and never more than a day's share
+            if f31 is not None and (f30 is None or not f30 <= f31 <= round(f30 * 31 / 30, 2) + 0.01):
+                return jsonify({"error": _text("err_tibber_fee31")}), 400
             if str(d.get("token") or "").strip():
                 tibber_api.put(db, "tibber_token", _encrypt_setting(_settings_fernet(), str(d["token"]).strip()))
             db.commit()

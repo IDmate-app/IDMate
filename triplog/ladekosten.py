@@ -176,12 +176,12 @@ def statement(db, year, month, own, flat_rate, year_rows, labels):
     # Estimate of the months without a bill. With Tibber it is what the bill will
     # say: the household's average of the month plus the monthly fees. Otherwise
     # the stored prices while the car charged, which is only close to it.
-    house, fee = tibber_api.months(db), tibber_api.fee(db)
+    house = tibber_api.months(db)
     months = []
     for ym, kwh, flat, dyn, dyn_kwh in year_rows:
         b, h = bill_for(db, ym), house.get(ym)
         if h:
-            est = (h["cost"] + (fee or 0)) / h["kwh"] * (kwh or 0)
+            est = (h["cost"] + (tibber_api.fee(db, ym) or 0)) / h["kwh"] * (kwh or 0)
         else:
             est = dyn if dyn is not None and (dyn_kwh or 0) >= 0.98 * (kwh or 0) else None
         months.append({
@@ -189,6 +189,7 @@ def statement(db, year, month, own, flat_rate, year_rows, labels):
             "actual": float(cost(kwh, b["amount"], b["kwh"])) if b and kwh else None})
     known = [m for m in months if m["actual"] is not None or m["estimate"] is not None]
     this = house.get(f"{year}-{month.zfill(2)}") if year and month else None
+    fee = tibber_api.fee(db, f"{year}-{month.zfill(2)}") if this else None
 
     official = OFFICIAL_FLAT.get(int(year)) if year and str(year).isdigit() else None
     is_official = official is not None and abs(official - flat_rate) < 1e-9
@@ -209,7 +210,7 @@ def statement(db, year, month, own, flat_rate, year_rows, labels):
         "months": months,
         "year": {"months": len(known), "flat": sum(m["flat"] for m in known),
                  "actual": sum(m["actual"] if m["actual"] is not None else m["estimate"] for m in known)},
-        "tibber": any(m["tibber"] for m in months), "fee_missing": fee is None,
+        "tibber": any(m["tibber"] for m in months), "fee_missing": tibber_api.fees(db)[0] is None,
         "prefill": {"amount": round(this["cost"] + (fee or 0), 2), "kwh": round(this["kwh"], 3), "fees": fee}
                    if this and this["complete"] and not bill else None,
         "flat_official": is_official,

@@ -3,7 +3,8 @@
 What the statement of the home charges (ladekosten.py) can use of it:
 
 * finished months: kWh and energy cost of the household. Tibber's cost is with
-  VAT but WITHOUT the monthly fees, so the fees are added from the settings. The
+  VAT but WITHOUT the monthly fees, so the fees are added from the settings,
+  worked out for the length of each month. The
   figures prefill the electricity bill; the bill itself stays the document.
 * hours: price and consumption, also of the hours without charging.
 
@@ -12,6 +13,7 @@ encrypted (settings, tibber_token). Prices never change, so stored hours are
 kept and only new ones are fetched, about once a day.
 """
 
+import calendar
 import json
 import logging
 import time
@@ -116,12 +118,28 @@ def put(db, key, value):
                    (key, str(value)))
 
 
-def fee(db):
-    """Monthly fees of the electricity bill (EUR, gross), None = not entered."""
-    try:
-        return float(_get(db, "tibber_monthly_fee"))
-    except ValueError:
+def fees(db):
+    """The entered fees (EUR, gross) of a month with 30 and with 31 days,
+    None = not entered. The second one is optional."""
+    out = []
+    for key in ("tibber_monthly_fee", "tibber_monthly_fee_31"):
+        try:
+            out.append(float(_get(db, key)))
+        except ValueError:
+            out.append(None)
+    return tuple(out)
+
+
+def fee(db, ym):
+    """Monthly fees of the electricity bill for the month 'YYYY-MM', None = not
+    entered. Part of a bill's fees is charged per day. With the amount for 31
+    days known, the difference is the price of one day; without it the whole
+    fee is taken as a daily one."""
+    f30, f31 = fees(db)
+    if f30 is None:
         return None
+    day = f31 - f30 if f31 is not None else f30 / 30
+    return round(f30 + (calendar.monthrange(int(ym[:4]), int(ym[5:7]))[1] - 30) * day, 2)
 
 
 def run(db, token, opener=None):
@@ -174,9 +192,9 @@ def months(db):
 def status(db):
     h = db.execute("SELECT COUNT(*) AS n, MIN(local) AS a, MAX(CASE WHEN kwh IS NOT NULL THEN local END) AS b "
                    "FROM tibber_hours").fetchone()
-    return {"configured": bool(_get(db, "tibber_token")), "fee": fee(db),
+    return {"configured": bool(_get(db, "tibber_token")), "fee": fees(db)[0], "fee31": fees(db)[1],
             "last_sync": _get(db, "tibber_last_sync"), "last_error": _get(db, "tibber_last_error"),
             "hours": h["n"], "from": (h["a"] or "")[:10], "to": (h["b"] or "")[:10],
             "months": [{"ym": ym, **{k: round(v, 2) if k != "complete" else v for k, v in m.items()},
-                        "ct": round(m["cost"] / m["kwh"] * 100, 2)}
+                        "ct": round(m["cost"] / m["kwh"] * 100, 2), "fee": fee(db, ym)}
                        for ym, m in sorted(months(db).items(), reverse=True)[:13]]}
