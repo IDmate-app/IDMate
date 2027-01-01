@@ -70,6 +70,44 @@ def legs(kmh, ends_m, limit_at):
     return at
 
 
+class Style:
+    """How the trip is to be driven (Mate's TravelSpeed: "schnell, effizient und optimal sollte sich auf die
+    Ladepausengestaltung beziehen … optimal: du kommst am schnellsten an, schnell: kürzere Ladestopps, das
+    andere: längere Ladestopps"): the speeds weighed per stretch, how close in time the slower one wins, and
+    what it makes of the charging rules."""
+    __slots__ = ("speeds", "tie_min", "penalty_min", "short_up_to")
+
+    def __init__(self, speeds=SPEEDS, tie_min=TIE_MIN, penalty_min=0.0, short_up_to=None):
+        self.speeds = tuple(speeds)
+        self.tie_min = tie_min
+        self.penalty_min = penalty_min
+        self.short_up_to = short_up_to
+
+    def shape(self, rules):
+        if self.penalty_min:
+            rules = rules.copy(stop_penalty_minutes=self.penalty_min)
+        if self.short_up_to is not None:
+            rules = rules.copy(charge_up_to=min(rules.charge_up_to, max(self.short_up_to, rules.at_charger + 30.0)))
+        return rules
+
+
+STYLES = {
+    # few, longer stops and a moderate speed where the road allows more
+    "efficient": Style(speeds=(120,), tie_min=0.0, penalty_min=15.0),
+    # the quickest arrival in all
+    "optimal": Style(),
+    # short stops, charged only in the quick part of the curve
+    "fast": Style(short_up_to=65.0),
+}
+
+
+def style_of(name, kmh=None):
+    """The style called [name]; with a speed of the driver's own [kmh]: that one, with the optimal rules."""
+    if kmh:
+        return Style(speeds=(int(kmh),), tie_min=0.0)
+    return STYLES.get(name) or STYLES["optimal"]
+
+
 class Option:
     """One speed weighed for the whole trip: the plan with it."""
     __slots__ = ("kmh", "plan")
@@ -88,13 +126,15 @@ class Option:
 
 
 class Advice:
-    """What is recommended: a speed per stretch from stop to stop (kmh, ends_m), the plan with it, the speeds weighed."""
+    """What is recommended: a speed per stretch from stop to stop (kmh, ends_m), the plan with it, the speeds
+    weighed. [chosen]: the driver's own speed, not a recommendation."""
 
-    def __init__(self, kmh, ends_m, plan, uniform):
+    def __init__(self, kmh, ends_m, plan, uniform, chosen=False):
         self.kmh = list(kmh)
         self.ends_m = list(ends_m)
         self.plan = plan
         self.uniform = list(uniform)
+        self.chosen = chosen
 
     def at(self, m):
         """The speed of the stretch [m] metres along."""
@@ -112,7 +152,7 @@ class Advice:
         the one its end fell in before."""
         ends = list(stops_m) + [total_m]
         k = self.kmh if len(ends) == len(self.kmh) else [self.at(e - 1.0) for e in ends]
-        return Advice(k, ends, self.plan, self.uniform)
+        return Advice(k, ends, self.plan, self.uniform, self.chosen)
 
     def describe(self):
         return ("per stretch " + "/".join(str(v) for v in self.kmh) +
@@ -151,10 +191,12 @@ class Legs:
         return Legs([(s.charger.at, k[i]) for i, s in enumerate(stops)], k[-1])
 
 
-def advise(track_at, limit_for, plan, solve):
+def advise(track_at, limit_for, plan, solve, speeds=SPEEDS, tie_min=TIE_MIN):
     """The advice for a route: [track_at] its track with a speed function (None: its own speeds), [plan]
     the charging plan on a track, [solve] the plan on a track over the given chargers only (the stops
-    kept). None where it is not worth a word: too little open road, or no plan reaching the destination."""
+    kept). None where it is not worth a word: too little open road, or no plan reaching the destination.
+    [speeds]: those weighed; one only - the driver's own, planned with as it is. [tie_min]: of speeds this
+    close in time at the destination, the slower."""
     # a fresh look-up of the limits for each track made (a walker goes along the line once)
     current = [None]
 
@@ -170,10 +212,14 @@ def advise(track_at, limit_for, plan, solve):
     total = own.metres[-1]
     # a faster speed counts only where it changes the trip against the slowest (a limit of 120 everywhere: none does)
     fresh()
-    slowest = track_at(legs([SPEEDS[0]], [total], limit_at))
+    slowest = track_at(legs([speeds[0]], [total], limit_at))
+    if len(speeds) == 1:
+        r = plan(slowest)
+        ends = [lk.cand.along_m for lk in r.links] + [total]
+        return Advice([speeds[0]] * len(ends), ends, r, [Option(speeds[0], r)], chosen=True)
     uniform = []
-    for v in SPEEDS:
-        if v == SPEEDS[0]:
+    for v in speeds:
+        if v == speeds[0]:
             t = slowest
         else:
             fresh()
@@ -186,18 +232,19 @@ def advise(track_at, limit_for, plan, solve):
     if len(uniform) < 2:
         return None
     quickest = min(o.total_minutes for o in uniform)
-    near = [o for o in uniform if o.total_minutes <= quickest + TIE_MIN]
+    near = [o for o in uniform if o.total_minutes <= quickest + tie_min]
     if not near:
         return None
     first = min(near, key=lambda o: o.kmh)
     # each stretch on its own, the stops kept
     ends = [lk.cand.along_m for lk in first.plan.links] + [total]
     chargers = [lk.cand.charger for lk in first.plan.links]
-    kmh, best = per_stretch(track_at, limit_for, lambda t: solve(t, chargers), ends, [first.kmh] * len(ends), first.plan)
+    kmh, best = per_stretch(track_at, limit_for, lambda t: solve(t, chargers), ends, [first.kmh] * len(ends), first.plan,
+                            speeds=speeds, tie_min=tie_min)
     return Advice(kmh, ends, best, uniform)
 
 
-def per_stretch(track_at, limit_for, solve, ends_m, kmh, start=None, from_=0):
+def per_stretch(track_at, limit_for, solve, ends_m, kmh, start=None, from_=0, speeds=SPEEDS, tie_min=TIE_MIN):
     """Each stretch from stop to stop on its own, the stops kept: one pass over the stretches ending at
     [ends_m] (from [from_] on; those before stay), each speed tried with the others held; the quicker by
     more than the tie, or as quick and slower, kept. [kmh] the speeds to start from, [start] the plan with
@@ -214,7 +261,7 @@ def per_stretch(track_at, limit_for, solve, ends_m, kmh, start=None, from_=0):
     out = list(kmh)
     best = start if start is not None else run(out)
     for k in range(from_, len(out)):
-        for v in SPEEDS:
+        for v in speeds:
             if v == out[k]:
                 continue
             trial = list(out)
@@ -222,7 +269,7 @@ def per_stretch(track_at, limit_for, solve, ends_m, kmh, start=None, from_=0):
             r = run(trial)
             if r.short_percent > charge_chain.SHORT_OK:
                 continue
-            if r.trip_minutes < best.trip_minutes - TIE_MIN or (r.trip_minutes <= best.trip_minutes + 0.1 and v < out[k]):
+            if r.trip_minutes < best.trip_minutes - tie_min or (r.trip_minutes <= best.trip_minutes + 0.1 and v < out[k]):
                 out[k] = v
                 best = r
     return out, best

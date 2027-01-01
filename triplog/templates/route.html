@@ -14,7 +14,10 @@
   /* Planner left, map right; one column on a phone (map first) */
   .route-grid{display:grid;grid-template-columns:minmax(320px,420px) 1fr;gap:0.8rem;align-items:start}
   .route-map{height:calc(100vh - 140px);min-height:420px;border-radius:8px;overflow:hidden;border:1px solid var(--border-soft)}
-  @media(max-width:860px){ .route-grid{grid-template-columns:1fr} .route-map{height:46vh;min-height:300px;order:-1} }
+  @media(min-width:861px){ .route-map{position:sticky;top:110px} #editBtn{display:none} }
+  #resultCard,#formCard,.route-map{scroll-margin-top:110px}
+  /* A phone: the map, the routes found, then the form */
+  @media(max-width:860px){ .route-grid{grid-template-columns:1fr} .route-side{display:contents} .route-map{height:46vh;min-height:300px;order:-2} .route-side #resultCard{order:-1;margin-top:0!important} #resultCard,#formCard,.route-map{scroll-margin-top:60px} }
   .field{display:flex;flex-direction:column;gap:0.25rem;margin-bottom:0.7rem;position:relative}
   .field label{font-size:0.75rem;color:var(--text-2)}
   .field input[type=text],.field input[type=number],.field select{padding:0.5rem 0.6rem;border-radius:6px;border:1px solid var(--border-soft);background:var(--bg);color:var(--text-1);font-size:0.9rem}
@@ -25,8 +28,36 @@
   .chips{display:flex;flex-wrap:wrap;gap:0.35rem;margin-top:0.3rem}
   .chip{font-size:0.72rem;padding:0.2rem 0.55rem;border-radius:12px;border:1px solid var(--border-soft);background:var(--bg);color:var(--text-2);cursor:pointer}
   .chip:hover{color:var(--text-1)}
-  .row2{display:grid;grid-template-columns:1fr 1fr 1fr;gap:0.5rem}
-  details summary{cursor:pointer;font-size:0.8rem;color:var(--text-2);margin-bottom:0.5rem}
+  button.chip{font-family:inherit}
+  .with-btn{display:flex;gap:0.4rem;align-items:stretch}
+  .with-btn input{flex:1}
+  .icon-btn{flex:0 0 auto;width:38px;border-radius:6px;border:1px solid var(--border-soft);background:var(--bg);color:var(--text-2);font-size:1.05rem;cursor:pointer}
+  .icon-btn:hover{color:var(--text-1)}
+  .link-btn{background:none;border:none;color:var(--accent);font-size:0.8rem;padding:0.25rem 0;cursor:pointer;text-align:left}
+  .places{margin-bottom:0.9rem;padding-bottom:0.3rem;border-bottom:1px solid var(--border-soft)}
+  /* Chips to choose from: pressed = chosen */
+  .opts{display:flex;flex-wrap:wrap;gap:0.35rem;align-items:center}
+  .opt{min-height:34px;padding:0.3rem 0.7rem;border-radius:17px;border:1px solid var(--border-soft);background:var(--bg);color:var(--text-2);font-size:0.82rem;cursor:pointer}
+  .opt:hover{color:var(--text-1)}
+  .opt[aria-pressed=true]{border-color:var(--accent);color:var(--text-1);background:var(--bg-hover);box-shadow:inset 0 0 0 1px var(--accent)}
+  .opt:disabled{opacity:0.5;cursor:default}
+  .field .opts input[type=number]{width:104px;min-height:34px;padding:0.3rem 0.5rem;border-radius:17px;text-align:center;font-size:0.82rem}
+  .field .opts input.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+  .field .opts select{min-height:34px;padding:0.3rem 0.6rem;border-radius:17px;font-size:0.82rem}
+  .field .sub{font-size:0.72rem;color:var(--text-2)}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:0.5rem}
+  details summary{cursor:pointer;font-size:0.82rem;color:var(--text-2)}
+  details.more{border-top:1px solid var(--border-soft);padding:0.7rem 0 0.1rem;margin-bottom:0.7rem}
+  details.more>summary small{display:block;margin:0.15rem 0 0 1rem;font-size:0.72rem}
+  details.more[open]>summary{margin-bottom:0.7rem}
+  #favList{display:grid;grid-template-columns:1fr 1fr;gap:0 0.6rem;max-height:250px;overflow:auto;margin-top:0.4rem;padding:0.2rem 0.5rem;border:1px solid var(--border-soft);border-radius:6px}
+  .field label.fav-row{display:flex;align-items:center;gap:0.4rem;min-height:36px;cursor:pointer;color:var(--text-1);font-size:0.82rem}
+  .fav-row input{position:absolute;opacity:0;width:1px;height:1px}
+  .fav-row .star{font-size:1.1rem;color:var(--text-2);opacity:0.4}
+  .fav-row input:checked+.star{color:#f5b301;opacity:1}
+  .fav-row input:focus-visible+.star{outline:2px solid var(--accent);border-radius:3px}
+  .fav-row .fav-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fav-row small{color:var(--text-2);font-size:0.7rem}
   .checks label{display:flex;align-items:center;gap:0.4rem;font-size:0.82rem;margin:0.25rem 0}
   .btn{padding:0.55rem 1rem;border-radius:6px;border:1px solid var(--success-btn);background:var(--success-btn);color:#fff;font-size:0.9rem;cursor:pointer;width:100%}
   .btn:hover{background:var(--success-btn-hover)}
@@ -49,6 +80,25 @@
   .plan .leg{font-size:0.72rem;color:var(--text-2);grid-column:2/4;padding-top:0.15rem}
   .plan .time{font-weight:600;color:var(--accent);font-size:0.9rem;text-align:right}
   .notes{font-size:0.7rem;color:var(--text-2);margin-top:0.6rem}
+  /* The routes to choose from */
+  .ways{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:0.45rem;margin-bottom:0.9rem}
+  .way{display:flex;flex-direction:column;gap:0.2rem;text-align:left;padding:0.55rem 0.6rem;border-radius:8px;border:1px solid var(--border-soft);background:var(--bg);color:var(--text-2);cursor:pointer}
+  .way[aria-pressed=true]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent);background:var(--bg-hover)}
+  .way-name{font-size:0.72rem;font-weight:600;color:var(--accent)}
+  .way-main{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 0.4rem;font-size:0.78rem}
+  .way-main b{font-size:1.02rem;color:var(--text-1);white-space:nowrap}
+  .way small{font-size:0.7rem}
+  #planBody.busy{opacity:0.45;pointer-events:none}
+  .others{margin-top:0.25rem}
+  .others summary{font-size:0.75rem;color:var(--accent)}
+  .other{display:flex;justify-content:space-between;gap:0.6rem;width:100%;min-height:36px;align-items:center;margin-top:0.3rem;padding:0.35rem 0.6rem;border-radius:6px;border:1px solid var(--border-soft);background:var(--bg);color:var(--text-1);font-size:0.8rem;text-align:left;cursor:pointer}
+  .other:hover{border-color:var(--accent)}
+  .other small{color:var(--text-2);font-size:0.7rem;text-align:right}
+  .other-pin{display:flex;align-items:center;justify-content:center;border-radius:50%;background:#fff;border:2px solid #f5b301;color:#222;font-size:0.72rem;font-weight:700}
+  .plan .dot.via{background:#8e6cf0}
+  .plan .detail.warn{color:var(--warning,#f5b301)}
+  .parts{font-size:0.75rem;color:var(--text-2);margin:-0.4rem 0 0.8rem}
+  [hidden]{display:none!important}
   .err{color:var(--danger);font-size:0.85rem;margin-top:0.5rem}
   .chip.on{color:var(--text-1);border-color:var(--text-1)}
   .chip.mark{color:var(--accent);border-color:var(--accent)}
@@ -66,67 +116,109 @@
 {% block content %}
 <div class="content">
   <div class="route-grid">
-    <div>
-      <div class="card">
+    <div class="route-side">
+      <div class="card" id="formCard">
         <h2>{{ t.route_title }}</h2>
         {% if not planner_ready %}<p class="err">{{ t.route_no_valhalla }}</p>{% endif %}
-        <div class="field">
-          <label for="fromInput">{{ t.route_from }}</label>
-          <input type="text" id="fromInput" autocomplete="off" placeholder="{{ t.route_from_car if car_pos else t.route_search_hint }}">
-          <div class="suggest" id="fromSuggest"></div>
-        </div>
-        <div class="field">
-          <label for="toInput">{{ t.route_to }}</label>
-          <input type="text" id="toInput" autocomplete="off" placeholder="{{ t.route_search_hint }}">
-          <div class="suggest" id="toSuggest"></div>
-          {% if places %}<div class="chips" id="placeChips">
-            {% for p in places[:12] %}<span class="chip" data-lat="{{ p.lat }}" data-lon="{{ p.lon }}">{{ p.name }}</span>{% endfor %}
+        <div class="places">
+          <div class="field">
+            <label for="fromInput">{{ t.route_from }}</label>
+            <div class="with-btn">
+              <input type="text" id="fromInput" autocomplete="off" placeholder="{{ t.route_from_car if car_pos else t.route_search_hint }}">
+              <button type="button" class="icon-btn" id="swapBtn" title="{{ t.route_swap }}" aria-label="{{ t.route_swap }}">⇅</button>
+            </div>
+            <div class="suggest" id="fromSuggest"></div>
+          </div>
+          <div id="viaRows"></div>
+          <div class="field">
+            <label for="toInput">{{ t.route_to }}</label>
+            <input type="text" id="toInput" autocomplete="off" placeholder="{{ t.route_search_hint }}">
+            <div class="suggest" id="toSuggest"></div>
+            <button type="button" class="link-btn" id="viaAdd">+ {{ t.route_via_add }}</button>
+            {% if places %}<div class="chips" id="placeChips">
+              {% for p in places[:12] %}<button type="button" class="chip" data-lat="{{ p.lat }}" data-lon="{{ p.lon }}">{{ p.name }}</button>{% endfor %}
+            </div>{% endif %}
+          </div>
+          {% if mate and mate.places %}<div class="field">
+            <label id="mateLabel">{{ t.route_mate_places }}</label>
+            <div class="chips" id="mateCats"></div>
+            <div class="chips" id="matePlaces"></div>
           </div>{% endif %}
         </div>
-        {% if mate and mate.places %}<div class="field">
-          <label id="mateLabel">{{ t.route_mate_places }}</label>
-          <div class="chips" id="mateCats"></div>
-          <div class="chips" id="matePlaces"></div>
-        </div>{% endif %}
+
         <div class="field">
-          <label for="socInput">{{ t.route_soc }}{% if soc is not none %} · {{ t.route_soc_car }} {{ soc | round | int }} %{% endif %}</label>
-          <input type="number" id="socInput" min="1" max="100" step="1" value="{{ (soc | round | int) if soc is not none else '' }}">
+          <label>{{ t.route_depart }}</label>
+          <div class="opts" id="departOpts"><input type="datetime-local" id="departAt" aria-label="{{ t.route_depart }}" hidden></div>
         </div>
-        <details>
-          <summary>{{ t.route_options }}</summary>
-          <div class="row2">
-            <div class="field"><label for="atCharger">{{ t.route_at_charger }}</label><input type="number" id="atCharger" min="0" max="50" value="{{ rules.at_charger | int }}"></div>
-            <div class="field"><label for="atDest">{{ t.route_at_dest }}</label><input type="number" id="atDest" min="0" max="90" value="{{ rules.at_destination | int }}"></div>
-            <div class="field"><label for="upTo">{{ t.route_up_to }}</label><input type="number" id="upTo" min="30" max="100" value="{{ rules.charge_up_to | int }}"></div>
+        <div class="field">
+          <label for="socInput">{{ t.route_soc }}</label>
+          <div class="opts">
+            {% if soc is not none %}<button type="button" class="opt" id="socNow">{{ t.route_soc_now.replace('{pct}', (soc | round | int) | string) }}</button>{% endif %}
+            <input type="number" id="socInput" min="1" max="100" step="1" inputmode="numeric" placeholder="{{ t.route_other_pct }}">
           </div>
-          <div class="field">
-            <label for="kindSel">{{ t.route_kind }}</label>
-            <select id="kindSel"><option value="fast">{{ t.route_kind_fast }}</option><option value="eco">{{ t.route_kind_eco }}</option></select>
+        </div>
+        <div class="field">
+          <label>{{ t.route_at_dest }}</label>
+          <div class="opts" id="at_destinationOpts"><input type="number" min="0" max="100" inputmode="numeric" placeholder="{{ t.route_other_pct }}" aria-label="{{ t.route_at_dest }}"></div>
+        </div>
+        <div class="field">
+          <label>{{ t.route_stations }}</label>
+          <div class="opts" id="favs"></div>
+          <div class="sub" id="favHint"></div>
+          <div class="opts" id="stationOpts"></div>
+          <details id="favBox"><summary>{{ t.route_fav_choose }}</summary><div id="favList"></div></details>
+        </div>
+
+        <details class="more">
+          <summary>{{ t.route_options }}<small id="moreSum"></small></summary>
+          <div class="field"><label>{{ t.route_style }}</label>
+            <div class="opts" id="styleOpts"><select id="kmhSel" aria-label="{{ t.route_style_kmh }}">
+              <option value="">{{ t.route_style_kmh }}</option>{% for v in speeds %}<option value="{{ v }}">{{ v }} km/h</option>{% endfor %}
+            </select></div>
+            <div class="sub" id="styleHint"></div>
+          </div>
+          <div class="field"><label>{{ t.route_avoid }}</label><div class="opts" id="avoidOpts"></div></div>
+          <div class="field"><label>{{ t.route_up_to }}</label>
+            <div class="opts" id="charge_up_toOpts"><input type="number" min="30" max="100" inputmode="numeric" placeholder="{{ t.route_other_pct }}" aria-label="{{ t.route_up_to }}"></div></div>
+          <div class="field"><label>{{ t.route_at_charger }}</label>
+            <div class="opts" id="at_chargerOpts"><input type="number" min="0" max="50" inputmode="numeric" placeholder="{{ t.route_other_pct }}" aria-label="{{ t.route_at_charger }}"></div></div>
+          <div class="row2">
+            <div class="field"><label for="minKw">{{ t.route_min_kw }}</label><select id="minKw">{% for v in [50, 100, 150, 200, 300] %}<option value="{{ v }}">{{ v }} kW</option>{% endfor %}</select></div>
+            <div class="field"><label for="minMinutes">{{ t.route_min_minutes }}</label><select id="minMinutes">{% for v in [0, 5, 10, 15, 20, 30] %}<option value="{{ v }}">{{ v ~ ' min' if v else t.route_any }}</option>{% endfor %}</select></div>
           </div>
           <div class="checks">
-            <label><input type="checkbox" id="optSpeed" checked> {{ t.route_opt_speed }}</label>
-            <label><input type="checkbox" id="optWeather" checked> {{ t.route_opt_weather }}</label>
-            <label><input type="checkbox" id="optHeights" checked> {{ t.route_opt_heights }}</label>
+            <label><input type="checkbox" id="optSpeed"> {{ t.route_opt_speed }}</label>
+            <label><input type="checkbox" id="optWeather"> {{ t.route_opt_weather }}</label>
+            <label><input type="checkbox" id="optHeights"> {{ t.route_opt_heights }}</label>
           </div>
         </details>
         <button class="btn" id="planBtn" {% if not planner_ready %}disabled{% endif %}>{{ t.route_plan }}</button>
-        <div class="err" id="planErr" style="display:none"></div>
+        <div class="err" id="planErr" role="alert" hidden></div>
         <div class="hint">{{ t.route_long_press }}</div>
       </div>
 
-      <div class="card" id="resultCard" style="display:none;margin-top:0.8rem">
-        <div class="sum">
-          <div><b id="sumKm">–</b><span>{{ t.route_sum_km }}</span></div>
-          <div><b id="sumTime">–</b><span>{{ t.route_sum_time }}</span></div>
-          <div><b id="sumArrive">–</b><span>{{ t.route_sum_arrive }}</span></div>
+      <div class="card" id="resultCard" hidden style="margin-top:0.8rem">
+        <div class="err" id="oldHint" hidden style="margin:0 0 0.7rem">{{ t.route_old }}</div>
+        <button type="button" class="link-btn" id="editBtn">{{ t.route_edit }}</button>
+        <div class="ways" id="ways"></div>
+        <div class="hint" id="wayBusy" hidden>{{ t.route_way_planning }}</div>
+        <div id="planBody">
+          <div class="sum">
+            <div><b id="sumKm">–</b><span>{{ t.route_sum_km }}</span></div>
+            <div><b id="sumTime">–</b><span>{{ t.route_sum_time }}</span></div>
+            <div><b id="sumArrive">–</b><span>{{ t.route_sum_arrive }}</span></div>
+          </div>
+          <div class="parts" id="sumDrive"></div>
+          <div class="err" id="shortBox" hidden style="margin:0 0 0.8rem"></div>
+          <div class="advice" id="adviceBox" hidden>
+            <div class="sign" id="adviceSign"></div>
+            <div><span id="adviceText"></span><small id="adviceFaster"></small></div>
+          </div>
+          <ul class="plan" id="planList"></ul>
+          <button type="button" class="link-btn" id="resetStops" hidden>{{ t.route_reset_stops }}</button>
         </div>
-        <div class="advice" id="adviceBox" style="display:none">
-          <div class="sign" id="adviceSign"></div>
-          <div><span id="adviceText"></span><small id="adviceFaster"></small></div>
-        </div>
-        <ul class="plan" id="planList"></ul>
         <button class="btn ghost" id="sendBtn">{{ t.route_send }}</button>
-        <div class="notes" id="planNotes"></div>
+        <details class="notes"><summary>{{ t.route_notes }}</summary><div id="planNotes"></div></details>
       </div>
     </div>
     <div class="route-map" id="routeMap"></div>
@@ -136,224 +228,10 @@
 
 {% block scripts %}
 {% include "_map_scripts.html" %}
-<script nonce="{{ csp_nonce }}">
-(function(){
-  const T = {{ {
-    "car": t.route_from_car, "charge": t.route_charge_min, "leg": t.route_leg, "advised": t.route_advised,
-    "adviceText": t.route_advice, "faster": t.route_faster, "stops": t.route_stops_word, "sent": t.route_sent,
-    "errPlaces": t.route_err_places, "errSoc": t.route_err_soc, "errPlan": t.route_err_plan, "start": t.route_start,
-    "arrive": t.route_arrive_short, "leave": t.route_leave_short, "dest": t.route_to,
-    "home": t.route_mate_home, "mateFrom": t.route_mate_from, "mapSearch": t.route_map_search, "goHere": t.route_go_here,
-    "asStart": t.route_as_start, "pin": t.route_pin, "tablet": t.route_from_tablet
-  } | tojson }};
-  const CAR = {{ car_pos | tojson }};
-  const MATE = {{ mate | tojson }};
-  const PLACES = {{ places | tojson }};
-  const map = L.map('routeMap', { zoomControl: true, attributionControl: false });
-  IDmateMap.baseLayer('{{ map_tile_url }}', { maxZoom: 17 }).addTo(map);
-  if (CAR) map.setView(CAR, 9); else map.setView([51.2, 10.4], 6);
-  const mateLayer = L.layerGroup().addTo(map);       // Mate's places (L-018)
-  const layer = L.layerGroup().addTo(map);
-  const pinLayer = L.layerGroup().addTo(map);        // the point chosen on the map or in a list
-  const fromInput = document.getElementById('fromInput'), toInput = document.getElementById('toInput');
-  let from = null, to = null, planId = null;
-  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-  const setTo = p => { to = p; toInput.value = p.name; };
-  const setFrom = p => { from = p; fromInput.value = p.name; };
-
-  // Own places first when typing (L-018): Mate's from the tablet, then IDmate's
-  const own = [];
-  ((MATE && MATE.places) || []).forEach(p => own.push({ name: p.name, detail: [p.address, T.tablet].filter(Boolean).join(' · '),
-    lat: p.lat, lon: p.lon, hay: (p.name + ' ' + (p.address || '')).toLowerCase() }));
-  (PLACES || []).forEach(p => own.push({ name: p.name, detail: 'IDmate', lat: p.lat, lon: p.lon, hay: String(p.name).toLowerCase() }));
-  const ownMatches = q => { q = q.toLowerCase(); return own.filter(p => p.hay.includes(q)).slice(0, 5); };
-
-  function pick(inputId, boxId, set) {
-    const input = document.getElementById(inputId), box = document.getElementById(boxId);
-    let timer = null, asked = 0;
-    function list(items) {
-      box.innerHTML = '';
-      items.forEach(it => {
-        const d = el('div', null, it.name);
-        d.appendChild(el('small', null, it.detail || ''));
-        d.addEventListener('click', () => { input.value = it.name; set(it); box.style.display = 'none'; });
-        box.appendChild(d);
-      });
-      box.style.display = items.length ? 'block' : 'none';
-    }
-    input.addEventListener('input', () => {
-      set(null);
-      clearTimeout(timer);
-      const q = input.value.trim(), mine = q.length >= 2 ? ownMatches(q) : [];
-      list(mine);
-      if (q.length < 3) return;
-      const n = ++asked;
-      timer = setTimeout(async () => {
-        const r = await fetch('/api/route/search?q=' + encodeURIComponent(q)).then(x => x.json()).catch(() => ({items: []}));
-        if (n === asked) list(mine.concat(r.items || []));
-      }, 400);
-    });
-    document.addEventListener('click', e => { if (!box.contains(e.target) && e.target !== input) box.style.display = 'none'; });
-  }
-  pick('fromInput', 'fromSuggest', v => from = v);
-  pick('toInput', 'toSuggest', v => to = v);
-
-  // A point offers: go there now, or start from there
-  function offer(p) {
-    const d = el('div'); d.appendChild(el('b', null, p.name));
-    if (p.detail) d.appendChild(el('div', 'pop-detail', p.detail));
-    const b = el('div', 'pop-btns');
-    const go = el('button', 'btn', T.goHere); go.addEventListener('click', () => { map.closePopup(); setTo(p); showPoint(p); plan(); });
-    const st = el('button', 'btn ghost', T.asStart); st.addEventListener('click', () => { map.closePopup(); setFrom(p); });
-    b.appendChild(go); b.appendChild(st); d.appendChild(b);
-    return d;
-  }
-  function showPoint(p, open) {
-    pinLayer.clearLayers();
-    const m = L.circleMarker([p.lat, p.lon], { radius: 9, color: '#fff', weight: 2, fillColor: '#e05050', fillOpacity: 1 }).addTo(pinLayer);
-    m.bindPopup(() => offer(p));
-    if (!map.getBounds().pad(-0.1).contains([p.lat, p.lon])) map.setView([p.lat, p.lon], Math.max(map.getZoom(), 12));
-    if (open) m.openPopup();
-  }
-  const placeOf = p => ({ name: p.name, detail: p.address || '', lat: p.lat, lon: p.lon });
-  const choose = p => { setTo(p); showPoint(p); };
-
-  document.querySelectorAll('#placeChips .chip').forEach(c => c.addEventListener('click', () =>
-    choose({ name: c.textContent, lat: +c.dataset.lat, lon: +c.dataset.lon })));
-
-  // Mate's places (L-018): home, then the lists as Mate has them; a list opens its places
-  if (MATE && MATE.places && MATE.places.length) {
-    const cats = document.getElementById('mateCats'), box = document.getElementById('matePlaces');
-    const chip = (text, cls, on) => { const c = el('span', 'chip' + (cls ? ' ' + cls : ''), text); c.addEventListener('click', on); return c; };
-    const home = MATE.places.find(p => p.home);
-    if (home) cats.appendChild(chip(T.home, 'mark', () => choose(placeOf(home))));
-    let open = null;
-    MATE.categories.forEach(c => {
-      const k = chip(c.name, '', () => {
-        box.innerHTML = '';
-        cats.querySelectorAll('.chip').forEach(x => x.classList.remove('on'));
-        if (open === c.id) { open = null; return; }
-        open = c.id; k.classList.add('on');
-        MATE.places.filter(p => p.category === c.id).slice(0, 40)
-          .forEach(p => box.appendChild(chip(p.name, p.pinned ? 'mark' : '', () => choose(placeOf(p)))));
-      });
-      cats.appendChild(k);
-    });
-    if (MATE.updated_at) document.getElementById('mateLabel').title = T.mateFrom.replace('{at}', new Date(MATE.updated_at).toLocaleString());
-    MATE.places.forEach(p => L.circleMarker([p.lat, p.lon], { radius: p.home ? 7 : 5, color: '#fff', weight: 1.5, fillColor: '#8e6cf0', fillOpacity: 0.9 })
-      .bindTooltip(p.name).bindPopup(() => offer(placeOf(p))).addTo(mateLayer));
-  }
-
-  // Search on the map itself
-  const Search = L.Control.extend({ options: { position: 'topright' }, onAdd() {
-    const d = L.DomUtil.create('div', 'field map-search');
-    const i = el('input'); i.type = 'text'; i.id = 'mapSearch'; i.autocomplete = 'off'; i.placeholder = T.mapSearch;
-    const s = el('div', 'suggest'); s.id = 'mapSuggest';
-    d.appendChild(i); d.appendChild(s);
-    L.DomEvent.disableClickPropagation(d); L.DomEvent.disableScrollPropagation(d);
-    return d;
-  } });
-  new Search().addTo(map);
-  pick('mapSearch', 'mapSuggest', it => { if (it) showPoint(it, true); });
-
-  // Pressed long (right-click on a PC): "I want to go there now" - destination there, planned at once
-  map.on('contextmenu', async e => {
-    const p = { name: T.pin, lat: +e.latlng.lat.toFixed(6), lon: +e.latlng.lng.toFixed(6) };
-    setTo(p); showPoint(p);
-    const name = await Promise.race([
-      fetch('/api/route/reverse?lat=' + p.lat + '&lon=' + p.lon).then(x => x.json()).then(j => j.name || '').catch(() => ''),
-      new Promise(r => setTimeout(() => r(''), 3000))]);
-    if (to !== p) return;                      // another destination was chosen meanwhile
-    if (name) { p.name = name; toInput.value = name; }
-    plan();
-  });
-
-  const clock = s => new Date(Date.now() + s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  const dur = m => { m = Math.round(m); return m >= 60 ? Math.floor(m / 60) + ' h ' + String(m % 60).padStart(2, '0') : m + ' min'; };
-  const pct = p => (p == null ? '–' : Math.round(p) + ' %');
-
-  function show(d) {
-    layer.clearLayers(); pinLayer.clearLayers();
-    const pts = (d.route && d.route.points) || [];
-    if (pts.length) {
-      const line = L.polyline(pts, { color: getComputedStyle(document.body).getPropertyValue('--accent') || '#2ec4b6', weight: 5, opacity: 0.85 }).addTo(layer);
-      map.fitBounds(line.getBounds(), { padding: [30, 30] });
-      L.circleMarker(pts[0], { radius: 7, color: '#fff', weight: 2, fillColor: '#2ec4b6', fillOpacity: 1 }).addTo(layer);
-      L.circleMarker(pts[pts.length - 1], { radius: 8, color: '#fff', weight: 2, fillColor: '#e05050', fillOpacity: 1 }).addTo(layer);
-    }
-    (d.stops || []).forEach(s => L.circleMarker([s.lat, s.lon], { radius: 8, color: '#fff', weight: 2, fillColor: '#f5b301', fillOpacity: 1 })
-      .bindTooltip((s.name || s.operator || '') + ' · ' + s.kw + ' kW').addTo(layer));
-
-    document.getElementById('sumKm').textContent = Math.round(((d.route || {}).distance_m || 0) / 1000) + ' km';
-    document.getElementById('sumTime').textContent = dur(d.trip_min || 0);
-    document.getElementById('sumArrive').textContent = pct(d.arrive_pct);
-
-    const sp = d.speed, box = document.getElementById('adviceBox');
-    if (sp && sp.kmh && sp.kmh.length) {
-      const seq = sp.kmh.filter((v, i) => i === 0 || sp.kmh[i - 1] !== v);
-      document.getElementById('adviceSign').textContent = sp.kmh[0];
-      document.getElementById('adviceText').textContent = T.adviceText.replace('{kmh}', seq.join(' → '));
-      const f = sp.faster;
-      document.getElementById('adviceFaster').textContent = f ? T.faster.replace('{kmh}', f.kmh)
-        .replace('{min}', (Math.round(f.trip_min - d.trip_min) >= 0 ? '+' : '') + Math.round(f.trip_min - d.trip_min))
-        .replace('{stops}', f.stops - (d.stops || []).length ? ', ' + ((f.stops - (d.stops || []).length) > 0 ? '+' : '') + (f.stops - (d.stops || []).length) + ' ' + T.stops : '') : '';
-      box.style.display = '';
-    } else box.style.display = 'none';
-
-    const list = document.getElementById('planList'); list.innerHTML = '';
-    const start = el('li'); start.appendChild(el('span', 'dot'));
-    const st = el('div'); st.appendChild(el('div', 'name', (d.request && d.request.from && d.request.from.name) || T.car));
-    st.appendChild(el('div', 'detail', pct(d.request && d.request.soc))); start.appendChild(st); start.appendChild(el('div', 'time', clock(0)));
-    list.appendChild(start);
-    let prevM = 0;
-    const stops = d.stops || [];
-    stops.forEach(s => {
-      const li = el('li'); li.appendChild(el('span', 'dot charge'));
-      const b = el('div'); b.appendChild(el('div', 'name', (s.name || s.operator || '?') + ' · ' + s.kw + ' kW'));
-      b.appendChild(el('div', 'detail', T.arrive + ' ' + pct(s.arrive_pct) + ' → ' + T.leave + ' ' + pct(s.leave_pct) + ' · ' + T.charge.replace('{min}', Math.max(1, Math.round(s.charge_min)))));
-      li.appendChild(b); li.appendChild(el('div', 'time', clock(s.eta_s || 0)));
-      li.appendChild(el('div', 'leg', T.leg.replace('{km}', Math.round((s.at_m - prevM) / 1000)) + (s.leg_kmh ? ' · ' + T.advised.replace('{kmh}', s.leg_kmh) : '')));
-      prevM = s.at_m; list.appendChild(li);
-    });
-    const end = el('li'); end.appendChild(el('span', 'dot end'));
-    const e = el('div'); e.appendChild(el('div', 'name', (d.request && d.request.to && d.request.to.name) || T.dest));
-    e.appendChild(el('div', 'detail', pct(d.arrive_pct))); end.appendChild(e);
-    end.appendChild(el('div', 'time', clock((d.trip_min || 0) * 60)));
-    const lastKmh = sp && sp.kmh && sp.kmh.length ? sp.kmh[sp.kmh.length - 1] : null;
-    end.appendChild(el('div', 'leg', T.leg.replace('{km}', Math.round((((d.route || {}).distance_m || 0) - prevM) / 1000)) + (lastKmh ? ' · ' + T.advised.replace('{kmh}', lastKmh) : '')));
-    list.appendChild(end);
-    document.getElementById('planNotes').textContent = (d.notes || []).join(' · ');
-    document.getElementById('resultCard').style.display = '';
-  }
-
-  async function plan() {
-    const err = document.getElementById('planErr'); err.style.display = 'none';
-    if (!to || (!from && !CAR)) { err.textContent = T.errPlaces; err.style.display = ''; return; }
-    const btn = document.getElementById('planBtn');
-    if (btn.disabled) return;
-    btn.disabled = true;
-    const body = {
-      from: from, to: to, soc: document.getElementById('socInput').value,
-      at_charger: document.getElementById('atCharger').value, at_destination: document.getElementById('atDest').value,
-      charge_up_to: document.getElementById('upTo').value, kind: document.getElementById('kindSel').value,
-      speed: document.getElementById('optSpeed').checked, weather: document.getElementById('optWeather').checked,
-      heights: document.getElementById('optHeights').checked
-    };
-    try {
-      const r = await fetch('/api/route/plan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const d = await r.json();
-      if (!r.ok) { err.textContent = d.error === 'no_soc' ? T.errSoc : d.error === 'no_places' ? T.errPlaces : T.errPlan; err.style.display = ''; return; }
-      planId = d.id; show(d);
-    } catch (e) { err.textContent = T.errPlan; err.style.display = ''; }
-    finally { btn.disabled = false; }
-  }
-  document.getElementById('planBtn').addEventListener('click', plan);
-
-  document.getElementById('sendBtn').addEventListener('click', async () => {
-    if (!planId) return;
-    const r = await fetch('/api/route/send', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: planId }) });
-    if (r.ok) toast(T.sent, 'success'); else toast({{ t.common_error | tojson }}, 'error');
-  });
-})();
-</script>
+{% set words = {} %}{% for k, v in t.items() if k.startswith('route_') %}{% set _ = words.update({k[6:]: v}) %}{% endfor %}
+<script id="routeData" type="application/json">{{ {
+  "t": words, "car": car_pos, "soc": soc, "mate": mate, "places": places, "prefs": prefs, "networks": networks, "tiles": map_tile_url
+} | tojson }}</script>
+<script src="{{ url_for('static', filename='route-form.js') }}?v={{ app_version }}"></script>
+<script src="{{ url_for('static', filename='route.js') }}?v={{ app_version }}"></script>
 {% endblock %}

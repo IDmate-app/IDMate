@@ -16,6 +16,13 @@ ROUTE_TIMEOUT_S = 30.0
 CHARGER_CUTOFF_M = 300
 # Valhalla's maneuver type "take the ferry"
 FERRY_ENTER = 28
+# how much the distance weighs against the time (Valhalla's use_distance, 0..1) for the kinds of route that
+# weigh it: 0.33 is half a minute per kilometre (choices.MIN_PER_KM). The shortest is not asked with 1.0 nor
+# with "shortest": those lead over farm tracks for a few metres less (Mate Navi L-081)
+BY_DISTANCE = {"best": 0.33, "short": 0.9}
+# what the driver can avoid, and the costing value that does it
+AVOID = {"ferries": ("use_ferry", 0.0), "motorways": ("use_highways", 0.0), "tolls": ("use_tolls", 0.0),
+         "borders": ("country_crossing_penalty", 3600)}
 
 
 class HttpError(IOError):
@@ -70,13 +77,15 @@ def check_url(base_url):
     return url
 
 
-def route_request(points, kind="fast", charger_points=(), language=None):
+def route_request(points, kind="fast", charger_points=(), language=None, avoid=(), alternates=0, through=()):
     """The request for a route over [points] ((lat, lon), start first, destination last). A planned charger
     ([charger_points]: indexes of [points]) only on a road right by it, and never the motorway or a fast
     road beside it ("Ich wurde an der Ladestation vorbei navigiert … die Route ging einfach die Autobahn
     weiter geradeaus"): put on the carriageway, the stop is a point the route drives by at full speed.
     The economical route is reckoned with a top speed of 120, so it stays on the motorway instead of
-    crawling over country roads ("sparsam soll nicht bewirken dass er über land kriechen will")."""
+    crawling over country roads ("sparsam soll nicht bewirken dass er über land kriechen will").
+    [avoid]: keys of AVOID. [alternates]: so many other routes besides. [through]: points to drive through
+    without a stop, each with the index of the point it comes before (direction.anchors)."""
     chargers = set(charger_points)
     locs = []
     for i, p in enumerate(points):
@@ -84,13 +93,23 @@ def route_request(points, kind="fast", charger_points=(), language=None):
         if i in chargers:
             loc["search_cutoff"] = CHARGER_CUTOFF_M
             loc["search_filter"] = {"max_road_class": "primary"}
+        for k, p2 in through:
+            if k == i:
+                locs.append({"lat": p2[0], "lon": p2[1], "type": "through"})
         locs.append(loc)
     directions = {"units": "kilometers"}
     if language:
         directions["language"] = language
     body = {"locations": locs, "costing": "auto", "directions_options": directions}
+    auto = {AVOID[a][0]: AVOID[a][1] for a in AVOID if a in avoid}
     if kind == "eco":
-        body["costing_options"] = {"auto": {"top_speed": 120}}
+        auto["top_speed"] = 120
+    if kind in BY_DISTANCE:
+        auto["use_distance"] = BY_DISTANCE[kind]
+    if auto:
+        body["costing_options"] = {"auto": auto}
+    if alternates:
+        body["alternates"] = alternates
     return body
 
 
@@ -120,8 +139,28 @@ def parse_route(text):
             "steps": steps, "legs": legs}
 
 
-def route(base_url, points, kind="fast", charger_points=(), http=None, language=None, timeout=ROUTE_TIMEOUT_S):
-    """One route of [kind] ("fast" or "eco") over [points]."""
+def parse_routes(text):
+    """Every route of the answer: the first, then its alternatives (those that can be read)."""
+    data = json.loads(text) if isinstance(text, str) else text
+    out = [parse_route(data)]
+    for a in data.get("alternates") or []:
+        try:
+            out.append(parse_route(a))
+        except ValueError:
+            continue
+    return out
+
+
+def route(base_url, points, kind="fast", charger_points=(), http=None, language=None, timeout=ROUTE_TIMEOUT_S,
+          avoid=(), through=()):
+    """One route of [kind] ("fast", "eco", "best", "short") over [points]."""
     http = http or default_http
-    body = json.dumps(route_request(points, kind, charger_points, language))
+    body = json.dumps(route_request(points, kind, charger_points, language, avoid, through=through))
     return parse_route(http(check_url(base_url) + "/route", body, timeout))
+
+
+def routes(base_url, points, kind="fast", http=None, language=None, timeout=ROUTE_TIMEOUT_S, avoid=(), alternates=0):
+    """The route of [kind] over [points] and up to [alternates] others."""
+    http = http or default_http
+    body = json.dumps(route_request(points, kind, (), language, avoid, alternates))
+    return parse_routes(http(check_url(base_url) + "/route", body, timeout))

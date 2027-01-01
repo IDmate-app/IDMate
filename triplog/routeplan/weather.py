@@ -6,10 +6,12 @@ point nearest to it at the hour the car gets there. Without an answer the plan i
 before and the notes say so.
 """
 
+import copy
 import json
 import math
 import threading
 import time
+from collections import OrderedDict
 
 from .chargers import distance_m
 from .track import Conditions
@@ -23,6 +25,11 @@ KEEP_MS = 30 * 60_000
 # a failed request is not asked again for this long (each planning would wait for its timeouts), then again
 FAILED_KEEP_MS = 2 * 60_000
 TIMEOUT_S = 8.0
+# days of hours asked for: today and tomorrow, for a later start up to as many as the service has
+DAYS = 2
+MAX_DAYS = 16
+# answers kept: one per route to choose from
+KEEP = 4
 
 
 def _now_ms():
@@ -101,11 +108,16 @@ def points(line):
     return list(dict.fromkeys((_round1(p[0]), _round1(p[1])) for p in out))
 
 
-def url(pts, base=FORECAST_URL):
+def days_for(ahead_ms):
+    """The days to ask for so that a trip starting [ahead_ms] from now is in them with a day to spare."""
+    return min(MAX_DAYS, DAYS + max(0, int(ahead_ms // 86_400_000)) + (1 if ahead_ms > 3_600_000 else 0))
+
+
+def url(pts, base=FORECAST_URL, days=DAYS):
     return (base + "?latitude=" + ",".join("%.1f" % p[0] for p in pts) +
             "&longitude=" + ",".join("%.1f" % p[1] for p in pts) +
             "&hourly=temperature_2m,wind_speed_10m,wind_direction_10m,precipitation"
-            "&wind_speed_unit=ms&timeformat=unixtime&forecast_days=2")
+            "&wind_speed_unit=ms&timeformat=unixtime&forecast_days=%d" % days)
 
 
 def _num(a, i):
@@ -141,33 +153,37 @@ def parse(pts, text, now_ms=_now_ms):
                    field("precipitation"), now_ms)
 
 
-# the points' key, until when the answer counts, the answer
-_kept = None
+# the points' key -> until when the answer counts, the answer; the newest last
+_kept = OrderedDict()
 _lock = threading.Lock()
 
 
 def clear():
-    global _kept
     with _lock:
-        _kept = None
+        _kept.clear()
 
 
 def along(line, http, now_ms=_now_ms, said=None, base=FORECAST_URL):
     """The weather along [line], asked once and kept KEEP_MS for the same points; a failed request only
     FAILED_KEEP_MS. [said] tells the notes what came."""
-    global _kept
     pts = points(line)
     if len(pts) < 2:
         return None
-    key = ";".join("%r,%r" % p for p in pts)
     wall = _now_ms()
+    days = days_for(now_ms() - wall)
+    key = (days, ";".join("%r,%r" % p for p in pts))
     with _lock:
-        if _kept is not None and _kept[0] == key and wall < _kept[1]:
-            return _kept[2]
+        got = _kept.get(key)
+    if got is not None and wall < got[0]:
+        # the same hours, for the start of this trip
+        w = copy.copy(got[1])
+        if w is not None:
+            w.now_ms = now_ms
+        return w
     failed = False
     w = None
     try:
-        w = parse(pts, http(url(pts, base), None, TIMEOUT_S), now_ms)
+        w = parse(pts, http(url(pts, base, days), None, TIMEOUT_S), now_ms)
     except Exception as e:
         failed = True
         if said is not None:
@@ -175,8 +191,11 @@ def along(line, http, now_ms=_now_ms, said=None, base=FORECAST_URL):
     if said is not None:
         if w is not None:
             said(w.describe())
-        elif not failed and (_kept is None or _kept[0] != key):
+        elif not failed:
             said("weather: no hours in the answer - planned without it")
     with _lock:
-        _kept = (key, wall + (FAILED_KEEP_MS if failed else KEEP_MS), w)
+        _kept[key] = (wall + (FAILED_KEEP_MS if failed else KEEP_MS), w)
+        _kept.move_to_end(key)
+        while len(_kept) > KEEP:
+            _kept.popitem(last=False)
     return w

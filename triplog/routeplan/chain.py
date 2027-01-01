@@ -199,7 +199,7 @@ class Model:
         outside = OUTSIDE_MIN if rules.preferred and not corridor.preferred(c.charger, rules) else 0.0
         rated = POOR_MIN if rank == 0 else (UNRATED_MIN if rank == 1 else 0.0)
         # of equals the stronger charger, then the one further along
-        return STOP_MIN + c.detour_s / 60.0 + outside + rated + TIE_KW * (MAX_KW - min(c.charger.kw, MAX_KW))
+        return STOP_MIN + rules.stop_penalty_minutes + c.detour_s / 60.0 + outside + rated + TIE_KW * (MAX_KW - min(c.charger.kw, MAX_KW))
 
 
 def _first_level(lo, hi, ok):

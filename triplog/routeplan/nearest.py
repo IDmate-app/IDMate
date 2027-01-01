@@ -38,6 +38,18 @@ def _reach(lat, rings):
     return rings * CELL * M_PER_DEG * min(1.0, math.cos(math.radians(min(89.0, abs(lat) + (rings + 1) * CELL)))) * 0.99
 
 
+def within(points, at, near_m):
+    """Whether any point of [points] is within [near_m] of [at]: only the cells that near are looked at."""
+    rings = 1
+    while _reach(at[0], rings) < near_m and rings < 50:
+        rings += 1
+    cells = _grid(points)
+    la = math.floor(at[0] / CELL)
+    lo = math.floor(at[1] / CELL)
+    return any(distance_m(points[i], at) <= near_m for a in range(la - rings, la + rings + 1)
+               for b in range(lo - rings, lo + rings + 1) for i in cells.get((a, b), ()))
+
+
 def nearest(points, at, lo=0, hi=None):
     """The index in [lo, hi] (hi: the last) of the point of [points] nearest to [at], and the distance."""
     if hi is None:

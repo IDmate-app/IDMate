@@ -4,18 +4,27 @@ route over IDmate's own Valhalla, the car's own consumption model and level,
 heights, weather and the speed worth driving per stretch. A plan can be sent
 to the display app: Mate takes route and stops over in the car.
 
-Pages: /route. JSON: /api/route/search, /api/route/reverse, /api/route/plan,
-/api/route/send. The display app fetches what was sent through the read API
-(/api/v1/route-plan) and sends its own places there (/api/v1/places, L-018):
-the tab offers them beside IDmate's.
+Since L-036 as Mate Navi offers it before the start: up to three routes to choose
+from, each with its own stops, the favourite charging networks, what to avoid, the
+driving style, other chargers for a stop; what the page is set to is kept per
+vehicle (route_prefs).
+
+Pages: /route. JSON: /api/route/search, /api/route/reverse, /api/route/prefs,
+/api/route/plan, /api/route/plan/<id>/way/<n>, /api/route/send. The display app
+fetches what was sent through the read API (/api/v1/route-plan) and sends its own
+places there (/api/v1/places, L-018): the tab offers them beside IDmate's.
 """
 import json
+import math
+import threading
 import time
 import urllib.parse
 import urllib.request
+from collections import OrderedDict
 from datetime import datetime, timezone
 
 import config
+import route_prefs
 from flask import Blueprint, jsonify, render_template, request
 from flask_login import login_required
 
@@ -33,8 +42,12 @@ MATE_CATEGORIES_MAX = 50
 MATE_PLACES_MAX = 500
 MATE_NAME_MAX = 100
 MATE_ADDRESS_MAX = 200
-# Defaults as Mate Navi's (Settings): least level at a charger and at the destination, charged up to.
-DEFAULT_RULES = {"at_charger": 10.0, "at_destination": 15.0, "charge_up_to": 80.0, "min_kw": 100}
+# The driver's own stops and the chargers chosen or taken out: at most this many; a start at most this far ahead.
+VIA_MAX = 8
+STOPS_MAX = 20
+DEPART_MAX_S = 14 * 86400
+# The points of a route's line for choosing and in the database.
+DB_LINE_POINTS = 1500
 
 _last_search = [0.0]
 
@@ -95,9 +108,11 @@ def route_page():
         places = [dict(r) for r in db.execute(
             "SELECT name, lat, lon, category FROM locations ORDER BY name").fetchall()]
         mate = mate_places(db, v["id"]) if v is not None else None
+        prefs = route_prefs.load(db, v["id"]) if v is not None else route_prefs.clean(None)
+        nets = route_prefs.networks(db)
     finally:
         db.close()
-    return render_template("route.html", soc=soc, car_pos=pos, places=places, mate=mate, rules=DEFAULT_RULES,
+    return render_template("route.html", soc=soc, car_pos=pos, places=places, mate=mate, prefs=prefs, networks=nets, speeds=route_prefs.SPEEDS,
                            planner_ready=bool(config.VALHALLA_URL))
 
 
@@ -230,9 +245,93 @@ def _point(d):
     return (lat, lon) if -90 <= lat <= 90 and -180 <= lon <= 180 else None
 
 
+class Trip:
+    """A trip just planned, kept for the other routes to choose from and for changes of its stops."""
+
+    def __init__(self, vehicle_id, start, dest, args, req, ways):
+        self.vehicle_id = vehicle_id
+        self.start = start
+        self.dest = dest
+        self.args = args
+        self.req = req
+        self.ways = [{"kind": k, "route": r, "result": None, "take": [], "skip": []} for k, r in ways]
+
+    def plan(self, n, take=(), skip=()):
+        """Way [n] with its charging stops, kept to those chosen ([take]) and without those taken out ([skip])."""
+        import routeplan
+        w = self.ways[n]
+        if w["result"] is None or w["take"] != take or w["skip"] != skip:
+            t0 = time.monotonic()
+            r = routeplan.plan_trip(self.start, self.dest, base=w["route"], kind=w["kind"], take=take, skip=skip, **self.args)
+            w["result"], w["take"], w["skip"] = r, take, skip
+            log.info("route: %s planned, %.0f km, %d stop(s), %.0f %% at the end, %.1f s", w["kind"],
+                     (r.get("route") or {}).get("distance_m", 0) / 1000, len(r.get("stops") or []), r.get("arrive_pct") or 0,
+                     time.monotonic() - t0)
+        return w["result"]
+
+    def figures(self):
+        """Each way's length, time and names - with the charging stops once all of them are planned."""
+        from routeplan import choices
+        full = all(w["result"] for w in self.ways)
+        km = [((w["result"]["route"] if full else w["route"])["distance_m"] or 0) / 1000 for w in self.ways]
+        mins = [w["result"]["trip_min"] if full else w["route"]["duration_s"] / 60 for w in self.ways]
+        return [{"kind": w["kind"], "roles": r, "km": round(k, 1), "min": round(m, 1), "planned": w["result"] is not None}
+                for w, r, k, m in zip(self.ways, choices.roles(km, mins), km, mins)]
+
+
+# plan id -> Trip, the newest last; only what the page is working on
+_trips = OrderedDict()
+_trips_lock = threading.Lock()
+TRIPS_KEEP = 8
+
+
+def _trip(db, plan_id):
+    """The trip [plan_id] of the active vehicle, None when it is no longer kept."""
+    v = active_vehicle(db)
+    with _trips_lock:
+        t = _trips.get(plan_id)
+    return t if t is not None and v is not None and t.vehicle_id == v["id"] else None
+
+
+def _number(x):
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
+
+
+def _named(d, at):
+    return {"lat": at[0], "lon": at[1], "name": _text(d.get("name"), MATE_NAME_MAX) or None if isinstance(d, dict) else None}
+
+
+def _lines_for_db(result):
+    """The plan as kept: its line thinned - the car gets a few hundred points of it."""
+    from routeplan import thin
+    return {**result, "route": {**result["route"], "points": thin(result["route"]["points"], DB_LINE_POINTS)}}
+
+
+@route_bp.route("/api/route/prefs", methods=["POST"])
+@login_required
+def prefs_save():
+    """What the page is set to, kept for the vehicle (route_prefs)."""
+    db = get_db()
+    try:
+        v = active_vehicle(db)
+        if v is None:
+            return jsonify({"error": "no_vehicle"}), 400
+        p = route_prefs.clean(request.get_json(silent=True), route_prefs.load(db, v["id"]))
+        route_prefs.save(db, v["id"], p)
+        return jsonify({"ok": True, "prefs": p})
+    finally:
+        db.close()
+
+
 @route_bp.route("/api/route/plan", methods=["POST"])
 @login_required
 def plan():
+    """The routes to choose from, the first of them with its charging stops; the page asks for the others
+    after it (/api/route/plan/<id>/way/<n>)."""
     if not config.VALHALLA_URL:
         return jsonify({"error": "no_valhalla"}), 503
     body = request.get_json(silent=True) or {}
@@ -242,46 +341,74 @@ def plan():
         if v is None:
             return jsonify({"error": "no_vehicle"}), 400
         car, soc_now = car_for(db, v)
-        start = _point(body.get("from")) or _car_position(v["device"])
+        start = _point(body.get("from")) or (_car_position(v["device"]) if not body.get("from") else None)
         dest = _point(body.get("to"))
         if not start or not dest:
             return jsonify({"error": "no_places"}), 400
-        try:
-            soc = float(body.get("soc")) if body.get("soc") not in (None, "") else soc_now
-        except (TypeError, ValueError):
-            soc = soc_now
+        soc = _number(body.get("soc"))
+        soc = soc_now if soc is None else soc
         if soc is None:
             return jsonify({"error": "no_soc"}), 400
-        rules = dict(DEFAULT_RULES)
-        for k in ("at_charger", "at_destination", "charge_up_to"):
-            if body.get(k) not in (None, ""):
-                try:
-                    rules[k] = max(0.0, min(100.0, float(body[k])))
-                except (TypeError, ValueError):
-                    pass
-        via = [p for p in (_point(x) for x in (body.get("via") or [])) if p]
+        prefs = route_prefs.clean(body.get("settings"), route_prefs.load(db, v["id"]))
+        stops = [(x, p) for x, p in ((x, _point(x)) for x in (body.get("via") or [])[:VIA_MAX]) if p]
+        via = [p for _, p in stops]
+        # a later start: the weather of then, the clock times from then
+        depart = _number(body.get("depart"))
+        now = time.time()
+        depart = min(depart, now + DEPART_MAX_S) if depart is not None and depart > now + 60 else None
         import routeplan
-        t0 = time.monotonic()
-        result = routeplan.plan_trip(start, dest, soc_percent=max(1.0, min(100.0, soc)), car=car, rules=rules, via=via,
-                                     kind="eco" if body.get("kind") == "eco" else "fast",
-                                     valhalla_url=config.VALHALLA_URL,
-                                     use_weather=bool(body.get("weather", True)), use_heights=bool(body.get("heights", True)),
-                                     speed_advice=bool(body.get("speed", True)))
-        log.info("route: planned %.0f km, %d stop(s), %.0f %% at the end, %.1f s",
-                 (result.get("route") or {}).get("distance_m", 0) / 1000, len(result.get("stops") or []),
-                 result.get("arrive_pct") or 0, time.monotonic() - t0)
-        req = {"from": {"lat": start[0], "lon": start[1], "name": (body.get("from") or {}).get("name") if isinstance(body.get("from"), dict) else None},
-               "to": {"lat": dest[0], "lon": dest[1], "name": (body.get("to") or {}).get("name")},
-               "via": [{"lat": p[0], "lon": p[1]} for p in via], "soc": soc, "rules": rules, "kind": body.get("kind") or "fast"}
+        notes = []
+        ways = routeplan.choose(start, dest, via=via, avoid=prefs["avoid"], valhalla_url=config.VALHALLA_URL, notes=notes)
+        rules = route_prefs.rules(prefs)
+        args = {"soc_percent": max(1.0, min(100.0, soc)), "car": car, "rules": rules, "via": via,
+                "valhalla_url": config.VALHALLA_URL, "use_weather": prefs["weather"], "use_heights": prefs["heights"],
+                "speed_advice": prefs["speed"], "avoid": prefs["avoid"], "style": prefs["style"], "speed_kmh": prefs["kmh"],
+                "now": depart}
+        req = {"from": _named(body.get("from"), start), "to": _named(body.get("to"), dest),
+               "via": [_named(x, p) for x, p in stops], "soc": soc, "rules": rules, "kind": ways[0][0], "avoid": prefs["avoid"],
+               "style": prefs["style"], "kmh": prefs["kmh"],
+               "depart": datetime.fromtimestamp(depart, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if depart else None}
+        trip = Trip(v["id"], start, dest, args, req, ways)
+        first = trip.plan(0, [], [])
+        log.info("route: %s", "; ".join(notes))
         cur = db.execute("INSERT INTO route_plans (vehicle_id, created_at, request, result) VALUES (?, ?, ?, ?)",
-                         (v["id"], _now_iso(), json.dumps(req), json.dumps(result)))
+                         (v["id"], _now_iso(), json.dumps(req), json.dumps(_lines_for_db(first))))
         plan_id = cur.lastrowid
         db.execute("DELETE FROM route_plans WHERE vehicle_id = ? AND id NOT IN "
                    "(SELECT id FROM route_plans WHERE vehicle_id = ? ORDER BY id DESC LIMIT ?)", (v["id"], v["id"], KEEP_PLANS))
         db.commit()
-        return jsonify({"id": plan_id, "request": req, **result})
+        with _trips_lock:
+            _trips[plan_id] = trip
+            while len(_trips) > TRIPS_KEEP:
+                _trips.popitem(last=False)
+        out = trip.figures()
+        for c, w in zip(out, trip.ways):
+            c["line"] = routeplan.thin(w["route"]["points"], DB_LINE_POINTS)
+        return jsonify({"id": plan_id, "request": req, "choices": out, "plan": first})
     except Exception as e:
         log.exception("route: plan failed")
+        return jsonify({"error": "plan", "detail": str(e)[:200]}), 502
+    finally:
+        db.close()
+
+
+@route_bp.route("/api/route/plan/<int:plan_id>/way/<int:n>", methods=["POST"])
+@login_required
+def plan_way(plan_id, n):
+    """Route [n] of the plan with its charging stops. {"take": [places of chargers to stop at], "skip": [not to]}."""
+    body = request.get_json(silent=True) or {}
+    db = get_db()
+    try:
+        trip = _trip(db, plan_id)
+        if trip is None:
+            return jsonify({"error": "gone"}), 410
+        if n >= len(trip.ways):
+            return jsonify({"error": "not_found"}), 404
+        take, skip = ([p for p in (_point(x) for x in (body.get(k) or [])[:STOPS_MAX]) if p] for k in ("take", "skip"))
+        result = trip.plan(n, take, skip)
+        return jsonify({"id": plan_id, "n": n, "choices": trip.figures(), "plan": result})
+    except Exception as e:
+        log.exception("route: plan of way %d failed", n)
         return jsonify({"error": "plan", "detail": str(e)[:200]}), 502
     finally:
         db.close()
@@ -290,7 +417,8 @@ def plan():
 @route_bp.route("/api/route/send", methods=["POST"])
 @login_required
 def send():
-    """The plan [id] for the car: the display app (Mate) takes it over at the next start of its navigation."""
+    """The plan [id], its route [way], for the car: the display app (Mate) takes it over at the next start of its
+    navigation."""
     body = request.get_json(silent=True) or {}
     db = get_db()
     try:
@@ -300,6 +428,13 @@ def send():
         row = db.execute("SELECT id FROM route_plans WHERE id = ? AND vehicle_id = ?", (body.get("id"), v["id"])).fetchone()
         if row is None:
             return jsonify({"error": "not_found"}), 404
+        n = body.get("way", 0)
+        trip = _trip(db, row["id"])
+        way = trip.ways[n] if trip is not None and isinstance(n, int) and 0 <= n < len(trip.ways) else None
+        if way is None or way["result"] is None:
+            return jsonify({"error": "gone"}), 410
+        db.execute("UPDATE route_plans SET request = ?, result = ? WHERE id = ?",
+                   (json.dumps({**trip.req, "kind": way["kind"]}), json.dumps(_lines_for_db(way["result"])), row["id"]))
         # one plan for the car at a time
         db.execute("UPDATE route_plans SET sent_at = NULL WHERE vehicle_id = ? AND taken_at IS NULL", (v["id"],))
         db.execute("UPDATE route_plans SET sent_at = ?, taken_at = NULL WHERE id = ?", (_now_iso(), row["id"]))
@@ -309,16 +444,26 @@ def send():
         db.close()
 
 
+def _when(iso):
+    try:
+        return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
 def sent_plan(db, vehicle_id):
-    """The plan sent to the car and not yet taken over, at most SENT_KEEP_H old (read API)."""
+    """The plan sent to the car and not yet taken over, until SENT_KEEP_H after it was sent or, for a later
+    start, after that (read API)."""
     row = db.execute("SELECT * FROM route_plans WHERE vehicle_id = ? AND sent_at IS NOT NULL AND taken_at IS NULL "
                      "ORDER BY sent_at DESC LIMIT 1", (vehicle_id,)).fetchone()
     if row is None:
         return None
+    sent = _when(row["sent_at"])
+    if sent is None:
+        return None
     try:
-        sent = datetime.strptime(row["sent_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        depart = _when(json.loads(row["request"]).get("depart"))
     except ValueError:
-        return None
-    if (datetime.now(timezone.utc) - sent).total_seconds() > SENT_KEEP_H * 3600:
-        return None
-    return row
+        depart = None
+    counts_from = max(sent, depart) if depart else sent
+    return row if (datetime.now(timezone.utc) - counts_from).total_seconds() <= SENT_KEEP_H * 3600 else None

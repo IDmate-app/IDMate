@@ -1227,6 +1227,18 @@ def m092_power_stats(db, log):
     log.info("Migration: tibber_quarters, grid_hours added")
 
 
+def m093_route_prefs(db, log):
+    """Route planner (L-036): what it is set to per vehicle - levels, favourite
+    charging networks, what to avoid, the driving style."""
+    if "route_prefs" not in _tables(db):
+        db.execute("""CREATE TABLE route_prefs (
+            vehicle_id  INTEGER PRIMARY KEY,
+            updated_at  TEXT NOT NULL,
+            data        TEXT NOT NULL
+        )""")
+        log.info("Migration: route_prefs added")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1320,6 +1332,7 @@ MIGRATIONS = [
     (90, "tibber",                 m090_tibber),
     (91, "charge_splits",          m091_charge_splits),
     (92, "power_stats",            m092_power_stats),
+    (93, "route_prefs",            m093_route_prefs),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

@@ -188,7 +188,10 @@ def test_weather_asked_once_and_failures_said():
     said = []
     w = weather.along(line, http, lambda: T0 * 1000, said.append)
     assert w is not None and len(calls) == 1 and said[0].startswith("weather of Open-Meteo at %d points" % n)
-    assert weather.along(line, http, lambda: T0 * 1000) is w and len(calls) == 1
+    # kept for the same way; a later start reads its own hours from the same answer
+    later = weather.along(line, http, lambda: (T0 + 3600) * 1000)
+    assert later.celsius is w.celsius and len(calls) == 1
+    assert w.now_ms() == T0 * 1000 and later.now_ms() == (T0 + 3600) * 1000
     weather.clear()
 
     def down(url, body, timeout):

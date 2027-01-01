@@ -203,16 +203,30 @@ Radar data: Deutscher Wetterdienst (dwd.de, GeoNutzV), RainViewer (rainviewer.co
 
 The route tab (`/route`) plans a trip with its charging stops on the server: the route over IDmate's own Valhalla
 (`VALHALLA_URL`), the vehicle's consumption model, heights, weather, speed limits and the speed worth driving per
-stretch. "Send to Mate" keeps the plan for the car; `GET /api/v1/route-plan` hands it to the display app for one day,
-until it is marked taken:
+stretch. Up to three routes are offered (best of time and distance, fastest, shortest, or an alternative – only where
+they are different roads), each with its own stops. "Send to Mate" keeps the chosen one for the car;
+`GET /api/v1/route-plan` hands it to the display app for one day (for a later start: until a day after it), until it is
+marked taken:
 
 ```json
 {"id": 42, "sent": "2026-11-29T10:00:00Z", "from": {"lat": 52.0, "lon": 13.0}, "to": {"lat": 54.0, "lon": 13.0, "name": "Ziel"},
- "kind": "fast", "soc": 80, "rules": {"at_charger": 10, "at_destination": 15, "charge_up_to": 80, "min_kw": 100},
+ "via": [{"lat": 53.1, "lon": 13.1, "name": "Halt"}], "kind": "best", "soc": 80,
+ "rules": {"at_charger": 10, "at_destination": 15, "charge_up_to": 80, "min_kw": 100, "min_minutes": 0,
+           "preferred": ["ionity", "enbw"], "only": true},
+ "avoid": ["tolls"], "style": "optimal", "kmh": 130, "depart": "2026-11-30T06:00:00Z",
  "stops": [{"name": "…", "operator": "…", "network": "ionity", "kw": 350, "points": 6, "lat": 52.9, "lon": 13.0,
             "at_m": 100000, "arrive_pct": 12, "leave_pct": 60, "charge_min": 18, "leg_kmh": 140}],
  "arrive_pct": 30, "trip_min": 95, "speed": [140, 130], "line": [[52.0, 13.0], "…", [54.0, 13.0]]}
 ```
+
+| Field | |
+|---|---|
+| `kind` | which route was chosen: `best` (distance weighed in), `fast`, `short`, `alt` (one of the map server's alternatives). A client that does not know one takes `fast`; `line` says where the route runs |
+| `via` | the driver's own stops in the order driven, `name` may be missing |
+| `rules.preferred`, `rules.only` | favourite networks; `only`: others just where those do not reach |
+| `avoid` | any of `motorways`, `tolls`, `ferries`, `borders`; missing when nothing is avoided |
+| `style`, `kmh` | `efficient` (few, longer stops), `optimal` (quickest arrival), `fast` (short stops); `kmh` only with a speed of the driver's own |
+| `depart` | only for a later start |
 
 `speed` is the advised speed per stretch (to each stop, then to the destination); `line` the route, thinned to a few
 hundred points, for putting the stops in order. Place search for the tab: an own Photon when `PHOTON_URL` is set, else

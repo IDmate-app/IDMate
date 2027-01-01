@@ -60,6 +60,8 @@ class Rules:
     min_minutes: float = 0.0
     # minutes a stop takes beyond the charging (parking, plugging in, the power coming up)
     stop_extra_minutes: float = STOP_EXTRA_MINUTES
+    # each stop counts this much more than its time (fewer, longer stops: the efficient style)
+    stop_penalty_minutes: float = 0.0
 
     @property
     def strict(self):

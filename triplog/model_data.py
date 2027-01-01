@@ -399,6 +399,7 @@ def _plans(db, v):
             "planned_utc": (r["created_at"] or "")[:16] + "Z" if r["created_at"] else None,
             "sent_to_the_car": bool(r["sent_at"]), "taken_by_the_car": bool(r["taken_at"]),
             "level_at_start_pct": req.get("soc"), "rules": req.get("rules"), "kind": req.get("kind"),
+            "style": req.get("style"), "own_speed_kmh": req.get("kmh"), "avoid": req.get("avoid"),
             "km": _r((route.get("distance_m") or 0) / 1000.0, 1), "drive_min": _r(res.get("drive_min"), 1),
             "charge_min": _r(res.get("charge_min"), 1), "trip_min": _r(res.get("trip_min"), 1), "arrive_pct": _r(res.get("arrive_pct"), 1),
             "advised_kmh": (res.get("speed") or {}).get("kmh"),

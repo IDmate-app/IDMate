@@ -686,7 +686,8 @@ def route_plan():
     data = _clean({
         "id": row["id"], "sent": row["sent_at"],
         "from": req.get("from"), "to": req.get("to"), "via": req.get("via") or None, "kind": req.get("kind"),
-        "soc": req.get("soc"), "rules": req.get("rules"),
+        "soc": req.get("soc"), "rules": req.get("rules"), "avoid": req.get("avoid") or None, "style": req.get("style"),
+        "kmh": req.get("kmh"), "depart": req.get("depart"),
         "stops": [_clean({k: s.get(k) for k in ("name", "operator", "network", "kw", "points", "lat", "lon", "at_m",
                                                 "arrive_pct", "leave_pct", "charge_min", "leg_kmh")}) for s in res.get("stops") or []],
         "arrive_pct": res.get("arrive_pct"), "trip_min": res.get("trip_min"),
