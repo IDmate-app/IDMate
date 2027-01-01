@@ -176,6 +176,38 @@ def _short_address(text):
     return ", ".join(reversed(parts))
 
 
+def _found(name, street, house, town, more, lat, lon):
+    """A place found, as the tab's list and its fields show it: by its name with the address below, a house or a
+    street by its address ("Musterstraße 5, 12345 Musterstadt") - a house has no name, the services give it the
+    number alone (I-024)."""
+    line = " ".join(x for x in (street, house) if x) if street else ""
+    address = ", ".join(x for x in (line, town) if x)
+    if not name or name in (house, street):
+        return {"name": address or name or more or "?", "detail": more if address else "", "lat": lat, "lon": lon}
+    return {"name": name, "detail": address if line else more or address, "lat": lat, "lon": lon}
+
+
+def _photon_place(f):
+    p = f.get("properties", {})
+    lon, lat = f["geometry"]["coordinates"]
+    city = p.get("city") or ""
+    # a house of a village without street names stands by the village's
+    street = p.get("street") or (p.get("locality") or p.get("district") or city if p.get("housenumber") else "")
+    return _found(p.get("name"), street, p.get("housenumber"), " ".join(x for x in (p.get("postcode"), city) if x),
+                  ", ".join(x for x in (p.get("state"), p.get("country")) if x), lat, lon)
+
+
+def _nominatim_place(d):
+    a = d.get("address") or {}
+    city = next((a[k] for k in ("city", "town", "village", "municipality", "hamlet") if a.get(k)), "")
+    house = a.get("house_number")
+    street = a.get("road") or a.get("pedestrian") or (
+        a.get("hamlet") or a.get("village") or a.get("suburb") or city if house else "")
+    return _found(d.get("name"), street, house, " ".join(x for x in (a.get("postcode"), city) if x),
+                  ", ".join(x for x in (a.get("state"), a.get("country")) if x) if street and d.get("name") in (None, "", house, street)
+                  else d.get("display_name", ""), float(d["lat"]), float(d["lon"]))
+
+
 def _search(q):
     """Places for [q]: an own Photon when set, else Nominatim (at most one request a second)."""
     if config.PHOTON_URL:
@@ -183,14 +215,7 @@ def _search(q):
         req = urllib.request.Request(url, headers={"User-Agent": config.GEOCODE_USER_AGENT})
         with urllib.request.urlopen(req, timeout=10) as r:
             data = json.loads(r.read())
-        out = []
-        for f in data.get("features", []):
-            p = f.get("properties", {})
-            lon, lat = f["geometry"]["coordinates"]
-            line2 = ", ".join(x for x in (" ".join(y for y in (p.get("street"), p.get("housenumber")) if y),
-                                          " ".join(y for y in (p.get("postcode"), p.get("city")) if y)) if x)
-            out.append({"name": p.get("name") or line2 or p.get("city") or "?", "detail": line2, "lat": lat, "lon": lon})
-        return out
+        return [_photon_place(f) for f in data.get("features", [])]
     _turn()
     base = config.GEOCODE_URL.rsplit("/", 1)[0] + "/search"
     url = base + "?" + urllib.parse.urlencode({"q": q, "format": "jsonv2", "limit": SEARCH_MAX, "addressdetails": 1})
@@ -200,8 +225,7 @@ def _search(q):
         api_usage.count("nominatim")
     with urllib.request.urlopen(req, timeout=10) as r:
         data = json.loads(r.read())
-    return [{"name": d.get("name") or d.get("display_name", "?").split(",")[0], "detail": d.get("display_name", ""),
-             "lat": float(d["lat"]), "lon": float(d["lon"])} for d in data]
+    return [_nominatim_place(d) for d in data]
 
 
 @route_bp.route("/api/route/search")

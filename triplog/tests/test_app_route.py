@@ -254,3 +254,55 @@ def test_reverse_names_the_pressed_point(env, monkeypatch):
         raise OSError("down")
     monkeypatch.setattr(geocoder, "reverse_geocode", broken)
     assert adm.get("/api/route/reverse?lat=52.1&lon=13.1").get_json() == {"name": ""}
+
+
+def _answers(monkeypatch, body):
+    """Every request of the place search answered with [body]; the addresses asked for."""
+    import io
+
+    from blueprints import route
+    asked = []
+
+    def urlopen(req, timeout=None):
+        asked.append(req.full_url)
+        return io.BytesIO(json.dumps(body).encode())
+    monkeypatch.setattr(route.urllib.request, "urlopen", urlopen)
+    return asked
+
+
+def test_a_house_found_is_shown_by_its_street(env, monkeypatch):
+    """I-024: Nominatim gives a house no name, or its number as the name - the field showed "5a" alone."""
+    app_module, db, adm, tok, calls = env
+    import config
+    monkeypatch.setattr(config, "GEOCODE_URL", "http://geo.test/reverse")
+    monkeypatch.setattr(config, "PHOTON_URL", "")
+    home = {"house_number": "5a", "road": "Musterstraße", "town": "Musterstadt", "state": "Land", "postcode": "12345", "country": "Deutschland"}
+    at = {"lat": "52.1", "lon": "13.1"}
+    asked = _answers(monkeypatch, [
+        {**at, "name": "", "display_name": "5a, Musterstraße, Musterstadt, Land, 12345, Deutschland", "address": home},
+        {**at, "name": "5a", "display_name": "5a, Musterstraße, Musterstadt, Land, 12345, Deutschland", "address": home},
+        {**at, "name": "Musterstraße", "display_name": "Musterstraße, Musterstadt", "address": {k: v for k, v in home.items() if k != "house_number"}},
+        {**at, "name": "Bäcker", "display_name": "Bäcker, 5a, Musterstraße, Musterstadt", "address": home},
+        {**at, "name": "Musterstadt", "display_name": "Musterstadt, Kreis, Land, Deutschland", "address": {"town": "Musterstadt", "state": "Land"}},
+        {**at, "name": "", "display_name": "7, Dorf, Gemeinde", "address": {"house_number": "7", "village": "Dorf", "postcode": "12346"}},
+        {**at, "name": "", "display_name": "Irgendwo, Land"}])
+    items = adm.get("/api/route/search?q=Musterstr 5a").get_json()["items"]
+    assert asked == ["http://geo.test/search?q=Musterstr+5a&format=jsonv2&limit=8&addressdetails=1"]
+    assert [(i["name"], i["detail"]) for i in items] == [
+        ("Musterstraße 5a, 12345 Musterstadt", "Land, Deutschland"), ("Musterstraße 5a, 12345 Musterstadt", "Land, Deutschland"),
+        ("Musterstraße, 12345 Musterstadt", "Land, Deutschland"), ("Bäcker", "Musterstraße 5a, 12345 Musterstadt"),
+        ("Musterstadt", "Musterstadt, Kreis, Land, Deutschland"), ("Dorf 7, 12346 Dorf", ""), ("Irgendwo, Land", "")]
+    assert items[0]["lat"] == 52.1
+
+    monkeypatch.setattr(config, "PHOTON_URL", "http://photon.test")
+    at = {"geometry": {"coordinates": [13.1, 52.1]}}
+    _answers(monkeypatch, {"features": [
+        {**at, "properties": {"housenumber": "5a", "street": "Musterstraße", "postcode": "12345", "city": "Musterstadt", "state": "Land"}},
+        {**at, "properties": {"housenumber": "7", "locality": "Dorf", "postcode": "12346", "city": "Gemeinde"}},
+        {**at, "properties": {"name": "Bäcker", "housenumber": "5a", "street": "Musterstraße", "postcode": "12345", "city": "Musterstadt"}},
+        {**at, "properties": {"name": "Musterstadt", "state": "Land", "country": "Deutschland"}}]})
+    items = adm.get("/api/route/search?q=Musterstr 5a").get_json()["items"]
+    assert [(i["name"], i["detail"]) for i in items] == [
+        ("Musterstraße 5a, 12345 Musterstadt", "Land"), ("Dorf 7, 12346 Gemeinde", ""),
+        ("Bäcker", "Musterstraße 5a, 12345 Musterstadt"), ("Musterstadt", "Land, Deutschland")]
+    assert (items[0]["lat"], items[0]["lon"]) == (52.1, 13.1)
