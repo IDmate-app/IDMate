@@ -56,7 +56,7 @@
   // The driver's own stops (N-006): each a field of its own, in the order driven
   function drawVia() {
     $('viaRows').replaceChildren(...page.via.map((v, i) => {
-      const f = el('div', 'field'), line = el('div', 'with-btn'), input = el('input'), box = el('div', 'suggest'), x = el('button', 'icon-btn', '×');
+      const f = el('div', 'field'), line = el('div', 'with-btn'), pick = el('div', 'pick'), input = el('input'), box = el('div', 'suggest'), x = el('button', 'icon-btn', '×');
       f.appendChild(el('label', null, T.via.replace('{n}', i + 1)));
       input.type = 'text'; input.autocomplete = 'off'; input.placeholder = T.search_hint; input.value = v.place ? v.place.name : v.text || '';
       input.setAttribute('aria-label', T.via.replace('{n}', i + 1));
@@ -64,7 +64,7 @@
       x.type = 'button'; x.title = T.via_remove; x.setAttribute('aria-label', T.via_remove);
       x.addEventListener('click', () => { page.via.splice(page.via.indexOf(v), 1); drawVia(); });
       page.pick(input, box, p => { v.place = p; });
-      line.append(input, x); f.append(line, box);
+      pick.append(input, box); line.append(pick, x); f.append(line);
       return f;
     }));
     $('viaAdd').hidden = page.via.length >= VIA_MAX;

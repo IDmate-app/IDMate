@@ -21,7 +21,10 @@
   .field{display:flex;flex-direction:column;gap:0.25rem;margin-bottom:0.7rem;position:relative}
   .field label{font-size:0.75rem;color:var(--text-2)}
   .field input[type=text],.field input[type=number],.field select{padding:0.5rem 0.6rem;border-radius:6px;border:1px solid var(--border-soft);background:var(--bg);color:var(--text-1);font-size:0.9rem}
-  .suggest{position:absolute;top:100%;left:0;right:0;z-index:1200;background:var(--bg-card);border:1px solid var(--border-soft);border-radius:6px;max-height:260px;overflow:auto;display:none}
+  /* A field and the places offered for it, right below it whatever else stands in the .field */
+  .pick{position:relative;flex:1}
+  .pick>input{width:100%;box-sizing:border-box}
+  .suggest{position:absolute;top:calc(100% + 2px);left:0;right:0;z-index:1200;background:var(--bg-card);border:1px solid var(--border-soft);border-radius:6px;max-height:260px;overflow:auto;display:none}
   .suggest div{padding:0.45rem 0.6rem;cursor:pointer;font-size:0.85rem}
   .suggest div small{display:block;color:var(--text-2);font-size:0.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .suggest div:hover,.suggest div.on{background:var(--bg-hover)}
@@ -124,16 +127,14 @@
           <div class="field">
             <label for="fromInput">{{ t.route_from }}</label>
             <div class="with-btn">
-              <input type="text" id="fromInput" autocomplete="off" placeholder="{{ t.route_from_car if car_pos else t.route_search_hint }}">
+              <div class="pick"><input type="text" id="fromInput" autocomplete="off" placeholder="{{ t.route_from_car if car_pos else t.route_search_hint }}"><div class="suggest" id="fromSuggest"></div></div>
               <button type="button" class="icon-btn" id="swapBtn" title="{{ t.route_swap }}" aria-label="{{ t.route_swap }}">⇅</button>
             </div>
-            <div class="suggest" id="fromSuggest"></div>
           </div>
           <div id="viaRows"></div>
           <div class="field">
             <label for="toInput">{{ t.route_to }}</label>
-            <input type="text" id="toInput" autocomplete="off" placeholder="{{ t.route_search_hint }}">
-            <div class="suggest" id="toSuggest"></div>
+            <div class="pick"><input type="text" id="toInput" autocomplete="off" placeholder="{{ t.route_search_hint }}"><div class="suggest" id="toSuggest"></div></div>
             <button type="button" class="link-btn" id="viaAdd">+ {{ t.route_via_add }}</button>
             {% if places %}<div class="chips" id="placeChips">
               {% for p in places[:12] %}<button type="button" class="chip" data-lat="{{ p.lat }}" data-lon="{{ p.lon }}">{{ p.name }}</button>{% endfor %}
