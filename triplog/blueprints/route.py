@@ -330,9 +330,10 @@ def _named(d, at):
 
 
 def _lines_for_db(result):
-    """The plan as kept: its line thinned - the car gets a few hundred points of it."""
+    """The plan as kept: its line thinned - the car gets a few hundred points of it - and without what only the
+    page's map shows."""
     from routeplan import thin
-    return {**result, "route": {**result["route"], "points": thin(result["route"]["points"], DB_LINE_POINTS)}}
+    return {**{k: v for k, v in result.items() if k not in ("stations", "networks")}, "route": {**result["route"], "points": thin(result["route"]["points"], DB_LINE_POINTS)}}
 
 
 @route_bp.route("/api/route/prefs", methods=["POST"])

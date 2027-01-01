@@ -13,6 +13,7 @@ CANNED = {
                "eta_s": 1800.0, "leg_kmh": 140}],
     "arrive_pct": 30.0, "drive_min": 60.0, "charge_min": 18.0, "trip_min": 80.0,
     "speed": {"kmh": [140, 130], "faster": None, "weighed": []}, "notes": [], "short_pct": 0.0,
+    "stations": [{"name": "OK", "network": "ok", "kw": 150, "points": 4, "lat": 52.6, "lon": 13.0, "off_m": 900}],
 }
 
 # the routes to choose from: kind, metres, seconds; and the minutes each takes with its charging stops
@@ -78,6 +79,9 @@ def test_plan_send_fetch_take(env):
     assert start == (52.0, 13.0) and dest == (53.0, 13.0) and kw["soc_percent"] == 80.0
     assert kw["valhalla_url"] == "http://valhalla.test" and kw["kind"] == "best" and kw["now"] is None
 
+    # the stations are for the page's map only, not kept with the plan
+    assert j["plan"]["stations"][0]["name"] == "OK"
+    assert "stations" not in json.loads(db.execute("SELECT result FROM route_plans").fetchone()[0])
     c = app_module.app.test_client()
     # nothing sent yet: empty
     assert c.get("/api/v1/route-plan", headers=_hdr(tok)).get_json()["data"] == {}

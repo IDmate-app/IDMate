@@ -98,6 +98,9 @@
   .other{display:flex;justify-content:space-between;gap:0.6rem;width:100%;min-height:36px;align-items:center;margin-top:0.3rem;padding:0.35rem 0.6rem;border-radius:6px;border:1px solid var(--border-soft);background:var(--bg);color:var(--text-1);font-size:0.8rem;text-align:left;cursor:pointer}
   .other:hover{border-color:var(--accent)}
   .other small{color:var(--text-2);font-size:0.7rem;text-align:right}
+  .dots{font-size:0.72rem;color:var(--text-2);margin:0.6rem 0 0.3rem}
+  .dots i{display:inline-block;width:9px;height:9px;border-radius:50%;background:#f5b301;margin:0 0.3rem 0 0}
+  .dots i.grey{width:7px;height:7px;background:#7d8796}
   .other-pin{display:flex;align-items:center;justify-content:center;border-radius:50%;background:#fff;border:2px solid #f5b301;color:#222;font-size:0.72rem;font-weight:700}
   .plan .dot.via{background:#8e6cf0}
   .plan .detail.warn{color:var(--warning,#f5b301)}
@@ -217,6 +220,7 @@
             <div><span id="adviceText"></span><small id="adviceFaster"></small></div>
           </div>
           <ul class="plan" id="planList"></ul>
+          <div class="sub dots"><i class="grey"></i>{{ t.route_dots_others }} <i></i>{{ t.route_dots_favs }} {{ t.route_dots_hint }}</div>
           <button type="button" class="link-btn" id="resetStops" hidden>{{ t.route_reset_stops }}</button>
         </div>
         <button class="btn ghost" id="sendBtn">{{ t.route_send }}</button>

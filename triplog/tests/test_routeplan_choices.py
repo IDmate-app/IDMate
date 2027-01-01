@@ -262,3 +262,21 @@ def test_the_networks_by_the_route():
     assert [(n["id"], n["name"], n["stations"]) for n in got] == [("ok", "OK", 2), ("clever", "Clever", 1), ("norlys", "Norlys", 1)]
     # only strong ones count, as for the plan
     assert [n["id"] for n in plan(Servers(), index=idx, rules=dict(RULES, min_kw=50))["networks"]] == ["ok", "clever", "norlys", "q8"]
+
+
+def test_every_station_by_the_route_for_the_map():
+    """L-038: whoever runs it, one per site with all its points, and how far off it lies; any of them can be a stop."""
+    idx = ChargerIndex(dense_chargers().all(0) + [
+        Charger((0.001, lon(301)), 150, 4, "Dorfwerke"), Charger((0.002, lon(301)), 300, 2, "Dorfwerke"), Charger((0.07, lon(333)), 200, 4, "Norlys"),
+        Charger((0.2, lon(333)), 200, 4, "OK"), Charger((0.001, lon(100)), 50, 2, "Q8")])
+    r = plan(Servers(), index=idx)
+    got = {x["name"]: x for x in r["stations"]}
+    assert set(got) == {"IONITY", "EnBW", "Dorfwerke", "Norlys"} and len([x for x in r["stations"] if x["name"] == "Dorfwerke"]) == 1
+    assert (got["Dorfwerke"]["kw"], got["Dorfwerke"]["points"], got["Dorfwerke"]["network"]) == (300, 6, None)
+    assert 7000 < got["Norlys"]["off_m"] < 8500 and got["Norlys"]["network"] == "norlys"
+    json.dumps(r["stations"])
+    # "then plan over that one": with the favourites only, too
+    s, n = Servers(), got["Norlys"]
+    base = valhalla.route(URL, [START, DEST], http=s)
+    r = plan(s, index=idx, base=base, take=[(n["lat"], n["lon"])], rules=dict(RULES, preferred=["ionity"], only=True))
+    assert [x["taken"] for x in r["stops"] if x["name"] == "Norlys"] == [True] and all(x["name"] in ("IONITY", "Norlys") for x in r["stops"])

@@ -8,11 +8,13 @@ them) gives the real way.
 import json
 from bisect import bisect_left
 
-from .chargers import distance_m, network_name, visit_rank
+from .chargers import display_name, distance_m, network_name, visit_rank
 from .nearest import nearest
 
 # entries of one network closer together than this are one station
 STATION_M = 400.0
+# the stations shown on the map: up to this far from the route (a town beside the motorway is in it)
+SHOWN_M = 10_000.0
 # off the route by more than this, the way there is asked of the map server when the charger is chosen
 EXACT_FROM_M = 800.0
 # roads are longer than the crow flies
@@ -188,3 +190,30 @@ def networks_on(points, chargers, rules):
                     at.append(c.at)
     return sorted(({"id": k, "name": network_name(k), "stations": len(v)} for k, v in found.items()),
                   key=lambda n: (-n["stations"], n["name"].casefold()))
+
+
+def stations_on(points, chargers, rules):
+    """Every station within SHOWN_M of the route [points] for the map (L-038: "Stationen ohne Stern soll er mit
+    kleineren grauen Punkten anzeigen"), whoever runs it: its strongest charger with all of its points, and
+    how far off the route it lies. [chargers]: (place, metres, least kW) -> chargers."""
+    step = SHOWN_M / 2
+    seen = {}
+    since = step
+    for i, p in enumerate(points):
+        if i:
+            since += distance_m(points[i - 1], p)
+        if since < step and i < len(points) - 1:
+            continue
+        since = 0.0
+        for c in chargers(p, SHOWN_M, rules.min_kw):
+            seen[id(c)] = c
+    sites = {}
+    for c in sorted(seen.values(), key=lambda c: (-c.kw, -c.points, c.at)):
+        of = sites.setdefault(c.network or c.operator.casefold(), [])
+        site = next((x for x in of if distance_m(x[0].at, c.at) <= STATION_M), None)
+        if site is None:
+            of.append([c, c.points])
+        else:
+            site[1] += c.points
+    return [{"name": display_name(c), "network": c.network, "kw": c.kw, "points": n, "lat": c.at[0], "lon": c.at[1],
+             "off_m": round(nearest(points, c.at)[1])} for of in sites.values() for c, n in of]

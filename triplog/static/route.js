@@ -12,6 +12,10 @@
   const mateLayer = L.layerGroup().addTo(map);       // Mate's places (L-018)
   const layer = L.layerGroup().addTo(map);
   const otherLayer = L.layerGroup().addTo(map);      // the other chargers for a stop, while they are offered
+  // the stations by the route above its line, the stops planned above them
+  map.createPane('stations').style.zIndex = 410;
+  map.createPane('stops').style.zIndex = 420;
+  const stationLayer = L.layerGroup().addTo(map);
   const pinLayer = L.layerGroup().addTo(map);        // the point chosen on the map or in a list
 
   // ── Points on the map: go there, by way of it, start from there ──
@@ -111,13 +115,52 @@
     });
     const pts = lineOf(chosen);
     L.polyline(pts, { color: accent, weight: 6, opacity: 0.95 }).addTo(layer);
-    const dot = (at, r, fill, text) => { const m = L.circleMarker(at, { radius: r, color: '#fff', weight: 2, fillColor: fill, fillOpacity: 1 }).addTo(layer); if (text) m.bindTooltip(el('span', null, text)); };
+    const dot = (at, r, fill, text) => { const m = L.circleMarker(at, { pane: 'stops', radius: r, color: '#fff', weight: 2, fillColor: fill, fillOpacity: 1 }).addTo(layer); if (text) m.bindTooltip(el('span', null, text)); };
     dot(pts[0], 7, '#2ec4b6');
     dot(pts[pts.length - 1], 8, '#e05050');
     (trip.request.via || []).forEach(v => dot([v.lat, v.lon], 7, '#8e6cf0', v.name));
     ((way.plan && way.plan.stops) || []).forEach(s => dot([s.lat, s.lon], 8, '#f5b301', (s.name || s.operator || '') + ' · ' + s.kw + ' kW'));
     if (fit) map.fitBounds(L.latLngBounds(trip.choices.flatMap((c, i) => lineOf(i))), { padding: [30, 30] });
+    drawStations();
   }
+
+  /** The stations by the chosen route (L-038): small grey dots, the favourites' yellow. One touched offers to charge
+      there. Seen from far off only those right by the route, and smaller. */
+  const nearness = () => (map.getZoom() < 9 ? 0 : map.getZoom() < 12 ? 1 : 2);
+  let drawnAt = null;
+  function drawStations() {
+    stationLayer.clearLayers();
+    const way = trip && trip.ways[chosen], near = drawnAt = nearness();
+    if (!way || !way.plan) return;
+    const planned = way.plan.stops || [];
+    (way.plan.stations || []).forEach(s => {
+      if (near === 0 && s.off_m > 3000) return;
+      if (planned.some(x => Math.abs(x.lat - s.lat) < 1e-5 && Math.abs(x.lon - s.lon) < 1e-5)) return;
+      const fav = s.network && page.isFav(s.network);
+      const at = [s.lat, s.lon], radius = [2.5, 3.5, 5][near] + (fav ? 1.5 : 0);
+      // a white edge, to be told from the grey lines of the other routes
+      L.circleMarker(at, { pane: 'stations', interactive: false, radius, color: '#fff', weight: 1.5, fillColor: fav ? '#f5b301' : '#6b7482', fillOpacity: 1,
+        className: fav ? 'station fav' : 'station' }).addTo(stationLayer);
+      // what is touched: unseen and larger; its window opens clear of the search field and the zoom buttons
+      L.circleMarker(at, { pane: 'stations', radius: 11, stroke: false, fillOpacity: 0 })
+        .bindPopup(() => offerStation(s), { autoPanPaddingTopLeft: [64, 64], autoPanPaddingBottomRight: [12, 12] }).addTo(stationLayer);
+    });
+  }
+  function offerStation(s) {
+    const d = el('div'), b = el('div', 'pop-btns'), go = el('button', 'btn', T.charge_here); go.type = 'button';
+    d.append(el('b', null, s.name || '?'), el('div', 'pop-detail', s.kw + ' kW · ' + T.points.replace('{n}', s.points)));
+    go.addEventListener('click', () => {
+      const way = trip.ways[chosen];
+      map.closePopup();
+      if (way.busy) return;
+      const at = { lat: s.lat, lon: s.lon }, other = x => x.lat !== s.lat || x.lon !== s.lon;
+      change(way.take.filter(other).concat(at), way.skip.filter(other));
+    });
+    b.appendChild(go); d.appendChild(b);
+    return d;
+  }
+  map.on('zoomend', () => { if (trip && drawnAt !== nearness()) drawStations(); });
+  page.onFavs = () => { if (trip) drawStations(); };
 
   /** The best first, as Mate shows them: with the charging stops planned it may be another than before. */
   function order() {

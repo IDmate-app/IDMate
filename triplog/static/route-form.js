@@ -144,6 +144,7 @@
     $('favHint').textContent = !some ? T.fav_none : S.stations === 'all' ? T.fav_all_hint : !using ? T.fav_off_hint : S.stations === 'only' ? T.fav_only_hint : '';
     $('favHint').hidden = !$('favHint').textContent;
     $('stationOpts').hidden = !some;
+    if (page.onFavs) page.onFavs();
   }
   oneOf($('stationOpts'), ['only', 'prefer', 'all'], () => S.stations, v => { S.stations = v; drawFavs(); changed(); }, v => T['stations_' + v]);
   let onWay = [];                              // the networks by the route planned, with their stations
@@ -172,6 +173,7 @@
   }
   page.setOnWay = function (list) { if (JSON.stringify(list || []) !== JSON.stringify(onWay)) { onWay = list || []; drawList(); } };
   drawList();
+  page.isFav = network => S.favorites.includes(network);
   if (!S.favorites.length) $('favBox').open = true;
   drawFavs();
 
