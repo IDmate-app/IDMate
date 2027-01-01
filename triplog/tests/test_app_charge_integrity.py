@@ -66,8 +66,8 @@ def test_overlapping_months_warn_without_rewriting(admin, db):
                    [("41", "2026-01-31T23:30:00", 100, 12), ("42", "2026-02-01T00:00:00", 104, 8)])
     freeze(db)
     before = sessions(db)
-    html = admin.get("/charges/print?year=2026&month=02").get_data(as_text=True)
-    assert "41 / 42" in html
+    html = admin.get("/charges/statement?year=2026&month=02").get_data(as_text=True)
+    assert "41 / 42" in html and 'id="reconOk"' not in html
     assert sessions(db) == before
 
 
@@ -144,9 +144,9 @@ def test_print_lines_and_actual_statistic(admin, db, app_module):
     assert admin.post("/api/charge/billing-method", json={"year": "2026", "method": "actual"}).status_code == 200
     assert admin.post("/api/charge/electricity-bill",
                       json={"ym": "2026-01", "kwh": "400", "amount": "100"}).status_code == 200
-    from blueprints import charges
+    from blueprints import charge_statement
     from unittest.mock import patch
-    with patch.object(charges, "render_template", wraps=charges.render_template) as render:
+    with patch.object(charge_statement, "render_template", wraps=charge_statement.render_template) as render:
         html = admin.get("/charges/print?year=2026&month=01&stats=1").get_data(as_text=True)
     stats = render.call_args.kwargs["stats_data"]
     january = next(m for m in stats["monthly"] if m["label"] == "01/2026")

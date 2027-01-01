@@ -53,6 +53,12 @@ def _print(client, month="01", **kw):
     return r.get_data(as_text=True)
 
 
+def _edit(client, month="01", **kw):
+    r = client.get("/charges/statement", query_string={"year": "2027", "month": month, **kw})
+    assert r.status_code == 200
+    return r.get_data(as_text=True)
+
+
 def test_amounts_are_read_the_german_way_and_never_guessed():
     assert lk.parse_amount("1.234,50") == lk.parse_amount("1234.50") == lk.parse_amount("1,234.50") == 1234.5
     assert lk.parse_amount("812,375") == 812.375 and lk.parse_amount("0.321") == 0.321
@@ -85,25 +91,27 @@ def test_agreed_price_is_not_called_the_official_flat_rate(client, db):
     db.commit()
     html = _print(client)
     assert "vereinbarten Strompreis von 40 ct/kWh" in html and "61243-0001" not in html
-    assert "Die Strompreispauschale 2027 beträgt 32 ct/kWh" in html
+    assert "Die Strompreispauschale 2027 beträgt 32 ct/kWh" in _edit(client)
 
 
 def test_actual_cost_replaces_price_rows_and_total(client):
     assert client.post("/api/charge/billing-method", json={"year": "2027", "method": "actual"}).status_code == 200
+    html = _edit(client)
+    assert "Für Januar 2027 fehlt die Stromrechnung" in html and 'id="printBtn" disabled' in html
     html = _print(client)
-    assert "Für Januar 2027 fehlt die Stromrechnung" in html and 'class="btn-print" disabled' in html
     assert "Grundlagen der Abrechnung" not in html                 # nothing to explain without a bill
     assert _bill(client, fees="24,50", ref="Muster-Rechnung 4711").status_code == 200
     html = _print(client)
-    assert 'class="btn-print" disabled' not in html
+    assert 'id="printBtn" disabled' not in _edit(client)
     assert "0.4115 EUR/kWh" in html and html.count("4.12 €") == 3 and "12.36" in html
     assert "1210.00 EUR" in html and "24.50 EUR" in html           # energy and monthly fees
     assert "Muster-Rechnung 4711" in html and "dynamischem Stromtarif" in html
     assert "61243-0001" not in html
     # for orientation: flat rate, bill, stored prices
-    assert "9.61 € (32.0 ct)" in html and "12.36 € (41.2 ct)" in html and "10.00 € (33.3 ct)" in html
+    html = _edit(client)
+    assert "9,61&nbsp;€<small>32,0 ct" in html and "12,36&nbsp;€<small>41,2 ct" in html and "≈ 12,36" not in html
     # February has no bill: blocked, January does not change
-    assert "Für Februar 2027 fehlt die Stromrechnung" in _print(client, "02")
+    assert "Für Februar 2027 fehlt die Stromrechnung" in _edit(client, "02")
     # the statistics page uses the same price: 100 km with 10.01 kWh x 0.4115
     stats = _print(client, stats="1")
     line = next(l for l in stats.splitlines() if "const dataCost = [" in l)

@@ -68,7 +68,7 @@ def test_session_through_the_clock_change_reconciles(app_module, db):
     c = _login(app_module, db)
     d = c.get("/api/charge/gaps").get_json()
     assert d["gaps"] == [] and d["overcounts"] == []
-    html = c.get("/charges/print?year=2024&month=10").get_data(as_text=True)
+    html = c.get("/charges/statement?year=2024&month=10").get_data(as_text=True)
     assert "print_recon_warn" not in html and "Über-/Unterzählung" not in html
     rd = c.get(f"/api/charge/sessions/{s['id']}/readings").get_json()
     assert [r["meter_start"] for r in rd] == [n[2] for n in NIGHT] and "_utc" not in rd[0]

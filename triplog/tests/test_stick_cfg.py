@@ -128,8 +128,8 @@ def test_info_telegram_carries_the_offset():
 def test_print_adds_the_offset_only_before_the_switch(app_module, db, monkeypatch):
     """Stick 1.6.10 sends dashboard km: charges after the switch are printed
     as stored, older ones still get the +5 km for the provider statement."""
-    from blueprints import charges
-    monkeypatch.setattr(charges, "EXT_PRINT_ODO_OFFSET_KM", 5)
+    import statement_stats
+    monkeypatch.setattr(statement_stats, "EXT_PRINT_ODO_OFFSET_KM", 5)
     db.execute("INSERT INTO vehicles (id, plate, device) VALUES (1, 'EV1', 'dev1')")
     db.execute("INSERT INTO users (id, username, password_hash, is_admin, active_vehicle_id) "
                "VALUES (1, 'admin', 'x', 1, 1)")

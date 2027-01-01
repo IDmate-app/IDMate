@@ -54,11 +54,8 @@ def test_print_ext_chart_renders_stacked_series(client, db, app_module):
     # legend labels come from the translation files (DE default)
     assert "Heimladung" in html
     assert "Aufschlag durch externe Ladungen" in html
-    # iOS home-screen apps cannot print: the page makes a PDF to share instead
-    # (idmate.js printOrShare) — hint and library are wired, hint hidden until
-    # JS sees the app running standalone
-    assert 'id="printPdfHint" hidden' in html and "vendor/html2pdf.bundle.min.js" in html
-    assert 'id="printRoot"' in html and "printOrShare(" in html
+    # the editor makes the PDF from #printRoot with the library of this page
+    assert 'id="printRoot"' in html and "vendor/html2pdf.bundle.min.js" in html
 
 
 def test_month_without_home_charge_has_no_energy_value(client, db, app_module):
@@ -111,10 +108,8 @@ def test_print_page_disables_ios_text_autosizing(client, db, app_module):
         s["vehicle"] = "EV1"
     html = client.get("/charges/print?year=2024&month=06").get_data(as_text=True)
     assert "-webkit-text-size-adjust:100%" in html
-    # toolbar link back to the charge overview — without ?vehicle=, which
-    # would outrank the header's vehicle pick on the overview
-    assert 'class="btn-back" href="/charges"' in html
-    assert "Zurück zur Ladeübersicht" in html
+    # opened by itself, the document leads to its editor
+    assert 'href="/charges/statement?year=2024&amp;month=06"' in html
     css = client.get("/static/idmate.css").get_data(as_text=True)
     assert "html{-webkit-text-size-adjust:100%;text-size-adjust:100%}" in css
 

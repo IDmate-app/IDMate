@@ -12,7 +12,6 @@ import fahrzeugmodell as fm
 import ladekosten
 import power_stats
 from app import _translations, active_vehicle, allowed_vehicle_ids, get_db, get_language
-from blueprints.charges import _IS_HOME_SQL
 
 power_bp = Blueprint("power", __name__)
 
@@ -32,7 +31,7 @@ def power_page():
     try:
         cars = [dict(r) for r in db.execute(
             "SELECT v.id, v.name, v.plate, COUNT(*) AS n FROM vehicles v JOIN charge_sessions ON vehicle_plate = v.plate "
-            "WHERE " + _IS_HOME_SQL + " GROUP BY v.id ORDER BY v.id")]
+            "WHERE " + ladekosten.IS_HOME_SQL + " GROUP BY v.id ORDER BY v.id")]
         years = [r[0] for r in db.execute(
             "SELECT DISTINCT substr(start_time, 1, 4) FROM charge_sessions WHERE is_external = 0 ORDER BY 1 DESC")]
         av = active_vehicle(db)
@@ -51,7 +50,7 @@ def power_data():
         year = request.args.get("year") or ""
         if year and not (year.isdigit() and len(year) == 4):
             return jsonify({"error": _translations.get(get_language(), _translations["DE"])["err_invalid_date"]}), 400
-        where, params = _IS_HOME_SQL + " AND COALESCE(total_kwh, 0) > 0 AND start_time LIKE ?", [year + "%"]
+        where, params = ladekosten.IS_HOME_SQL + " AND COALESCE(total_kwh, 0) > 0 AND start_time LIKE ?", [year + "%"]
         if request.args.get("vehicle"):
             row = db.execute("SELECT plate FROM vehicles WHERE id = ?", (request.args.get("vehicle", type=int),)).fetchone()
             where, params = where + " AND vehicle_plate = ?", params + [row["plate"] if row else ""]

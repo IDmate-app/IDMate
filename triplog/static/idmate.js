@@ -327,7 +327,8 @@ async function pdfFromElement(el) {
   body.style.width = PDF_CONTENT_PX + 'px'; body.style.minWidth = PDF_CONTENT_PX + 'px'; body.style.overflowX = 'hidden';
   html.classList.add('pdf-rendering');
   const charts = window.Chart && window.Chart.instances ? Object.values(window.Chart.instances) : [];
-  const nextFrame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  // The timer: in a frame out of sight (statement editor) a browser may hold animation frames back.
+  const nextFrame = () => new Promise(r => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, 400); });
   let swaps = [], grays = [];
   try {
     await nextFrame();
@@ -375,17 +376,25 @@ async function pdfShareFile(file) {
   pdfDownload(file);
 }
 
-/* el: der zu druckende Bereich; filename: Vorschlag fürs PDF; btn: der
-   Knopf, der Zustand und Beschriftung trägt (data-pdf-*-Texte). */
+/* Nach einer Änderung am Inhalt: das fertige PDF im Knopf gilt nicht mehr. */
+function pdfReset(btn) {
+  if (!btn || btn.dataset.pdfState !== 'ready') return;
+  btn._pdfFile = null; btn.dataset.pdfState = ''; btn.textContent = btn._pdfLabel || btn.textContent;
+}
+
+/* el: der zu druckende Bereich oder eine Funktion, die das fertige PDF als
+   Blob liefert; filename: Vorschlag fürs PDF; btn: der Knopf, der Zustand und
+   Beschriftung trägt (data-pdf-*-Texte). */
 async function printOrShare(el, filename, btn) {
-  if (!pdfDruck()) { window.print(); return; }
+  const make = typeof el === 'function' ? el : () => pdfFromElement(el);
+  if (typeof el !== 'function' && !pdfDruck()) { window.print(); return; }
   if (!pdfTeilen()) {
     // Rechner: ein Klick, das PDF landet als Datei (Druck aus dem PDF-Programm).
     if (btn && btn.dataset.pdfState === 'busy') return;
     const label = btn ? btn.textContent : '';
     if (btn) { btn.dataset.pdfState = 'busy'; btn.textContent = btn.dataset.pdfBusy || 'PDF …'; }
     try {
-      const blob = await pdfFromElement(el);
+      const blob = await make();
       pdfDownload(new File([blob], filename, { type: 'application/pdf' }));
     } catch (e) {
       if (typeof toast === 'function') toast((btn && btn.dataset.pdfError) || 'PDF: ' + e, 'error');
@@ -400,9 +409,9 @@ async function printOrShare(el, filename, btn) {
   }
   if (btn && btn.dataset.pdfState === 'busy') return;
   const label = btn ? btn.textContent : '';
-  if (btn) { btn.dataset.pdfState = 'busy'; btn.textContent = btn.dataset.pdfBusy || 'PDF …'; }
+  if (btn) { btn._pdfLabel = label; btn.dataset.pdfState = 'busy'; btn.textContent = btn.dataset.pdfBusy || 'PDF …'; }
   try {
-    const blob = await pdfFromElement(el);
+    const blob = await make();
     const file = new File([blob], filename, { type: 'application/pdf' });
     if (btn) { btn._pdfFile = file; btn.dataset.pdfState = 'ready'; btn.textContent = btn.dataset.pdfShare || 'PDF'; }
     else await pdfShareFile(file);

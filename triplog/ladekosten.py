@@ -15,6 +15,7 @@ Pure functions and small DB helpers, no Flask in here.
 """
 
 import re
+from datetime import date
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 import fahrzeugmodell as fm
@@ -29,6 +30,17 @@ METHODS = (FLAT, ACTUAL)
 OFFICIAL_FLAT = {2026: 0.34, 2027: 0.32}
 
 CENT = Decimal("0.01")
+
+# A charge is a HOME charge when the wallbox metered it (is_external = 0) OR it
+# happened at a charge location flagged is_home. Charges reconstructed from
+# trips/SoC before the wallbox existed are stored with is_external = 1 but sit at
+# the home location — they are home charges on own electricity, not public ones.
+# `is_external` keeps its original meaning ("not metered by the wallbox") and is
+# still the right filter for meter reconciliation, rebuild and gap detection.
+IS_HOME_SQL = (
+    "(is_external = 0 OR COALESCE("
+    "(SELECT cl.is_home FROM charge_locations cl WHERE cl.name = location_name), 0) = 1)"
+)
 
 
 def parse_amount(value):
@@ -176,18 +188,21 @@ def statement(db, year, month, own, flat_rate, year_rows, labels):
     # Estimate of the months without a bill. With Tibber it is what the bill will
     # say: the household's average of the month plus the monthly fees. Otherwise
     # the stored prices while the car charged, which is only close to it.
-    house = tibber_api.months(db)
+    house, this_month = tibber_api.months(db), date.today().strftime("%Y-%m")
     months = []
     for ym, kwh, flat, dyn, dyn_kwh in year_rows:
         b, h = bill_for(db, ym), house.get(ym)
         if h:
-            est = (h["cost"] + (tibber_api.fee(db, ym) or 0)) / h["kwh"] * (kwh or 0)
+            part = 1.0 if h["complete"] else tibber_api.elapsed(db, ym)
+            est = (h["cost"] + (tibber_api.fee(db, ym) or 0) * part) / h["kwh"] * (kwh or 0)
         else:
             est = dyn if dyn is not None and (dyn_kwh or 0) >= 0.98 * (kwh or 0) else None
         months.append({
             "label": f"{ym[5:]}/{ym[:4]}", "kwh": kwh or 0, "flat": flat or 0, "estimate": est, "tibber": bool(h),
+            "running": not b and (not h["complete"] if h else ym >= this_month),
             "actual": float(cost(kwh, b["amount"], b["kwh"])) if b and kwh else None})
-    known = [m for m in months if m["actual"] is not None or m["estimate"] is not None]
+    # The year is judged by its finished months: a few days say nothing about a month.
+    known = [m for m in months if not m["running"] and (m["actual"] is not None or m["estimate"] is not None)]
     this = house.get(f"{year}-{month.zfill(2)}") if year and month else None
     fee = tibber_api.fee(db, f"{year}-{month.zfill(2)}") if this else None
 

@@ -293,7 +293,8 @@ def set_security_headers(response):
         "https://*.basemaps.cartocdn.com https://server.arcgisonline.com; "
         "connect-src 'self' https://nominatim.openstreetmap.org https://cdn.jsdelivr.net https://unpkg.com; "
         "font-src 'self' https://cdn.jsdelivr.net https://unpkg.com; "
-        "frame-ancestors 'none'"
+        # only the charging statement is shown in a frame, by its own editor
+        + ("frame-ancestors 'self'" if g.get("frame_self") else "frame-ancestors 'none'")
     )
     # CSRF: refresh cookie + inject fetch-wrapper into HTML responses.
     # direct_passthrough = files (send_from_directory) — must not touch body.
@@ -7224,6 +7225,7 @@ from blueprints.auth import auth_bp  # noqa: E402
 from blueprints.journeys import journeys_bp  # noqa: E402
 from blueprints.charges import charges_bp  # noqa: E402
 from blueprints.charge_billing import charge_billing_bp  # noqa: E402
+from blueprints.charge_statement import charge_statement_bp  # noqa: E402
 from blueprints.charge_split import charge_split_bp  # noqa: E402
 from blueprints.tibber_admin import tibber_admin_bp  # noqa: E402
 from blueprints.trips import trips_bp  # noqa: E402
@@ -7245,6 +7247,7 @@ from blueprints.route import route_bp  # noqa: E402
 app.register_blueprint(auth_bp)
 app.register_blueprint(journeys_bp)
 app.register_blueprint(charges_bp)
+app.register_blueprint(charge_statement_bp)
 app.register_blueprint(charge_billing_bp)
 app.register_blueprint(charge_split_bp)
 app.register_blueprint(tibber_admin_bp)

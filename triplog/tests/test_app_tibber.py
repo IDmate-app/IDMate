@@ -137,24 +137,39 @@ def test_fee_follows_the_length_of_the_month(client, db):
 
 def test_print_is_prefilled_and_compares_both_methods(client, db):
     tb.sync(db, "geheim", Fake(), NOW)
-    html = client.get("/charges/print?year=2027&month=01").get_data(as_text=True)
+    html = client.get("/charges/statement?year=2027&month=01").get_data(as_text=True)
     assert 'value="380,00"' in html and "noch ohne Monatsgebühren" in html
     tb.put(db, "tibber_monthly_fee", 20.0)
     tb.put(db, "tibber_monthly_fee_31", 20.0)      # the same in every month
     db.commit()
-    html = client.get("/charges/print?year=2027&month=01").get_data(as_text=True)
+    html = client.get("/charges/statement?year=2027&month=01").get_data(as_text=True)
     assert 'value="400,00"' in html and 'value="1000.0"'.replace(".", ",") in html and 'value="20,00"' in html
-    assert "40.00 € (40.0 ct)" in html                                # 100 kWh x (380 + 20) / 1000
-    assert "tatsächliche Kosten 59.44 EUR, Pauschale 48.00 EUR" in html   # + 50 kWh x (67.5 + 20) / 225
-    assert "Die tatsächlichen Kosten bringen 11.44 EUR mehr." in html
+    assert "≈ 40,00&nbsp;€<small>40,0 ct" in html                     # 100 kWh x (380 + 20) / 1000
+    # the year is judged by January alone, February is still running
+    assert "Die tatsächlichen Kosten bringen 8,00 EUR mehr." in html and "1 abgeschlossener Monat 2027" in html
     # prefilled is not billed: the statement itself still uses the flat rate
-    assert "Strompreispauschale 2027 = 0.32 EUR/kWh" in html
+    assert "Strompreispauschale 2027 = 0.32 EUR/kWh" in client.get("/charges/print?year=2027&month=01").get_data(as_text=True)
     # the running month is not offered as a bill
-    assert "Vorausgefüllt" not in client.get("/charges/print?year=2027&month=02").get_data(as_text=True)
+    assert "Vorausgefüllt" not in client.get("/charges/statement?year=2027&month=02").get_data(as_text=True)
     # once saved, the bill counts and not the estimate
     client.post("/api/charge/electricity-bill", json={"ym": "2027-01", "amount": "410", "kwh": "1000", "fees": "30"})
-    html = client.get("/charges/print?year=2027&month=01").get_data(as_text=True)
-    assert "41.00 € (41.0 ct)" in html and "Vorausgefüllt" not in html
+    html = client.get("/charges/statement?year=2027&month=01").get_data(as_text=True)
+    assert "41,00&nbsp;€<small>41,0 ct" in html and "≈ 41" not in html and "Vorausgefüllt" not in html
+
+
+def test_a_running_month_carries_only_its_share_of_the_fees(client, db):
+    """On the first day a whole monthly fee on a few kWh made 46.75 EUR out of 3.38 EUR."""
+    for h in range(9):
+        db.execute("INSERT INTO tibber_hours (start, local, kwh, price) VALUES (?, ?, 0.5, 0.28)",
+                   (f"2027-02-01T{h:02d}:00:00Z", f"2027-02-01T{h:02d}:00:00"))
+    tb.put(db, "tibber_monthly_fee", 20.0)
+    tb.put(db, "tibber_monthly_fee_31", 20.0)
+    db.commit()
+    assert tb.elapsed(db, "2027-02") == 9 / (28 * 24)
+    import ladekosten
+    s = ladekosten.statement(db, "2027", "2", [], 0.32, [("2027-02", 10.0, 3.2, None, None)], {})
+    assert s["months"][0]["running"] and s["months"][0]["estimate"] == pytest.approx((1.26 + 20 * 9 / 672) / 4.5 * 10)
+    assert s["year"]["months"] == 0                          # nothing to recommend yet
 
 
 def test_export_has_the_hours_without_charging(client, db):

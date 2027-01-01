@@ -41,7 +41,7 @@ CATALOG = (
     ("learn", "models", "JSON", "/api/bms-learn/export?vehicle={id}", (), True),
 )
 # Pages that make a document of their own: only linked. (id, group, address, admins only)
-PAGES = (("statement", "charges", "/charges/print", False), ("certificate", "models", "/analysis?tab=bericht", False),
+PAGES = (("statement", "charges", "/charges/statement", False), ("certificate", "models", "/analysis?tab=bericht", False),
          ("diagnostics", "service", "/admin#diagnostics", True))
 MODEL_SET = ("model_data", "training", "learn")
 KEEP_S = 30 * 60

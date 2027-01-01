@@ -1,0 +1,271 @@
+{% extends "_base.html" %}
+{# The editor of the charging statement (blueprints/charge_statement.py), driven by static/statement.js.
+   The PDF comes from the document charge_print.html, loaded in a frame out of sight. #}
+{% block doc_title %}IDmate — {{ t.print_title }}{% endblock %}
+{% block page_title %}{{ t.charges_print_view }}{% endblock %}
+{% block extra_style %}
+<style nonce="{{ csp_nonce }}">
+  [hidden]{display:none!important}
+  .content{max-width:1200px;margin-left:auto;margin-right:auto;padding:0.8rem}
+  .st-nav{display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap;margin-bottom:0.9rem}
+  .st-nav .back{display:inline-flex;align-items:center;gap:0.35rem;color:var(--text-2);font-size:0.85rem;min-height:40px;margin-right:auto}
+  .st-month{display:flex;align-items:center;gap:0.35rem}
+  .st-month a,.st-month span.off{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border:1px solid var(--border);border-radius:8px;background:var(--bg-card);color:var(--text-1)}
+  .st-month span.off{opacity:0.35}
+  .st select,.st input,.st textarea{background:var(--bg);border:1px solid var(--border);border-radius:8px;color:var(--text-1);padding:0.5rem 0.6rem;font:inherit;font-size:0.9rem;min-height:40px;max-width:100%}
+  .st-month select{background:var(--bg-card)}
+  .st-grid{display:flex;flex-direction:column;gap:0.9rem}
+  .st-col{display:contents}
+  .st-card{background:var(--bg-card);border:1px solid var(--border-soft);border-radius:12px;padding:1rem;min-width:0}
+  .st-card h2{font-size:0.95rem;font-weight:600;color:var(--text-1);margin-bottom:0.6rem;display:flex;align-items:baseline;gap:0.5rem;flex-wrap:wrap}
+  .st-card h2 small{font-weight:400;font-size:0.78rem;color:var(--text-2)}
+  .st-card h3{font-size:0.83rem;font-weight:600;margin:1.1rem 0 0.1rem}
+  .st-note{font-size:0.78rem;color:var(--text-2);line-height:1.5}
+  .st-warn{border-left:3px solid var(--warn);padding:0.1rem 0 0.1rem 0.7rem;font-size:0.84rem;line-height:1.5;margin-bottom:0.8rem}
+  .st-hero .sum{font-size:clamp(1.9rem,8vw,2.6rem);font-weight:680;letter-spacing:-0.02em;line-height:1.15}
+  .st-hero p{color:var(--text-2);font-size:0.9rem;margin-top:0.15rem}
+  .st-chips{display:flex;gap:0.4rem;flex-wrap:wrap;margin-top:0.7rem}
+  .st-chip{font-size:0.75rem;border:1px solid var(--border);border-radius:99px;padding:0.2rem 0.6rem;color:var(--text-2)}
+  .st-chip.ok{color:var(--success);border-color:color-mix(in srgb,var(--success) 45%,transparent)}
+  .st-chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,transparent)}
+  .st-tbl{font-size:0.85rem}
+  .st-tbl th,.st-tbl td{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;padding:0.5rem 0.35rem;vertical-align:top}
+  .st-tbl th:first-child,.st-tbl td:first-child{text-align:left;padding-left:0}
+  .st-tbl th:last-child,.st-tbl td:last-child{padding-right:0}
+  .st-tbl td small{display:block;color:var(--text-2);font-size:0.74rem;line-height:1.4}
+  .st-tbl td.wrap{white-space:normal}
+  .st-tbl tfoot td{font-weight:650;border-bottom:0}
+  .st-tbl a{font-weight:600}
+  .st-scroll{overflow-x:auto}
+  .st-seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--border);border-radius:10px;overflow:hidden;margin-bottom:0.6rem}
+  .st-seg button{background:none;border:0;color:var(--text-2);font:inherit;font-size:0.84rem;padding:0.55rem 0.4rem;min-height:44px;cursor:pointer}
+  .st-seg button+button{border-left:1px solid var(--border)}
+  .st-seg button[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--text-1);font-weight:600}
+  .st-seg button:disabled{cursor:default}
+  .st details>summary{cursor:pointer;font-size:0.86rem;font-weight:600;padding:0.5rem 0;min-height:40px;display:list-item}
+  .st-fields{display:grid;grid-template-columns:1fr 1fr;gap:0.7rem;margin:0.4rem 0 0.7rem}
+  .st-fields .wide{grid-column:1/-1}
+  .st-field label,.st-fields label{display:block;font-size:0.78rem;color:var(--text-2);margin-bottom:0.25rem}
+  .st-fields input,.st-field textarea{width:100%}
+  .st-fields>div{display:flex;flex-direction:column;justify-content:flex-end}
+  .st-field{margin-bottom:0.8rem}
+  .st-field textarea{line-height:1.5;resize:vertical;display:block;overflow:hidden}
+  .st-vars{display:flex;gap:0.3rem;flex-wrap:wrap;margin-top:0.35rem}
+  .st-vars button{font:inherit;font-size:0.74rem;border:1px solid var(--border);border-radius:6px;background:var(--bg-hover);color:var(--text-2);padding:0.25rem 0.5rem;min-height:32px;cursor:pointer}
+  .st-part{display:flex;gap:0.7rem;align-items:flex-start;padding:0.55rem 0;border-bottom:1px solid var(--border-soft);cursor:pointer;font-size:0.87rem;min-height:44px}
+  .st-part:last-of-type{border-bottom:0}
+  .st-part input{width:20px;height:20px;min-height:0;accent-color:var(--accent);flex:none;margin-top:0.05rem}
+  .st-part small{display:block;color:var(--text-2);font-size:0.76rem;line-height:1.4}
+  .st-act{display:flex;gap:0.6rem;flex-wrap:wrap;align-items:center}
+  .st .btn{font-family:inherit}
+  .st-act .btn,.st-bar .btn{min-height:42px;border-radius:8px;font-size:0.87rem;padding:0.5rem 1rem}
+  .st-bar{position:sticky;bottom:calc(56px + env(safe-area-inset-bottom) + 0.6rem);z-index:50;margin-top:0.9rem;background:var(--bg-card);border:1px solid var(--border);border-radius:12px;padding:0.6rem 0.7rem 0.6rem 1rem;display:flex;gap:0.3rem 1rem;align-items:center;box-shadow:0 8px 24px rgba(0,0,0,.35)}
+  .st-bar div{margin-right:auto;min-width:0;line-height:1.3}
+  .st-bar b{font-size:1.05rem}
+  .st-bar small{display:block;color:var(--text-2);font-size:0.76rem}
+  .st-bar .btn:disabled{opacity:0.45;cursor:not-allowed}
+  .st-charts{display:grid;gap:0 1.4rem}
+  /* The document: laid out at its full width behind the page, never seen */
+  #stDoc{position:fixed;inset:0;overflow:hidden;opacity:0;pointer-events:none;z-index:-1}
+  #stDoc iframe{width:760px;height:1100px;border:0}
+  @media (max-width:380px){.st-card{padding:0.8rem 0.7rem}.st-tbl{font-size:0.78rem}.st-tbl th,.st-tbl td{padding-left:0.2rem;padding-right:0.2rem}.st-tbl td small{font-size:0.68rem}}
+  @media (min-width:768px){.st-bar{bottom:0.8rem}.st-charts{grid-template-columns:1fr 1fr}}
+  @media (max-width:959px){.o1{order:1}.o2{order:2}.o3{order:3}.o4{order:4}.o5{order:5}.o6{order:6}.o7{order:7}}
+  @media (min-width:960px){
+    .st-grid{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);align-items:start}
+    .st-col{display:flex;flex-direction:column;gap:0.9rem;min-width:0}
+  }
+</style>
+{% endblock %}
+{% block content %}
+{% set period = month_name ~ ' ' ~ year %}
+{% set blocked = (not recon.ok) or billing.missing_bill %}
+{% macro eur(v) %}{{ num(v) }}&nbsp;€{% endmacro %}
+<div class="content st">
+  <div class="st-nav">
+    <a class="back" href="/charges"><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 2L3.5 6l4 4"/></svg>{{ t.nav_charges }}</a>
+    <div class="st-month">
+      <a href="{{ prev_url }}" aria-label="{{ t.st_prev }}"><svg viewBox="0 0 12 12" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 2L3.5 6l4 4"/></svg></a>
+      <select id="stMonth" aria-label="{{ t.print_month }}">{% for m in range(1, 13) %}<option value="{{ '%02d' % m }}" {{ 'selected' if month|int == m }}>{{ month_names[m] }}</option>{% endfor %}</select>
+      <select id="stYear" aria-label="{{ t.print_year }}">{% for y in years %}<option {{ 'selected' if y == year }}>{{ y }}</option>{% endfor %}</select>
+      {% if next_url %}<a href="{{ next_url }}" aria-label="{{ t.st_next }}">{% else %}<span class="off">{% endif %}<svg viewBox="0 0 12 12" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2l4 4-4 4"/></svg>{{ '</a>'|safe if next_url else '</span>'|safe }}
+    </div>
+  </div>
+
+  {% if not vehicle %}<p class="empty">{{ t.st_no_vehicle }}</p>{% else %}
+  {% if not recon.ok or recon.overlaps %}
+  <div class="st-warn" role="alert">
+    {% if not recon.ok %}{{ t.print_recon_warn_tip }}<br><b>{{ t.print_recon_warn }}{% if recon.over_kwh %} +{{ num(recon.over_kwh) }}{% endif %}{% if recon.gap_kwh %} −{{ num(recon.gap_kwh) }}{% endif %} kWh</b><br>{% endif %}
+    {% for a, b, plate in recon.overlaps %}<b>{{ t.charges_overlap }} {{ a }} / {{ b }} ({{ plate }})</b><br>{% endfor %}
+  </div>
+  {% endif %}
+  {% if billing.missing_bill %}<div class="st-warn" role="alert">{{ t.bill_missing|replace('{0}', period) }}</div>{% endif %}
+  {% if billing.flat_should_be and billing.method == 'flat' %}
+  <div class="st-warn">{{ t.bill_flat_mismatch|replace('{0}', year)|replace('{1}', '%.0f' % (billing.flat_should_be * 100))|replace('{2}', '%.4g' % (pauschale_kwh * 100)) }}</div>
+  {% endif %}
+
+  <div class="st-grid">
+  <div class="st-col">
+    <section class="st-card st-hero o1">
+      <h2>{{ t.print_cost_title }} <small>{{ period }} · {{ vehicle.name or vehicle.plate }}</small></h2>
+      <div class="sum">{% if billing.missing_bill %}–{% else %}{{ eur(own_total_cost) }}{% endif %}</div>
+      <p>{{ num(own_total_kwh) }} kWh{% if not billing.missing_bill %} × {{ num(billing.price * 100) }} ct/kWh{% endif %} · {{ t.st_n_charges|replace('{0}', home|length) if home|length != 1 else t.st_one_charge }}</p>
+      <div class="st-chips">
+        {% if recon.ok and not recon.overlaps %}<span class="st-chip ok" id="reconOk">{{ t.print_recon_ok_short }}</span>{% endif %}
+        {% if running %}<span class="st-chip warn">{{ t.st_running }}</span>{% endif %}
+      </div>
+    </section>
+
+    <section class="st-card o2">
+      <h2>{{ t.st_home }} <small>{{ t.st_home_sub }}</small></h2>
+      {% if home %}
+      <table class="st-tbl" id="stHome">
+        <thead><tr><th>{{ t.print_col_date }}</th><th>{{ t.st_meter }}</th><th>kWh</th><th>ct</th><th>€</th></tr></thead>
+        <tbody>
+        {% for s in home %}
+          <tr>
+            <td><a href="/charges/{{ s.id }}">{{ s.day_fmt }}</a><small>{{ s.start_time_fmt or '' }}–{{ '*' if s.end_next_day }}{{ s.end_time_fmt or '' }}</small><small>{{ t.print_col_nr }} {{ labels[s.id] }}</small></td>
+            <td>{{ num(s.meter_end) if s.meter_end else '–' }}<small>{{ t.exp_from }} {{ num(s.meter_start) if s.meter_start else '–' }}</small><small>{{ num(s.odometer, 0) ~ ' km' if s.odometer else '' }}</small></td>
+            <td>{{ num(s.total_kwh or 0) }}</td>
+            <td>{{ num(billing.price * 100) if billing.method == 'actual' else num(billing.line_rates[s.id] * 100, 1) }}</td>
+            <td>{{ num(billing.rows[s.id]) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+        <tfoot><tr><td colspan="2">{{ t.common_sum }}</td><td>{{ num(own_total_kwh) }}</td><td></td><td>{{ num(own_total_cost) if not billing.missing_bill else '–' }}</td></tr></tfoot>
+      </table>
+      {% if home|selectattr('end_next_day')|list %}<p class="st-note">{{ t.print_note_end_next_day }}</p>{% endif %}
+      {% else %}<p class="st-note">{{ t.st_none_home }}</p>{% endif %}
+      {% if stats_data.ext_sessions %}
+      <details id="stExt">
+        <summary>{{ t.st_ext|replace('{0}', stats_data.ext_sessions|length) }}</summary>
+        <table class="st-tbl">
+          <thead><tr><th>{{ t.print_col_date }}</th><th>{{ t.print_stats_ext_operator }}</th><th>kWh</th><th>ct</th><th>€</th></tr></thead>
+          <tbody>
+          {% for e in stats_data.ext_sessions %}
+            <tr><td><a href="/charges/{{ e.id }}">{{ e.date_fmt[:6] }}</a><small>{{ e.time_fmt }}</small></td><td class="wrap">{{ e.operator_display or e.location_name or '–' }}</td>
+              <td>{{ num(e.total_kwh) if e.total_kwh else '–' }}</td><td>{{ num(e.cost_total / e.total_kwh * 100, 1) if e.cost_total and e.total_kwh else '–' }}</td><td>{{ num(e.cost_total) if e.cost_total else '–' }}</td></tr>
+          {% endfor %}
+          </tbody>
+          <tfoot><tr><td colspan="2">{{ t.common_sum }}</td><td>{{ num(stats_data.month_ext_kwh) }}</td><td></td><td>{{ num(stats_data.month_ext_cost) }}</td></tr></tfoot>
+        </table>
+      </details>
+      {% endif %}
+    </section>
+
+    <section class="st-card o4" id="stStats">
+      <h2>{{ t.st_stats }} <small>{{ t.st_stats_sub }}</small></h2>
+      <div class="vz-legend" id="stLegend"></div>
+      <div class="st-charts">
+        <div><h3>{{ t.st_c_cons }} <span class="st-note">kWh</span></h3><div class="vz-plot" id="stCons"></div></div>
+        <div><h3>{{ t.st_c_cost }} <span class="st-note">€</span></h3><div class="vz-plot" id="stCost"></div></div>
+        <div><h3>{{ t.st_c_kwh }} <span class="st-note">kWh</span></h3><div class="vz-plot" id="stKwh"></div></div>
+        <div><h3>{{ t.st_c_km }} <span class="st-note">km</span></h3><div class="vz-plot" id="stKm"></div></div>
+      </div>
+      <p class="st-note" id="stGaps" hidden style="margin-top:0.7rem"></p>
+      <details><summary>{{ t.st_table }}</summary><div class="st-scroll"><table class="st-tbl" id="stTable"></table></div></details>
+    </section>
+  </div>
+
+  <div class="st-col">
+    <section class="st-card o3" id="stPrice">
+      <h2>{{ t.print_electricity_price }} <small>{{ t.st_price_sub|replace('{0}', year) }}</small></h2>
+      <div class="st-seg" role="group" aria-label="{{ t.print_method|replace('{0}', year) }}">
+        {% for id, name in (('flat', t.bill_col_flat), ('actual', t.print_method_actual)) %}
+        <button type="button" data-method="{{ id }}" aria-pressed="{{ 'true' if billing.method == id else 'false' }}" {{ '' if current_user.is_admin else 'disabled' }}>{{ name }}</button>
+        {% endfor %}
+      </div>
+      {% macro compare(months) %}
+      <table class="st-tbl">
+        <thead><tr><th>{{ t.print_month }}</th><th>kWh</th><th>{{ t.bill_col_flat }}</th><th>{{ t.st_actual_short }}</th></tr></thead>
+        <tbody>
+        {% for m in months %}
+          {% set real = m.actual if m.actual is not none else m.estimate %}
+          <tr><td>{{ m.label[:3] }}{{ m.label[5:] }}{% if m.running %}<small>{{ t.st_running_short }}</small>{% endif %}</td><td>{{ num(m.kwh) }}</td>
+            <td>{{ eur(m.flat) }}{% if m.kwh %}<small>{{ num(m.flat / m.kwh * 100, 1) }} ct</small>{% endif %}</td>
+            <td>{% if real is not none %}{{ '≈ ' if m.actual is none }}{{ eur(real) }}{% if m.kwh %}<small>{{ num(real / m.kwh * 100, 1) }} ct</small>{% endif %}{% else %}–{% endif %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      {% endmacro %}
+      {% if billing.months %}
+      {% set this = billing.months|selectattr('label', 'equalto', month_num ~ '/' ~ year)|list %}
+      {% if this %}{{ compare(this) }}{% endif %}
+      {% if billing.year.months %}
+      <p style="font-size:0.86rem;line-height:1.5;margin:0.6rem 0 0.3rem"><b>{{ (t.bill_better_actual if billing.year.actual > billing.year.flat else t.bill_better_flat)|replace('{0}', num((billing.year.actual - billing.year.flat)|abs)) }}</b>
+        {{ (t.st_year_basis if billing.year.months != 1 else t.st_year_basis_one)|replace('{0}', billing.year.months|string)|replace('{1}', year) }}</p>
+      {% endif %}
+      <p class="st-note">{{ (t.bill_estimate_tibber ~ (" " ~ t.bill_estimate_nofee if billing.fee_missing else "")) if billing.tibber else t.bill_estimate_hint }} {{ t.bill_no_proof }}</p>
+      {% if billing.months|length > this|length %}<details id="stMonths"><summary>{{ t.st_all_months|replace('{0}', year) }}</summary>{{ compare(billing.months|reverse) }}</details>{% endif %}
+      {% endif %}
+      {% if billing.over_house %}<div class="st-warn" style="margin-top:0.6rem">{{ t.bill_over_house }}</div>{% endif %}
+      {% if current_user.is_admin %}
+      {% set fill = billing.bill or billing.prefill %}
+      <details id="stBill" {{ 'open' if billing.method == 'actual' else '' }}>
+        <summary>{{ t.bill_title|replace('{0}', period) }}{% if billing.bill %} ✓{% endif %}</summary>
+        {% if billing.method == 'flat' %}<p class="st-note">{{ t.st_bill_optional }}</p>{% endif %}
+        {% if billing.prefill %}<p class="st-note">{{ t.bill_prefilled if not billing.fee_missing else t.bill_prefilled_nofee }}</p>{% endif %}
+        <form class="st-fields" id="stBillForm">
+          <div><label for="billAmount">{{ t.bill_amount }}</label><input id="billAmount" inputmode="decimal" autocomplete="off" value="{{ ('%.2f' % fill.amount)|replace('.', ',') if fill else '' }}"></div>
+          <div><label for="billKwh">{{ t.st_bill_kwh }}</label><input id="billKwh" inputmode="decimal" autocomplete="off" value="{{ (fill.kwh|string)|replace('.', ',') if fill else '' }}"></div>
+          <div class="wide"><label for="billFees">{{ t.bill_fees }}</label><input id="billFees" inputmode="decimal" autocomplete="off" value="{{ ('%.2f' % fill.fees)|replace('.', ',') if fill and fill.fees is not none else '' }}"></div>
+          <div class="wide"><label for="billRef">{{ t.bill_ref }}</label><input id="billRef" maxlength="200" autocomplete="off" value="{{ billing.bill.ref if billing.bill else '' }}"></div>
+          <div class="wide"><button class="btn" style="min-height:42px;border-radius:8px;align-self:flex-start">{{ t.bill_save }}</button></div>
+        </form>
+        <p class="st-note">{{ t.bill_hint }}</p>
+      </details>
+      {% endif %}
+    </section>
+
+    <section class="st-card o5" id="stParts">
+      <h2>{{ t.st_parts }}</h2>
+      {% for id, name, hint, on in (('basis', t.basis_title, t.st_p_basis, true), ('stats', t.print_stats_title, t.st_p_stats, false),
+                                    ('ext_stats', t.print_stats_ext_title, t.st_p_ext, false), ('readings', t.readings_title, t.print_with_readings_hint, false),
+                                    ('infos', t.print_data_info_title, t.st_p_infos, false)) %}
+      <label class="st-part"><input type="checkbox" name="{{ id }}" {{ 'checked' if on }}><span>{{ name }}<small>{{ hint }}</small></span></label>
+      {% endfor %}
+      {% if excluded_sessions %}<label class="st-part"><input type="checkbox" name="excluded" checked><span>{{ t.st_p_excluded }}<small>{{ t.print_excluded|replace('{0}', excluded_sessions|join(', ')) }}</small></span></label>{% endif %}
+    </section>
+
+    <section class="st-card o6" id="stTexts">
+      <h2>{{ t.st_texts }}</h2>
+      {% for id, name in (('invoice_sender', t.st_t_sender), ('invoice_recipient', t.st_t_recipient), ('invoice_intro', t.st_t_intro), ('invoice_meter_text', t.st_t_meter_text),
+                          ('invoice_meter_info', t.print_meter), ('invoice_tariff_ref', t.st_t_tariff), ('invoice_data_info', t.print_data_info_title)) %}
+      {% if id != 'invoice_tariff_ref' or (billing.method == 'flat' and not billing.mixed_rates) %}
+      <div class="st-field" data-text="{{ id }}"><label for="{{ id }}">{{ name }}</label>
+        <textarea id="{{ id }}" rows="2" autocomplete="off">{{ '\n' ~ texts[id] }}</textarea>
+        {% if id in filled_texts %}<div class="st-vars" aria-label="{{ t.st_vars }}">{% for v, label in (('{month}', t.print_month), ('{year}', t.print_year), ('{date_from}', t.st_v_from), ('{date_to}', t.st_v_to), ('{plate}', t.print_plate), ('{kwh}', 'kWh'), ('{cost}', t.print_col_cost)) %}<button type="button" data-var="{{ v }}" data-for="{{ id }}">+ {{ label }}</button>{% endfor %}</div>{% endif %}
+      </div>
+      {% endif %}
+      {% endfor %}
+      <div class="st-act">
+        {% if current_user.is_admin %}<button type="button" class="btn" id="stSave" hidden>{{ t.st_save }}</button>{% endif %}
+        <button type="button" class="btn btn-outline" id="stDiscard" hidden>{{ t.st_discard }}</button>
+      </div>
+      <p class="st-note" id="stDirty" hidden style="margin-top:0.5rem">{{ t.st_dirty if current_user.is_admin else t.st_dirty_user }}</p>
+      <p class="st-note" id="stClean">{{ t.st_clean }}</p>
+    </section>
+  </div>
+  </div>
+
+  <div class="st-bar">
+    <div><b>{% if billing.missing_bill %}–{% else %}{{ eur(own_total_cost) }}{% endif %}</b><small>{{ period }} · {{ num(own_total_kwh) }} kWh</small></div>
+    <button type="button" class="btn" id="printBtn" {{ 'disabled' if blocked }} data-pdf-busy="{{ t.print_pdf_busy }}" data-pdf-share="{{ t.print_pdf_share }}" data-pdf-error="{{ t.print_pdf_error }}">{{ t.print_pdf_create }}</button>
+  </div>
+  <div id="stDoc" aria-hidden="true"></div>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}
+{% if vehicle %}
+<script nonce="{{ csp_nonce }}">window.ST = {{ {
+  'year': year, 'month': month_num, 'method': billing.method, 'variables': variables, 'filled': filled_texts,
+  'file': t.print_title ~ ' ' ~ year ~ ' ' ~ month_num ~ '-' ~ variables['{month}'] ~ ' ' ~ vehicle.plate ~ '.pdf',
+  'monthly': stats_data.monthly, 'all': stats_data.monthly_with_ext,
+  't': {'confirm': t.print_method_confirm|replace('{0}', year), 'error': t.print_save_error, 'saved': t.st_saved, 'home': t.st_l_home, 'total': t.st_l_all, 'ext': t.st_l_ext,
+        'km': t.st_c_km, 'gaps': t.st_gaps, 'month': t.print_month, 'kwhHome': t.st_h_kwh_home, 'kwhExt': t.st_h_kwh_ext, 'consHome': t.st_h_cons_home, 'consAll': t.st_h_cons_all, 'costHome': t.st_h_cost_home, 'costAll': t.st_h_cost_all}
+}|tojson }};</script>
+<script src="{{ url_for('static', filename='viz.js') }}?v={{ app_version }}"></script>
+<script src="{{ url_for('static', filename='statement.js') }}?v={{ app_version }}"></script>
+{% endif %}
+{% endblock %}

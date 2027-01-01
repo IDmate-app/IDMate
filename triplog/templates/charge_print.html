@@ -18,25 +18,14 @@
     html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
     body{font-family:'Segoe UI',Arial,Helvetica,sans-serif;background:#fff;color:#222;font-size:10pt;padding:1.5cm 2cm}
 
-    /* Toolbar (no-print) */
-    .toolbar{position:fixed;top:0;left:0;right:0;background:#1a1a1a;color:#fff;padding:0.5rem 1rem;display:flex;gap:0.6rem;align-items:center;flex-wrap:wrap;z-index:100;font-size:11pt}
-    .toolbar select,.toolbar input{padding:0.25rem 0.4rem;border-radius:4px;border:1px solid #444;background:#2a2a2a;color:#fff;font-size:9pt}
-    .toolbar button{padding:0.3rem 0.8rem;border-radius:4px;border:none;cursor:pointer;font-size:9pt;font-weight:600}
-    .toolbar .btn-print{background:#238636;color:#fff}
-    .toolbar .btn-save{background:#1f6feb;color:#fff}
-    .toolbar .btn-back{display:inline-flex;align-items:center;gap:0.3rem;padding:0.3rem 0.7rem;border-radius:4px;border:1px solid #555;color:#ddd;text-decoration:none;font-size:9pt;font-weight:600}
-    .toolbar .btn-back:hover{background:#2a2a2a;color:#fff}
-    .toolbar label{color:#aaa;font-size:10pt}
+    /* Opened by itself and not by the editor: the way to it */
+    .to-editor{display:block;margin:-0.5cm 0 1rem;font-size:10pt}
+    .to-editor[hidden]{display:none}
 
     /* Page header */
     .page-hdr{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #222;padding-bottom:0.4rem;margin-bottom:1.5rem}
     .page-hdr-title{font-size:13pt;font-weight:700;letter-spacing:0.02em}
     .page-hdr-sub{font-size:9pt;color:#555}
-
-    /* Editable fields */
-    [contenteditable]{outline:none;border-bottom:1px dashed #ccc;min-height:1em}
-    [contenteditable]:hover{background:#fffde7}
-    [contenteditable]:focus{background:#fffde7;border-bottom-color:#999}
 
     /* Letter layout */
     .addr-row{display:flex;justify-content:space-between;margin-bottom:1.8rem}
@@ -117,9 +106,7 @@
     @media print{
       *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
       body{padding:0.5cm 1.5cm}
-      .toolbar{display:none!important}
-      [contenteditable]{border-bottom:none}
-      [contenteditable]:hover{background:transparent}
+      .to-editor{display:none}
       .info-box{border:1px solid #000;border-radius:10px}
       .summary-box{border:1px solid #000}
       .page-break-before{page-break-before:always}
@@ -129,7 +116,6 @@
        dieselben Regeln wie beim Druck; den Seitenfuß aus @page kann das PDF
        nicht setzen, deshalb bleibt der sichtbare .footer stehen. */
     html.pdf-rendering body{padding:0.5cm 0 0;background:#fff}
-    html.pdf-rendering [contenteditable]{border-bottom:none;background:transparent}
     html.pdf-rendering .info-box{border:1px solid #000;border-radius:10px}
     html.pdf-rendering .summary-box{border:1px solid #000}
     html.pdf-rendering .footer{display:block}
@@ -138,74 +124,14 @@
       @page{margin:0.5cm}
       body{padding:0.2cm 0.3cm;font-size:9pt}
     }
-    @media screen{
-      body{padding-top:calc(var(--toolbar-h, 3rem) + 1rem)}
-    }
   </style>
   <script defer src="/static/idmate.js"></script>
   <script defer src="/static/vendor/html2pdf.bundle.min.js"></script>
 </head>
 <body>
 
-<!-- ── Toolbar (hidden on print) ──  -->
-<div class="toolbar no-print">
-  <a class="btn-back" href="/charges"><svg viewBox="0 0 12 12" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6H3m2.5-2.5L3 6l2.5 2.5"/></svg> {{ t.print_back_overview }}</a>
-  <label>{{ t.print_month }}:
-    <select id="selMonth" data-onchange="navigate">
-      <option value="">--</option>
-      {% for m in range(1, 13) %}
-      <option value="{{ '%02d' % m }}" {{ 'selected' if month == '%02d' % m or (month and month|int == m) else '' }}>{{ '%02d' % m }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  <label>{{ t.print_year }}:
-    <select id="selYear" data-onchange="navigate">
-      <option value="">--</option>
-      {% for y in years %}
-      <option value="{{ y }}" {{ 'selected' if year == y else '' }}>{{ y }}</option>
-      {% endfor %}
-    </select>
-  </label>
-  {% if month and year %}
-  <label>{{ t.print_method|replace('{0}', year) }}:
-    <select id="selMethod" data-onchange="setMethod" {{ '' if current_user.is_admin else 'disabled' }}>
-      <option value="flat" {{ 'selected' if billing.method == 'flat' else '' }}>{{ t.print_flat_rate }}</option>
-      <option value="actual" {{ 'selected' if billing.method == 'actual' else '' }}>{{ t.print_method_actual }}</option>
-    </select>
-  </label>
-  {% endif %}
-  <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer"><input type="checkbox" id="cbBasis" data-onchange="navigate" {{ 'checked' if show_basis else '' }}> {{ t.print_with_basis }}</label>
-  <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer" title="{{ t.print_with_readings_hint }}"><input type="checkbox" id="cbReadings" data-onchange="navigate" {{ 'checked' if annex is not none else '' }}> {{ t.print_with_readings }}</label>
-  <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer"><input type="checkbox" id="cbInfos" data-onchange="navigate" {{ 'checked' if show_infos else '' }}> {{ t.print_with_infos }}</label>
-  <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer"><input type="checkbox" id="cbStats" data-onchange="navigate" {{ 'checked' if show_stats else '' }}> {{ t.print_with_stats }}</label>
-  <label style="display:flex;align-items:center;gap:0.3rem;cursor:pointer"><input type="checkbox" id="cbExtStats" data-onchange="navigate" {{ 'checked' if show_ext_stats else '' }}> {{ t.print_with_ext_stats }}</label>
-  <button class="btn-save" data-onclick="saveDefaults">{{ t.print_save_defaults }}</button>
-  {% if (recon and not recon.ok) or billing.missing_bill %}
-  <button class="btn-print" disabled style="opacity:0.45;cursor:not-allowed">{{ t.print_print }}</button>
-  {% else %}
-  {% if not recon.overlaps %}
-  <span style="display:inline-flex;align-items:center;gap:0.3rem;color:#3fb950;font-size:0.8rem">
-    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>
-    {{ t.print_recon_ok_short }}
-  </span>
-  {% endif %}
-  <button class="btn-print" id="printBtn" data-onclick="printPage" data-pdf-busy="{{ t.print_pdf_busy }}" data-pdf-share="{{ t.print_pdf_share }}" data-pdf-error="{{ t.print_pdf_error }}">{{ t.print_print }}</button>
-  {% endif %}
-  <span id="printPdfHint" hidden style="font-size:0.75rem;color:#777">{{ t.print_ios_pdf_hint }}</span>
-</div>
-
-{% if recon and (not recon.ok or recon.overlaps) %}
-<!-- Visible warning banner (native title tooltips do not work on disabled buttons) -->
-<div class="no-print" style="margin:0 0 0.9rem;padding:0.6rem 0.8rem;border:1px solid #d29922;border-radius:6px;background:rgba(210,153,34,0.12);color:#d29922;font-size:0.85rem;display:flex;gap:0.5rem;align-items:flex-start">
-  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0;margin-top:0.05rem"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-  <span>{% if not recon.ok %}{{ t.print_recon_warn_tip }}{% endif %}
-    {% for a, b, plate in recon.overlaps %}<b>{{ t.charges_overlap }} {{ a }} / {{ b }} ({{ plate }})</b><br>{% endfor %}
-    {% if recon.over_kwh or recon.gap_kwh %}<b>{{ t.print_recon_warn }}{% if recon.over_kwh %} +{{ '%.2f'|format(recon.over_kwh) }}{% endif %}{% if recon.gap_kwh %} −{{ '%.2f'|format(recon.gap_kwh) }}{% endif %} kWh</b>{% endif %}
-  </span>
-</div>
-{% endif %}
-
-{% if month and year %}{% include "charge_print_bill.html" %}{% endif %}
+{# The document only. It is set up in the editor (charge_statement.html), which makes the PDF from #printRoot. #}
+{% if month and year %}<a class="to-editor" id="toEditor" href="/charges/statement?year={{ year }}&amp;month={{ month_num }}">{{ t.st_to_editor }}</a>{% endif %}
 
 <div id="printRoot">
 <!-- ── Page header ── -->
@@ -216,8 +142,8 @@
 
 <!-- ── Sender / Recipient ── -->
 <div class="addr-row">
-  <div class="addr-sender" contenteditable="true" id="edSender">{{ invoice_sender|invoice_safe }}</div>
-  <div class="addr-recipient" contenteditable="true" id="edRecipient">{{ invoice_recipient|invoice_safe }}</div>
+  <div class="addr-sender" id="invoice_sender">{{ texts.invoice_sender|invoice_safe }}</div>
+  <div class="addr-recipient" id="invoice_recipient">{{ texts.invoice_recipient|invoice_safe }}</div>
 </div>
 
 <!-- ── Date ── -->
@@ -227,9 +153,9 @@
 </div>
 
 <!-- ── Cover letter ── -->
-<div class="letter-text" contenteditable="true" id="edIntro">{{ invoice_intro|invoice_safe }}</div>
+<div class="letter-text" id="invoice_intro">{{ texts.invoice_intro|invoice_safe }}</div>
 
-<div class="letter-text" contenteditable="true" id="edMeter">{{ invoice_meter_text|invoice_safe }}</div>
+<div class="letter-text" id="invoice_meter_text">{{ texts.invoice_meter_text|invoice_safe }}</div>
 
 <!-- ── Info box ── -->
 <div class="info-box">
@@ -237,7 +163,7 @@
     <div class="info-row"><span class="info-label">{{ t.print_plate }}:</span><span class="info-val">{{ vehicle.plate if vehicle else filter_vehicle }}</span></div>
     <div class="info-row"><span class="info-label">{{ t.print_vehicle }}:</span><span class="info-val">{{ vehicle.model if vehicle and vehicle.model else '--' }}</span></div>
     <div class="info-row"><span class="info-label">{{ t.print_vin }}:</span><span class="info-val">{{ vehicle.vin if vehicle and vehicle.vin else '--' }}</span></div>
-    <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-weight:700">{{ t.print_meter }}:</span><span class="info-val" contenteditable="true" id="edMeterInfo">{{ invoice_meter_info|invoice_safe }}</span></div>
+    <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-weight:700">{{ t.print_meter }}:</span><span class="info-val" id="invoice_meter_info">{{ texts.invoice_meter_info|invoice_safe }}</span></div>
   </div>
   <div class="info-col">
     <div class="info-row"><span class="info-label">{{ t.print_year }}:</span><span class="info-val">{{ year }}</span></div>
@@ -249,7 +175,7 @@
     <div class="info-row"><span class="info-label">{{ t.print_rates_by_date }}</span></div>
     {% else %}
     <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-size:9pt">{{ t.print_flat_rate }} {{ year }} = {{ '%.2f' % pauschale_kwh }} EUR/kWh</span></div>
-    <div class="info-row"><span class="info-label" contenteditable="true" id="edTariffRef" style="font-size:9pt;min-width:auto">{{ invoice_tariff_ref|invoice_safe }}</span></div>
+    <div class="info-row"><span class="info-label" id="invoice_tariff_ref" style="font-size:9pt;min-width:auto">{{ texts.invoice_tariff_ref|invoice_safe }}</span></div>
     {% endif %}
   </div>
 </div>
@@ -259,7 +185,7 @@
   {{ t.print_cost_summary|replace('{0}', month_name)|replace('{1}', year|string) }}&nbsp; {{ '%.2f' % own_total_cost }} EUR {{ t.print_cost_for }} {{ '%.2f' % own_total_kwh }} kWh.
 </div>
 {% if excluded_sessions %}
-<div class="excluded-note" contenteditable="true" id="edExcluded">{{ t.print_excluded|replace('{0}', excluded_sessions|join(', ')) }}</div>
+<div class="excluded-note">{{ t.print_excluded|replace('{0}', excluded_sessions|join(', ')) }}</div>
 {% endif %}
 
 <!-- ── Table (new page) ── -->
@@ -443,7 +369,7 @@
     <span class="page-hdr-title">{{ t.print_data_info_title }}</span>
     <span class="page-hdr-sub">{{ vehicle.plate if vehicle else filter_vehicle }}</span>
   </div>
-  <div class="letter-text" contenteditable="true" id="edDataInfo">{{ invoice_data_info|invoice_safe }}</div>
+  <div class="letter-text" id="invoice_data_info">{{ texts.invoice_data_info|invoice_safe }}</div>
 </div>
 {% endif %}
 
@@ -456,99 +382,8 @@
 {% endif %}
 
 <script nonce="{{ csp_nonce }}">
-  // CSP wrapper (7.2): formerly inline handler expressions
-  function printPage(){
-    printOrShare(document.getElementById('printRoot'),
-                 document.title.replace(/[\\/:*?"<>|]+/g, '_') + '.pdf',
-                 document.getElementById('printBtn'));
-  }
-  // idmate.js kommt mit defer – erst nach dem Parsen fragen.
-  document.addEventListener('DOMContentLoaded', () => {
-    // html2pdf kommt ebenfalls mit defer: danach steht fest, ob es ein PDF wird
-    if (!pdfDruck()) return;
-    const b = document.getElementById('printBtn');
-    if (b && !b.disabled) b.textContent = '{{ t.print_pdf_create }}';
-    if (pdfTeilen()) document.getElementById('printPdfHint').hidden = false;
-  });
-
-function navigate() {
-  const m = document.getElementById('selMonth').value;
-  const y = document.getElementById('selYear').value;
-  const infos = document.getElementById('cbInfos').checked;
-  const basis = document.getElementById('cbBasis').checked;
-  const stats = document.getElementById('cbStats').checked;
-  const ext = document.getElementById('cbExtStats').checked;
-  const params = new URLSearchParams(window.location.search);
-  if (m) params.set('month', m); else params.delete('month');
-  if (y) params.set('year', y); else params.delete('year');
-  if (infos) params.set('infos', '1'); else params.delete('infos');
-  if (basis) params.delete('basis'); else params.set('basis', '0');
-  if (document.getElementById('cbReadings').checked) params.set('readings', '1'); else params.delete('readings');
-  if (stats) params.set('stats', '1'); else params.delete('stats');
-  if (ext) params.set('ext_stats', '1'); else params.delete('ext_stats');
-  params.delete('vehicle');
-  window.location.search = params.toString();
-}
-
-// The fixed toolbar wraps to several rows on narrow screens: keep the page below it.
-new ResizeObserver(([e]) => document.documentElement.style.setProperty('--toolbar-h', e.target.offsetHeight + 'px'))
-  .observe(document.querySelector('.toolbar'));
-
-async function postBilling(url, data) {
-  try {
-    const res = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data)});
-    if (res.ok) { location.reload(); return true; }
-    const e = await res.json().catch(() => ({}));
-    toast(e.error || {{ t.print_save_error|tojson }}, 'error');
-  } catch (e) { toast({{ t.print_save_error|tojson }}, 'error'); }
-  return false;
-}
-
-// One method for the whole calendar year (BMF Rn. 30) → ask first.
-async function setMethod() {
-  const sel = document.getElementById('selMethod');
-  const old = {{ billing.method|tojson }};
-  if (!confirm({{ t.print_method_confirm|replace('{0}', year)|tojson }})
-      || !await postBilling('/api/charge/billing-method', {year: {{ year|tojson }}, method: sel.value})) sel.value = old;
-}
-
-function saveBill() {
-  const v = id => document.getElementById(id).value;
-  postBilling('/api/charge/electricity-bill',
-              {ym: {{ (year ~ '-' ~ month_num)|tojson }}, amount: v('billAmount'), kwh: v('billKwh'),
-               fees: v('billFees'), ref: v('billRef')});
-}
-
-async function saveDefaults() {
-  // innerText instead of innerHTML: otherwise contenteditable stores Enter as
-  // <div> blocks (and paste brings style junk along) — which the invoice_safe
-  // renderer would escape and thus display literally. innerText returns the
-  // visible lines; line breaks are persisted as <br> (the only markup that
-  // invoice_safe allows back in).
-  const get = id => {
-    const el = document.getElementById(id);
-    if (!el) return null;
-    return el.innerText.replace(/\u00a0/g, ' ').replace(/\n/g, '<br>').replace(/(<br>)+$/, '');
-  };
-  const data = {
-    invoice_sender: get('edSender'),
-    invoice_recipient: get('edRecipient'),
-    invoice_intro: get('edIntro'),
-    invoice_meter_text: get('edMeter'),
-    invoice_meter_info: get('edMeterInfo'),
-    invoice_tariff_ref: get('edTariffRef'),
-    invoice_data_info: get('edDataInfo')
-  };
-  // Drop fields that aren't on the current page (toggle off → don't overwrite stored value)
-  Object.keys(data).forEach(k => { if (data[k] === null) delete data[k]; });
-  const res = await fetch('/api/settings', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(data)
-  });
-  if (res.ok) toast('{{ t.print_defaults_saved }}', 'success');
-  else toast('{{ t.print_save_error }}', 'error');
-}
+  // in the editor's frame there is no need for the way back
+  if (window.top !== window && document.getElementById('toEditor')) document.getElementById('toEditor').hidden = true;
 
 {% if (show_stats or show_ext_stats) and stats_data %}
 // ── Statistics Charts (B/W for print) ──

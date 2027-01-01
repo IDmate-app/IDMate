@@ -16,7 +16,7 @@ import pytest
 pytest.importorskip("flask", reason="needs the full app dependencies")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-for-suite")
 import app  # noqa: F401  — imported first to break the blueprint circular import
-from blueprints.charges import _interval_walk
+from statement_stats import interval_walk as _interval_walk
 
 
 def _s(ym, odo, home, kwh, cost, soc_start=None, soc_end=None):

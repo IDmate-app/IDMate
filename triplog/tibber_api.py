@@ -241,6 +241,13 @@ def months(db):
     return out
 
 
+def elapsed(db, ym):
+    """Share of the month 'YYYY-MM' that the stored hours cover, 0…1. Of a month
+    that is still running only this share of the monthly fees has come up so far."""
+    n = db.execute("SELECT COUNT(*) FROM tibber_hours WHERE kwh IS NOT NULL AND substr(local, 1, 7) = ?", (ym,)).fetchone()[0]
+    return min(1.0, n / (calendar.monthrange(int(ym[:4]), int(ym[5:7]))[1] * 24))
+
+
 def status(db):
     h = db.execute("SELECT COUNT(*) AS n, MIN(local) AS a, MAX(CASE WHEN kwh IS NOT NULL THEN local END) AS b "
                    "FROM tibber_hours").fetchone()

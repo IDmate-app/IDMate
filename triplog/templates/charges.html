@@ -110,7 +110,7 @@
       {% include "_daterange.html" %}
       <label style="font-size:0.75rem;color:var(--text-2);display:flex;align-items:center;gap:0.2rem;cursor:pointer"><input type="checkbox" id="showExt" checked data-onchange="toggleExt"> {{ t.charges_filter_external }}</label>
       <button class="settings-btn" data-onclick="toggleImport" style="border-color:var(--success);color:var(--success)">{{ t.charges_external_charge }}</button>
-      <button class="settings-btn" data-onclick="openPrint">{{ t.charges_print_view }}</button>
+      <a class="settings-btn" href="/charges/statement">{{ t.charges_print_view }}</a>
       <a class="settings-btn" href="/exports?{% if filter_vehicle %}vehicle={{ filter_vehicle|urlencode }}&{% endif %}from={{ date_from }}&to={{ date_to }}#charges">{{ t.exp_link }}</a>
       <span class="stats" id="stats"></span>
     </div>
@@ -602,20 +602,6 @@
         status.style.color = TC.danger;
         _addExternalPending = false;
       }
-    }
-
-    function openPrint() {
-      const now = new Date();
-      const m = String(now.getMonth() + 1).padStart(2, '0');
-      const y = String(now.getFullYear());
-      const params = new URLSearchParams();
-      params.set('month', m);
-      params.set('year', y);
-      const url = '/charges/print?' + params.toString();
-      // Als Home-Bildschirm-App auf iOS in der App bleiben (kein zweites
-      // Fenster); die Druckseite macht dort ein PDF zum Teilen.
-      if (iosStandalone()) { location.href = url; return; }
-      window.open(url, '_blank');
     }
   </script>
 {% endblock %}

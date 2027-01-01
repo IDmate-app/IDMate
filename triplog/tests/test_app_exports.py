@@ -22,7 +22,7 @@ def test_page_lists_everything_and_only_own_vehicles(client):
     for c in ex.CATALOG:
         if c[0] != "journey_gpx":                      # no journeys here
             assert f'data-id="{c[0]}"' in html, c[0]
-    assert "/admin#diagnostics" in html and "/charges/print" in html and "Zwei" in html
+    assert "/admin#diagnostics" in html and "/charges/statement" in html and "Zwei" in html
     html = client(2).get("/exports").get_data(as_text=True)
     assert "/admin#diagnostics" not in html and "Zwei" not in html
 

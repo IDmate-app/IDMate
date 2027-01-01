@@ -19,7 +19,6 @@ A charge without prices for nearly all of its energy is left out on both sides.
 Pure functions and reads, no Flask in here.
 """
 
-import calendar
 from datetime import datetime, timezone
 
 import fahrzeugmodell as fm
@@ -68,8 +67,7 @@ def fixed(db, ym):
     elif m and m["kwh"]:
         kwh, avg = m["kwh"], m["cost"] / m["kwh"]
         if not m["complete"]:
-            seen = db.execute("SELECT COUNT(*) FROM tibber_hours WHERE kwh IS NOT NULL AND substr(local, 1, 7) = ?", (ym,)).fetchone()[0]
-            part = min(1.0, seen / (calendar.monthrange(int(ym[:4]), int(ym[5:7]))[1] * 24))
+            part = tibber_api.elapsed(db, ym)
     else:
         return {"tibber": None, "meter": None, "avg": None, "kwh": None}
     return {"tibber": fee * part / kwh if fee is not None else None, "meter": meter * part / kwh if meter is not None else None,

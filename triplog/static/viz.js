@@ -20,7 +20,7 @@ window.VIZ = (function () {
   const key = (color, bar) => el('i', {class: 'vz-key' + (bar ? ' bar' : ''), style: {background: color}});
 
   /* o: {labels, long, series: [{name, color, values, dash, bar}], digits, unit, zero, height, max}
-   * One series with bar: true is drawn as bars (color2 below zero), all others as lines. */
+   * Series with bar: true are drawn as bars (color2 below zero), several of them side by side; all others as lines. */
   function chart(box, o) {
     const W = Math.max(280, box.clientWidth), H = o.height || 230, L = 42, R = 10, TOP = 16, B = 24, n = o.labels.length;
     box.replaceChildren();
@@ -39,12 +39,13 @@ window.VIZ = (function () {
     o.labels.forEach((t, i) => { if (i % every === 0) s.append(svg('text', {x: X(i), y: H - 6, 'text-anchor': 'middle'}, t)); });
     const hover = svg('rect', {y: TOP, height: H - TOP - B, width: slot, visibility: 'hidden', style: {fill: 'var(--text-1)', opacity: 0.07}});
     s.append(hover);
+    const bars = o.series.filter(r => r.bar), gap = bars.length > 1 ? 2 : 0;
     o.series.forEach(r => {
       if (r.bar) {
-        const w = Math.min(28, Math.max(3, slot - 4));
+        const w = Math.min(28, Math.max(3, (slot - 4) / bars.length - gap)), off = (bars.indexOf(r) - (bars.length - 1) / 2) * (w + gap);
         r.values.forEach((v, i) => {
           if (!v) return;
-          const y0 = Y(0), y = Y(v), h = Math.max(1, Math.abs(y - y0)), q = Math.min(4, h, w / 2), x = X(i) - w / 2, up = v > 0 ? 1 : -1;
+          const y0 = Y(0), y = Y(v), h = Math.max(1, Math.abs(y - y0)), q = Math.min(4, h, w / 2), x = X(i) + off - w / 2, up = v > 0 ? 1 : -1;
           s.append(svg('path', {d: `M${x} ${y0}V${y + up * q}Q${x} ${y} ${x + q} ${y}H${x + w - q}Q${x + w} ${y} ${x + w} ${y + up * q}V${y0}Z`, style: {fill: v < 0 && r.color2 ? r.color2 : r.color}}));
           if (r.label && slot > 30) s.append(svg('text', {x: X(i), y: v > 0 ? y - 5 : y + 13, 'text-anchor': 'middle', style: {fill: 'var(--text-1)'}}, signed(v, 0)));
         });

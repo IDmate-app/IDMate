@@ -299,5 +299,5 @@ def test_print_recon_when_one_car_charges_inside_the_others_session(app_module, 
     with app_module.app.test_client() as c:
         with c.session_transaction() as s:
             s["_user_id"] = "1"
-        html = c.get("/charges/print?year=2026&month=10").get_data(as_text=True)
-    assert 'id="printBtn"' in html and "−" not in html.split('id="printRoot"')[0]
+        html = c.get("/charges/statement?year=2026&month=10").get_data(as_text=True)
+    assert 'id="reconOk"' in html and 'id="printBtn" disabled' not in html and "Über-/Unterzählung" not in html

@@ -105,6 +105,21 @@ tr:hover td{background:var(--bg-card)}
 .modal{background:var(--bg-card);border:1px solid var(--border);border-radius:10px;padding:1.2rem;width:480px;max-width:95vw;max-height:85vh;overflow-y:auto}
 .modal h3{font-size:0.95rem;margin-bottom:0.8rem;color:var(--accent)}
 
+/* ── Charts (static/viz.js): two series colours, legend, tooltip ── */
+:root{--s1:#3987e5;--s2:#d95926}
+html[data-theme="light"]{--s1:#2a78d6;--s2:#d9541e}
+.vz-legend{display:flex;gap:0.3rem 1rem;flex-wrap:wrap;font-size:0.75rem;color:var(--text-2);margin:0.4rem 0 0.2rem}
+.vz-legend span,.vz-tip div{display:inline-flex;align-items:center;gap:0.4rem}
+.vz-key{display:inline-block;width:16px;height:3px;border-radius:2px;flex:none}
+.vz-key.bar{width:11px;height:11px;border-radius:3px}
+.vz-plot{position:relative;touch-action:pan-y;margin-top:0.4rem}
+.vz-plot svg{display:block;width:100%;height:auto}
+.vz-plot svg:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
+.vz-plot text{fill:var(--text-2);font-size:11px;font-variant-numeric:tabular-nums}
+.vz-tip{position:absolute;top:0;pointer-events:none;background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:0.45rem 0.6rem;font-size:0.75rem;color:var(--text-2);white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.3);z-index:5}
+.vz-tip div{display:flex;margin-top:0.2rem}
+.vz-tip b{color:var(--text-1)}
+
 /* ── Status / empty states ─────────────────────────────────────── */
 .empty,.no-data{text-align:center;color:var(--text-2);padding:2rem;font-size:0.9rem}
 .stats{font-size:0.75rem;color:var(--text-2);margin-left:auto}

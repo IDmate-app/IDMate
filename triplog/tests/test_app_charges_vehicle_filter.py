@@ -40,9 +40,9 @@ def test_list_follows_the_header_vehicle(client, db):
 
 
 def test_print_back_link_does_not_pin_the_vehicle(client, db):
-    html = client.get("/charges/print?month=9&year=2026").get_data(as_text=True)
-    assert 'class="btn-back" href="/charges"' in html
-    assert "?vehicle=" not in html
+    html = client.get("/charges/statement?month=9&year=2026").get_data(as_text=True)
+    assert 'class="back" href="/charges"' in html
+    assert not re.search(r'href="[^"]*[?&]vehicle=', html)
 
 
 def test_switching_the_vehicle_drops_a_pinned_vehicle_from_the_address(client):
