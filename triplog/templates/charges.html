@@ -8,12 +8,12 @@
     .content{max-width:1200px;margin:0 auto;padding:0.8rem}
 
     .toolbar{display:flex;gap:0.5rem;margin-bottom:0.8rem;flex-wrap:wrap;align-items:center}
-    .toolbar select,.toolbar button,.toolbar input[type="date"]{
+    .toolbar select,.toolbar button,.toolbar a,.toolbar input[type="date"]{
       padding:0.35rem 0.7rem;border-radius:6px;border:1px solid var(--border);
       background:var(--bg-card);color:var(--text-1);font-size:0.8rem;cursor:pointer}
     .toolbar input[type="date"]{width:130px}
     .toolbar input[type="date"]::-webkit-calendar-picker-indicator{filter:invert(0.7)}
-    .toolbar button:hover{background:var(--bg-hover)}
+    .toolbar button:hover,.toolbar a:hover{background:var(--bg-hover)}
     .toolbar .settings-btn{border-color:var(--text-2);color:var(--text-2)}
     .toolbar .settings-btn:hover,.toolbar .settings-btn.active{border-color:var(--accent);color:var(--accent)}
     .toolbar .rebuild-btn{border-color:var(--warn);color:var(--warn)}

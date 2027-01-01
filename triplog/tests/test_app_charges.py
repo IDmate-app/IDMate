@@ -301,3 +301,20 @@ def test_print_recon_when_one_car_charges_inside_the_others_session(app_module, 
             s["_user_id"] = "1"
         html = c.get("/charges/statement?year=2026&month=10").get_data(as_text=True)
     assert 'id="reconOk"' in html and 'id="printBtn" disabled' not in html and "Über-/Unterzählung" not in html
+
+
+def test_links_in_the_toolbars_look_like_buttons():
+    """Statement and export are links. The box of the charges toolbar was only
+    given to <button>, so on the page they were bare words without a frame."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    checked = 0
+    for page in (root / "templates").glob("*.html"):
+        src = page.read_text(encoding="utf-8")
+        bar = re.search(r'<div class="toolbar">(.*?)\n  {0,4}</div>', src, re.S)
+        for cls in set(re.findall(r'<a class="([\w-]*btn[\w-]*)"', bar.group(1))) if bar else ():
+            boxes = [sel for sel, body in re.findall(r"([^{}]+)\{([^{}]*)\}", src) if "border-radius" in body and "padding" in body]
+            assert any(re.search(rf"\.toolbar (a|\.{cls})\s*(,|$)", sel.strip()) for sel in boxes), (page.name, cls)
+            checked += 1
+    assert checked >= 2          # charges and trips

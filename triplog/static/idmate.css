@@ -160,6 +160,8 @@ a:hover{text-decoration:underline}
   .toolbar button,.toolbar a,.toolbar select,.toolbar input[type="date"]{
     min-height:36px;
   }
+  /* Ein Link setzt seinen Text oben an, ein Button mittig */
+  .toolbar a:not([hidden]),a.btn:not([hidden]){display:inline-flex;align-items:center;justify-content:center}
   .btn-clear-addr{position:relative}
   .btn-clear-addr::after{content:"";position:absolute;inset:-11px 0}
   .veh-picker{position:relative}
