@@ -3,6 +3,7 @@ consumption and cost per 100 km by month, at home and with charging on the road.
 No Flask in here; blueprints/charge_statement.py shows them."""
 
 from datetime import datetime
+from statistics import median
 
 import config
 import ladekosten
@@ -18,115 +19,128 @@ from ladekosten import IS_HOME_SQL
 EXT_PRINT_ODO_OFFSET_KM = config.ODO_OFFSET_KM
 
 
+# Charges that tell what a percent point costs, and how far a single charge may be off.
+KWH_POINT_LIFT, KWH_POINT_NEAR, KWH_POINT_BAND = 20, 15, (0.75, 1.33)
+# Less than this means charging nobody recorded, more means energy of another car.
+MIN_KWH_100, MAX_KWH_100 = 8, 45
+
+
+def kwh_per_point(sessions):
+    """Per session the car's usual kWh at the meter per percent point of charge:
+    the median of the 15 nearest charges at home that lift at least 20 points.
+    None for a car with fewer than three of them."""
+    known = [(i, s['total_kwh'] / (s['soc_end'] - s['soc_start'])) for i, s in enumerate(sessions)
+             if s['is_home_charge'] and s['total_kwh'] and s['soc_start'] is not None
+             and s['soc_end'] is not None and s['soc_end'] - s['soc_start'] >= KWH_POINT_LIFT]
+    if len(known) < 3:
+        return [None] * len(sessions)
+    return [median(v for _, v in sorted(known, key=lambda k: abs(k[0] - i))[:KWH_POINT_NEAR])
+            for i in range(len(sessions))]
+
+
+def home_segment(prev, cur, d, usual):
+    """Energy between two charges at home d km apart, in kWh at the meter:
+    (driven, stored).
+
+    driven: what the km since the previous charge took; None when the car came
+    back fuller than it left (charged elsewhere, not recorded). stored: what the
+    battery holds now beyond its level after the previous charge.
+
+    The battery says how much was driven: the points lost since the previous
+    charge, at the kWh this charge took per point. A charge far off the car's
+    usual value per point is no measure; then the usual value counts:
+    - too much energy: several charges in one record. The surplus was driven in
+      between and counts, unless the km cannot account for it (another car on
+      the same meter).
+    - too little energy: part of the charge is missing in the record. The
+      battery knows better than the meter.
+    Without the state of charge the metered energy has to do."""
+    kwh = cur['total_kwh'] or 0
+    left, back, full = prev['soc_end'], cur['soc_start'], cur['soc_end']
+    if left is None or back is None:
+        return kwh, 0.0
+    lift = full - back if full is not None else None
+    point, odd = usual, False
+    if lift is not None and lift >= 5:
+        odd = usual and not KWH_POINT_BAND[0] <= kwh / lift / usual <= KWH_POINT_BAND[1]
+        point = usual if odd else kwh / lift
+    elif lift is not None and usual:  # too short to measure a point, but not to miss 5 of them
+        odd = abs(kwh - lift * usual) > 5 * usual
+    if not point:
+        return kwh, 0.0
+    put_in = lift * point if odd else kwh
+    driven = max(left - back, 0) * point
+    stored = put_in - driven
+    if left - back < -2:
+        return None, stored
+    if kwh > put_in and (driven + kwh - put_in) / d * 100 <= MAX_KWH_100:
+        driven += kwh - put_in
+    return driven, stored
+
+
 def interval_walk(sessions_ordered):
     """The reference interval walk behind the print's monthly charts.
 
     Walk all sessions in odometer order; a segment runs from one charge to the
-    next. HOME charts count only home→home segments: the current charge's
-    metered energy/cost replenishes what was consumed driving the km since the
-    previous charge. Segments below 8 kWh/100km are skipped — that signature
-    means UNTRACKED external charging in between.
+    next. HOME charts count only home→home segments, with the energy that was
+    DRIVEN since the previous charge (home_segment), never the whole refill: a
+    fill-up before a road trip or after a short hop would inflate the month
+    (seen 08/2026: 28.1 shown vs ~19 real, 10/2026: 25.9 vs 20.6). No battery
+    capacity involved; charging losses stay in proportionally. Segments below
+    8 kWh/100km are skipped — that signature means UNTRACKED external charging
+    in between.
 
-    SoC correction — the home numbers must be REAL consumption, defensible to
-    an external reader: a fill-up before/after a road trip lands in a short
-    home→home segment while the trip km sit in ext segments, structurally
-    inflating the month (seen 08/2026: 28.1 shown vs ~19 real). The battery
-    knows the truth: of the charged SoC lift, only the share that was DRIVEN
-    down since the previous charge belongs to this segment, so the metered
-    energy/cost is scaled by (soc_end(prev) − soc_start(cur)) /
-    (soc_end(cur) − soc_start(cur)). No battery capacity involved; charging
-    losses stay in proportionally. Guards: all three SoC present, a charge
-    lift ≥ 5 points (division noise), ratio within [0.2, 3.0] — otherwise the
-    segment books its raw metered value like before.
-
-    The "incl. external" walk counts the SAME (corrected) home segments plus
-    every ext-touching segment (odometer stamps bring the trip km into the
-    denominator, receipts into the numerator) — and it must CONSERVE MONEY:
-    what the correction leaves unbooked in a home segment (the fill-up's
-    surplus, paid at the home tariff) is battery inventory that powers the
+    The "incl. external" walk counts the SAME home segments plus every
+    ext-touching segment (odometer stamps bring the trip km into the
+    denominator, receipts into the numerator) — and it must CONSERVE ENERGY
+    AND MONEY: what a home charge stored beyond the driven share powers the
     trip km right after, so it is carried along and released into the next
     ext-touching segment. Without that carry the incl. value dropped ~36 EUR
     of real spend in 08/2026 and ended BELOW the home value despite 70 ct/kWh
     external energy. A month without external charges never releases the
     carry and therefore yields EXACTLY the home numbers; a trip month lands on
-    "all money / all km" and sits ABOVE the home value. Ext-touching segments
-    book into the month of the EXT side, never into a home month, and skip
-    the 8-kWh floor (a partial DC charge legitimately covers more km than its
-    kWh suggest).
-
-    Energy follows the same rules as money: the incl. pot also carries the
-    home kWh that the correction left unbooked into the next ext segment, so
-    "all kWh / all km" holds for a trip month and a month without external
-    charges yields exactly the home kWh/100km.
+    "all money / all km". Ext-touching segments book into the month of the EXT
+    side, never into a home month, and skip the 8-kWh floor (a partial DC
+    charge legitimately covers more km than its kWh suggest).
 
     Returns (cons_by_month, incl_by_month):
       cons_by_month: ym -> {'kwh':, 'dist':, 'cost':}   home→home only
       incl_by_month: ym -> {'kwh':, 'dist':, 'cost':}   + ext segments
     """
-    cons_by_month = {}
-    incl_by_month = {}
-    carry = 0.0  # EUR paid at home but not yet booked (battery inventory)
-    carry_kwh = 0.0  # same for the metered energy
-    prev_session = None
-    for s in sessions_ordered:
-        if prev_session is not None:
-            d = s['odometer'] - prev_session['odometer']
-            kwh = s['total_kwh'] or 0
-            cost = s['session_cost'] or 0
-            raw_cost = cost
-            raw_kwh = kwh
-            home_pair = s['is_home_charge'] and prev_session['is_home_charge']
-            if not s['is_home_charge']:
-                ym_incl = s['ym']
-            elif not prev_session['is_home_charge']:
-                ym_incl = prev_session['ym']
-            else:
-                ym_incl = s['ym']
-            if home_pair:
-                pe, cs, ce = (prev_session['soc_end'], s['soc_start'],
-                              s['soc_end'])
-                if (pe is not None and cs is not None and ce is not None
-                        and ce - cs >= 5 and pe - cs > 0):
-                    ratio = (pe - cs) / (ce - cs)
-                    if 0.2 <= ratio <= 3.0:
-                        kwh *= ratio
-                        cost *= ratio
-            if d > 0:
-                ym = s['ym']
-                plausible_home = home_pair and kwh > 0 and kwh / d * 100 >= 8
-                if plausible_home:
-                    if ym not in cons_by_month:
-                        cons_by_month[ym] = {'kwh': 0, 'dist': 0, 'cost': 0}
-                    cons_by_month[ym]['kwh'] += kwh
-                    cons_by_month[ym]['dist'] += d
-                    cons_by_month[ym]['cost'] += cost
-                    # Paid but unbooked (or booked beyond paid when a partial
-                    # charge ran on earlier surplus): signed inventory.
-                    carry += raw_cost - cost
-                    carry_kwh += raw_kwh - kwh
-                if plausible_home or not home_pair:
-                    if ym_incl not in incl_by_month:
-                        incl_by_month[ym_incl] = {'kwh': 0, 'dist': 0, 'cost': 0}
-                    incl_by_month[ym_incl]['dist'] += d
-                    incl_by_month[ym_incl]['cost'] += cost
-                    incl_by_month[ym_incl]['kwh'] += kwh
-                    if not home_pair:
-                        # The trip km ran on the home inventory: release it
-                        # here so the incl. pot holds every EUR really spent.
-                        incl_by_month[ym_incl]['cost'] += carry
-                        incl_by_month[ym_incl]['kwh'] += carry_kwh
-                        carry = 0.0
-                        carry_kwh = 0.0
-            elif d == 0 and not s['is_home_charge']:
-                # Restarted external charge at the same stop: no new km,
-                # but the receipt still belongs into the €/100km pot.
-                if ym_incl not in incl_by_month:
-                    incl_by_month[ym_incl] = {'kwh': 0, 'dist': 0, 'cost': 0}
-                incl_by_month[ym_incl]['cost'] += cost + carry
-                incl_by_month[ym_incl]['kwh'] += kwh + carry_kwh
-                carry = 0.0
-                carry_kwh = 0.0
-        prev_session = s
+    cons_by_month, incl_by_month = {}, {}
+
+    def book(months, ym, kwh, dist, cost):
+        m = months.setdefault(ym, {'kwh': 0, 'dist': 0, 'cost': 0})
+        m['kwh'] += kwh
+        m['dist'] += dist
+        m['cost'] += cost
+
+    sessions = list(sessions_ordered)
+    usual = kwh_per_point(sessions)
+    carry = carry_kwh = 0.0  # EUR and kWh in the battery: paid at home, not driven yet
+    price = None  # EUR/kWh of the last charge at home, for one that took nothing
+    for i, s in enumerate(sessions):
+        kwh, cost = s['total_kwh'] or 0, s['session_cost'] or 0
+        if s['is_home_charge'] and kwh > 0:
+            price = cost / kwh
+        if not i:
+            continue
+        prev = sessions[i - 1]
+        d = s['odometer'] - prev['odometer']
+        if s['is_home_charge'] and prev['is_home_charge']:
+            if d <= 0:
+                continue
+            driven, stored = home_segment(prev, s, d, usual[i])
+            if driven and driven / d * 100 >= MIN_KWH_100:
+                for months in (cons_by_month, incl_by_month):
+                    book(months, s['ym'], driven, d, driven * (price or 0))
+            carry_kwh += stored
+            carry += stored * (price or 0)
+        elif d > 0 or (d == 0 and not s['is_home_charge']):
+            # d == 0: restarted external charge at the same stop, no new km,
+            # but the receipt still belongs into the €/100km pot.
+            book(incl_by_month, prev['ym'] if s['is_home_charge'] else s['ym'], kwh + carry_kwh, d, cost + carry)
+            carry = carry_kwh = 0.0
     return cons_by_month, incl_by_month
 
 
@@ -221,8 +235,8 @@ def collect(db, vehicle, device, year_str, month, pauschale_kwh, price_kwh, bill
         charge_by_month[r['ym']] = {'kwh': r['sum_kwh'] or 0, 'cost': m_cost}
 
     # Consumption per 100km via the reference interval walk (see
-    # interval_walk: home→home segments, SoC-corrected to REAL
-    # consumption, 8-kWh floor against untracked external charging).
+    # interval_walk: home→home segments, the energy really driven,
+    # 8-kWh floor against untracked external charging).
     all_sessions_ordered = db.execute(
         "SELECT strftime('%Y-%m', start_time) AS ym, odometer, " + IS_HOME_SQL + " AS is_home_charge, "
         "total_kwh, soc_start, soc_end, "
@@ -392,6 +406,8 @@ def collect(db, vehicle, device, year_str, month, pauschale_kwh, price_kwh, bill
 
     return {
         'monthly': monthly,
+        # Months without a value for driving on electricity from home ("X" in the document)
+        'gaps': [m['label'] for m in monthly if m['cons_100'] is None],
         'month_kwh': round(cur_month.get('kwh', 0), 2),
         # Tile = REAL km driven this month (odometer high-water delta,
         # matches the chart denominators) — NOT the charge-interval sum,

@@ -47,13 +47,32 @@ class TestSocCorrection:
         ])
         assert cons['2026-08']['kwh'] == 30.0
 
-    def test_implausible_ratio_falls_back(self):
-        # soc_end(prev) barely above soc_start(cur) → ratio < 0.2 → raw value.
-        cons, _ = _interval_walk([
-            _s('2026-08', 1000, True, 10.0, 3.4, soc_start=40.0, soc_end=33.0),
-            _s('2026-08', 1100, True, 30.0, 10.2, soc_start=30.0, soc_end=80.0),
+    def test_short_hop_before_a_fillup_counts_the_hop_only(self):
+        # Real 10/2026 shape: 21 km took 5.8 points, then 38.5 points were
+        # filled up. All 36.93 kWh on 21 km made 25.9 kWh/100km of the month.
+        cons, incl = _interval_walk([
+            _s('2026-10', 1000, True, 10.0, 3.4, soc_start=55.0, soc_end=66.8),
+            _s('2026-10', 1021, True, 36.93, 12.56, soc_start=61.0, soc_end=99.5),
         ])
-        assert cons['2026-08']['kwh'] == 30.0
+        assert cons['2026-10']['kwh'] == pytest.approx(36.93 * 5.8 / 38.5)
+        assert incl['2026-10']['cost'] == pytest.approx(12.56 * 5.8 / 38.5)
+
+    def test_long_trip_before_a_small_charge_counts_in_full(self):
+        # Real 07/2026 shape: 196 km took 43.8 points, only 14.1 were charged.
+        cons, _ = _interval_walk([
+            _s('2026-07', 1000, True, 10.0, 3.4, soc_start=70.0, soc_end=80.5),
+            _s('2026-07', 1196, True, 12.59, 4.28, soc_start=36.7, soc_end=50.8),
+        ])
+        assert cons['2026-07']['dist'] == 196
+        assert cons['2026-07']['kwh'] == pytest.approx(12.59 * 43.8 / 14.1)
+
+    def test_car_back_fuller_than_it_left_is_left_out(self):
+        # Charged elsewhere without a record: nothing can be said about these km.
+        cons, _ = _interval_walk([
+            _s('2026-08', 1000, True, 10.0, 3.4, soc_start=30.0, soc_end=40.0),
+            _s('2026-08', 1100, True, 20.0, 6.8, soc_start=60.0, soc_end=80.0),
+        ])
+        assert cons == {}
 
     def test_small_charge_lift_falls_back(self):
         # Charge lift < 5 points → division noise → raw value.

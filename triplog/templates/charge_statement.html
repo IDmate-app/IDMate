@@ -261,7 +261,7 @@
 <script nonce="{{ csp_nonce }}">window.ST = {{ {
   'year': year, 'month': month_num, 'method': billing.method, 'variables': variables, 'filled': filled_texts,
   'file': t.print_title ~ ' ' ~ year ~ ' ' ~ month_num ~ '-' ~ variables['{month}'] ~ ' ' ~ vehicle.plate ~ '.pdf',
-  'monthly': stats_data.monthly, 'all': stats_data.monthly_with_ext,
+  'monthly': stats_data.monthly, 'all': stats_data.monthly_with_ext, 'gaps': stats_data.gaps,
   't': {'confirm': t.print_method_confirm|replace('{0}', year), 'error': t.print_save_error, 'saved': t.st_saved, 'home': t.st_l_home, 'total': t.st_l_all, 'ext': t.st_l_ext,
         'km': t.st_c_km, 'gaps': t.st_gaps, 'month': t.print_month, 'kwhHome': t.st_h_kwh_home, 'kwhExt': t.st_h_kwh_ext, 'consHome': t.st_h_cons_home, 'consAll': t.st_h_cons_all, 'costHome': t.st_h_cost_home, 'costAll': t.st_h_cost_all}
 }|tojson }};</script>

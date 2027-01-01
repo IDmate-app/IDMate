@@ -264,7 +264,7 @@
     </div>
   </div>
 
-  <div style="font-size:7pt;color:#777;margin-bottom:1rem;font-style:italic">{{ t.print_stats_hint }}</div>
+  <div style="font-size:7pt;color:#777;margin-bottom:1rem;font-style:italic">{{ t.print_stats_hint }}{% if stats_data.gaps %}<br>{{ t.print_stats_gaps|replace('{0}', stats_data.gaps|join(', ')) }}{% endif %}</div>
 
   <!-- Charts grid -->
   <div class="chart-grid">

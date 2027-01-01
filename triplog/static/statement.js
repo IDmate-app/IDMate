@@ -33,8 +33,7 @@
     legend($('stLegend'), [[S1, T.home, true], [S2, `${T.total} / ${T.ext}`, true]]);
     charts(); table();
     // Why a month has no value of its own for driving on electricity from home
-    const gaps = M.filter((m, i) => m.cons_100 == null && all[i].cons_100_ext != null).map(m => m.label);
-    if (gaps.length) { $('stGaps').textContent = fill(T.gaps, gaps.join(', ')); $('stGaps').hidden = false; }
+    if (ST.gaps.length) { $('stGaps').textContent = fill(T.gaps, ST.gaps.join(', ')); $('stGaps').hidden = false; }
     let width = innerWidth;
     addEventListener('resize', () => { if (innerWidth !== width) { width = innerWidth; charts(); } });
   } else $('stStats').hidden = true;
