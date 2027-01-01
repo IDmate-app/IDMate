@@ -148,7 +148,7 @@ def test_print_is_prefilled_and_compares_both_methods(client, db):
     # the year is judged by January alone, February is still running
     assert "Die tatsächlichen Kosten bringen 8,00 EUR mehr." in html and "1 abgeschlossener Monat 2027" in html
     # prefilled is not billed: the statement itself still uses the flat rate
-    assert "Strompreispauschale 2027 = 0.32 EUR/kWh" in client.get("/charges/print?year=2027&month=01").get_data(as_text=True)
+    assert "Strompreispauschale 2027: 32 ct/kWh" in client.get("/charges/print?year=2027&month=01").get_data(as_text=True)
     # the running month is not offered as a bill
     assert "Vorausgefüllt" not in client.get("/charges/statement?year=2027&month=02").get_data(as_text=True)
     # once saved, the bill counts and not the estimate

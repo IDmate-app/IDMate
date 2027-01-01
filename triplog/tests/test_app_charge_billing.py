@@ -78,7 +78,7 @@ def test_cents_of_the_charges_add_up_to_the_total():
 
 def test_flat_rate_stays_the_default_and_names_its_source(client):
     html = _print(client)
-    assert "Strompreispauschale 2027 = 0.32 EUR/kWh" in html
+    assert "Strompreispauschale 2027: 32 ct/kWh" in html and "<b>32,0 ct/kWh</b>" in html
     assert "Grundlagen der Abrechnung" in html and "Rn. 30" in html
     assert "61243-0001" in html and "1. Halbjahr 2026" in html
     assert "IV C 5 - S 2334/00087/014/013" in html and "BStBl I 2025 S. 1929" in html
@@ -103,8 +103,8 @@ def test_actual_cost_replaces_price_rows_and_total(client):
     assert _bill(client, fees="24,50", ref="Muster-Rechnung 4711").status_code == 200
     html = _print(client)
     assert 'id="printBtn" disabled' not in _edit(client)
-    assert "0.4115 EUR/kWh" in html and html.count("4.12 €") == 3 and "12.36" in html
-    assert "1210.00 EUR" in html and "24.50 EUR" in html           # energy and monthly fees
+    assert "41,1500 ct/kWh" in html and html.count("4,12 €") == 3 and "<b>12,36 €</b>" in html
+    assert "1.210,00 €" in html and "24,50 €" in html           # energy and monthly fees
     assert "Muster-Rechnung 4711" in html and "dynamischem Stromtarif" in html
     assert "61243-0001" not in html
     # for orientation: flat rate, bill, stored prices
@@ -123,15 +123,15 @@ def test_energy_that_is_not_from_the_meter_is_named(client, db):
     db.execute("DELETE FROM charge_sessions WHERE id = 1")
     db.commit()
     # the number is the one in the statement's table, not the database id
-    assert "Abweichend von der Zählerdifferenz angesetzt: 9.00 kWh (Ladung 1)" in _print(client)
+    assert "Abweichend von der Zählerdifferenz angesetzt: 9,00 kWh (Ladung 1)" in _print(client)
 
 
 def test_quarter_hour_values_only_on_demand(client):
     assert "Anhang: Viertelstundenwerte" not in _print(client)
     html = _print(client, readings="1")
     assert "Anhang: Viertelstundenwerte" in html
-    assert ">26.12<" in html and ">1.2700<" in html                # price in ct, 5 kWh x 0.25 + 0.02
-    assert ">10.010<" in html and ">25.96<" in html and ">2.60<" in html   # sum of charge 1 with base fee
+    assert ">26,12<" in html and ">1,2700<" in html                # price in ct, 5 kWh x 0.25 + 0.02
+    assert ">10,010<" in html and ">25,96<" in html and ">2,60<" in html   # sum of charge 1 with base fee
     assert "Keine Viertelstundenwerte mit Preis gespeichert." in html      # charges 2 and 3
 
 

@@ -1,0 +1,115 @@
+{# Look of the charging statement (charge_print.html). Two tones: the mint of the logo in steps, text in its dark blue.
+   Everything is drawn by html2canvas: no CSS filters, no font features (figures of equal width are built into the font). #}
+  <style>
+    @font-face{font-family:'Inter Print';src:url('/static/vendor/inter-print.woff2') format('woff2');font-weight:400 700;font-display:block}
+    :root{--ink:#0E1B2C;--mut:#5b6878;--line:#e2efeb;--m0:#f0fcf9;--m1:#e8fbf6;--m2:#def9f2;--m3:#c3f6e9;--m4:#8ff0d6;--mint:#1DE9B6}
+    @supports (padding: env(safe-area-inset-top)){body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}}
+    @media (pointer: coarse){.to-editor{min-height:44px;display:flex;align-items:center}}
+    *{box-sizing:border-box;margin:0;padding:0}
+    /* iOS vergroessert Kleintext automatisch, sobald die Seite breiter als
+       das Display ist (beim PDF-Rendern 703 px): Datum, Hinweise und
+       Tarifvergleich wurden im PDF riesig. Abschalten. */
+    html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+    body{font:12px/1.55 'Inter Print',-apple-system,'Segoe UI',Arial,sans-serif;background:#fff;color:var(--ink);padding:1.2cm 2cm}
+
+    /* Opened by itself and not by the editor: the way to it */
+    .to-editor{display:block;margin:0 0 1rem;font-size:14px}
+    .to-editor[hidden]{display:none}
+
+    /* One sheet: title, month and car on the left, logo on the right */
+    .sheet+.sheet{margin-top:48px}
+    .sheet>:last-child{margin-bottom:0!important}  /* or a full page would be followed by an empty one */
+    .sheet-hdr{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:30px}
+    .sheet-hdr h1{font-size:26px;font-weight:620;letter-spacing:-.02em;line-height:1.2}
+    .sheet-hdr div div{color:var(--mut);font-size:13.5px;margin-top:2px}
+    .sheet-hdr img{width:42px;height:42px;border-radius:9px;display:block;flex:none}
+    h2{font-size:12.5px;font-weight:650;margin:20px 0 6px;break-after:avoid}
+    .label{display:block;color:var(--mut);font-size:10.5px}
+    .letter-text{margin-bottom:10px;break-inside:avoid}
+    .note{font-size:10px;color:var(--mut);line-height:1.5;margin-bottom:6px;break-inside:avoid}
+
+    /* To, from, date – and below the table: car, meter, price */
+    .cols{display:flex;justify-content:space-between;gap:28px;margin-bottom:24px;line-height:1.6;break-inside:avoid}
+    .cols>div{min-width:0;overflow-wrap:break-word}
+    .cols>.date{flex:none}
+    .letter>div{max-width:290px}
+    .facts{font-size:10.5px;margin:18px 0 0;padding:0 12px}
+    .facts>div{flex:1 1 0}
+
+    /* Three steps: kWh × price = amount */
+    .steps{display:flex;margin:22px 0 24px;position:relative;break-inside:avoid}
+    .steps>div{flex:1 1 0;padding:13px 20px 14px;position:relative;background:var(--m0);border-radius:12px 0 0 12px}
+    .steps>div+div{background:var(--m2);border-radius:0}
+    .steps>div+div+div{flex-grow:1.15;background:var(--m4);border-radius:0 12px 12px 0}
+    .steps span{display:block;font-size:11px;line-height:1.5}
+    .steps b{display:block;font-size:20px;font-weight:620;line-height:30px;white-space:nowrap}
+    .steps>div+div+div b{font-size:26px}
+    .steps i{position:absolute;left:-12px;top:50%;margin-top:-12px;width:24px;height:24px;border-radius:12px;background:#fff;font-style:normal;font-weight:650;font-size:14px;line-height:23px;text-align:center}
+
+    /* Tables */
+    table{width:100%;border-collapse:collapse;font-size:10.5px;line-height:1.4;margin-bottom:12px}
+    th,td{text-align:left;white-space:nowrap;padding:7.5px 7px}
+    th{color:var(--mut);font-weight:600;font-size:10px;vertical-align:bottom;border-bottom:1.5px solid var(--mint)}
+    td{border-bottom:1px solid var(--line)}
+    th:first-child,td:first-child{padding-left:12px}
+    th:last-child,td:last-child{padding-right:12px}
+    tr{break-inside:avoid}
+    .num{text-align:right}
+    tfoot tr{background:var(--m2)}
+    tfoot td{border:0;font-weight:700;font-size:11.5px;padding-top:9px;padding-bottom:9px}
+
+    /* Statistics */
+    .chart{margin-top:22px;break-inside:avoid}
+    .chart-hdr{display:flex;justify-content:space-between;align-items:baseline;gap:16px;margin-bottom:6px}
+    .chart-hdr h2{margin:0}
+    .legend{display:flex;align-items:center;font-size:10.5px;color:var(--mut)}
+    .legend i{width:9px;height:9px;border-radius:2px;margin:0 6px 0 14px;flex:none}
+    .k1{background:#12b08c}.k2{background:#8fe9d1}.k3{background:#def9f2;border:1px solid #8fe9d1}
+    .chart-hdr.tall{display:block}.chart-hdr.tall .legend i:first-child{margin-left:0}
+    /* Chart.js measures the block around the canvas. Clipped: html2pdf also draws the
+       hidden canvas behind its picture (idmate.js pdfSwapCanvases). */
+    .chart-body{position:relative;height:210px;overflow:hidden}
+    .low .chart-body{height:165px}
+    .chart canvas{display:block}
+    .months{font-size:9.5px;margin-top:22px;table-layout:fixed}
+    .months th:first-child{width:88px}
+    .months th,.months td{padding-left:3px;padding-right:4px}
+    .months th:first-child,.months td:first-child{padding-left:12px}
+    .months th:last-child,.months td:last-child{padding-right:12px}
+    .h1{background:var(--m0)}.h2{background:var(--m1)}.h3{background:var(--m2)}.h4{background:var(--m3)}
+
+    /* Operator icon of a charge on the road, grey like the text. The PDF cannot use
+       CSS filters, so idmate.js swaps in a grey copy while rendering: data-pdf-gray */
+    .ext-op-icon{display:inline-block;width:14px;height:14px;vertical-align:middle;background:transparent no-repeat center/contain;filter:grayscale(1) contrast(1.05)}
+
+    /* The basis page, sources included, fits on one sheet */
+    .basis .letter-text{font-size:11px;line-height:1.5;margin-bottom:6px}
+    .basis h2{margin:13px 0 4px}
+    .basis .sheet-hdr{margin-bottom:20px}
+    .basis td{padding-top:4.5px;padding-bottom:4.5px}
+    .basis tfoot td{padding-top:7px;padding-bottom:7px}
+    .basis-quote{border-left:3px solid var(--m4);padding-left:12px;color:var(--mut)}
+    .basis .basis-src td{border:0;padding:1px 6px 3px 0;vertical-align:top;font-size:10px;line-height:1.45;white-space:normal}
+    .basis-src td:first-child{white-space:nowrap;width:1%;color:var(--mut)}
+
+    /* Annex: many short lines */
+    .rd td{padding-top:1.5px;padding-bottom:1.5px;font-size:10px}
+    .rd .sum{background:var(--m0)}
+    .rd .sum td{font-weight:650}
+
+    /* The browser's own print. The PDF of the app writes its page line itself (statement-doc.js). */
+    @page{
+      margin:1.2cm 1.2cm 1.6cm;
+      @bottom-left{content:"{{ t.print_made_with }} {{ version }}";font-size:7pt;color:#5b6878}
+      @bottom-right{content:counter(page) " / " counter(pages);font-size:7pt;color:#5b6878}
+    }
+    @media print{
+      *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
+      body{padding:0}
+      .to-editor{display:none}
+      .sheet+.sheet{margin-top:0}
+      .page-break-before{page-break-before:always}
+    }
+    html.pdf-rendering body{padding:0}
+    html.pdf-rendering .sheet+.sheet{margin-top:0}
+  </style>

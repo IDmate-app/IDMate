@@ -420,9 +420,9 @@ def collect(db, vehicle, device, year_str, month, pauschale_kwh, price_kwh, bill
         'month_ext_cost': round(cur_ext.get('cost', 0), 2),
         'month_ext_count': cur_ext.get('n', 0),
         'month_total_dist': round(month_total_dist, 0),
-        'home_ct_fmt': f"{home_ct:.1f}",
-        'ext_ct_fmt': f"{ext_ct:.1f}" if ext_ct is not None else None,
-        'home_kwh_cur_fmt': f"{home_kwh_cur:.1f}",
-        'diff_eur_fmt': f"{diff_eur:+.2f}" if diff_eur is not None else None,
+        'home_ct': home_ct,
+        'ext_ct': ext_ct,
+        'home_kwh_cur': home_kwh_cur,
+        'diff_eur': diff_eur,
     }
 

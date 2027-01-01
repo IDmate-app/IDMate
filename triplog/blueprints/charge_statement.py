@@ -32,7 +32,6 @@ MONTH_NAMES = {
     "EN": ['', 'January', 'February', 'March', 'April', 'May', 'June',
            'July', 'August', 'September', 'October', 'November', 'December'],
 }
-MONTH_NAMES_DE = MONTH_NAMES["DE"]
 RTOL = 0.05     # kWh, rounding of the meter
 
 # Texts of the statement when none are saved. {…} is filled in for each month.
@@ -166,11 +165,10 @@ def _with_times(s):
     start = None
     try:
         start = datetime.fromisoformat(s["start_time"])
-        d["start_fmt"] = f"{start.day}. {MONTH_NAMES_DE[start.month]}"
         d["day_fmt"] = start.strftime("%d.%m.")
         d["start_time_fmt"] = start.strftime("%H:%M")
     except Exception:
-        d["start_fmt"] = d["day_fmt"] = s["start_time"][:10] if s["start_time"] else "--"
+        d["day_fmt"] = s["start_time"][:10] if s["start_time"] else "--"
         d["start_time_fmt"] = None
     d["end_next_day"] = False
     try:
@@ -215,6 +213,7 @@ def _collect(db, year, month, stats=False, readings=False):
 
     # Month/year display
     month_int = int(month) if month else datetime.now().month
+    names = MONTH_NAMES["EN" if get_language() == "EN" else "DE"]
     year_str = year or str(datetime.now().year)
     mm = month.zfill(2)
     last_day = calendar.monthrange(int(year_str), month_int)[1]
@@ -228,10 +227,10 @@ def _collect(db, year, month, stats=False, readings=False):
     texts = {k: settings.get(k, d) for k, d in TEXTS["EN" if get_language() == "EN" else "DE"].items()}
     variables = {
         "{date_from}": date_from, "{date_to}": date_to,
-        "{month}": MONTH_NAMES_DE[month_int], "{year}": year_str,
+        "{month}": names[month_int], "{year}": year_str,
         "{plate}": plate or "", "{model}": (vehicle["model"] if vehicle else "") or "",
-        "{kwh}": f"{own_total_kwh:.2f}", "{cost}": f"{billing['total']:.2f}",
-        "{pauschale}": f"{billing['price']:.4f}" if billing["method"] == ladekosten.ACTUAL else f"{pauschale_kwh:.2f}",
+        "{kwh}": _number(own_total_kwh), "{cost}": _number(billing["total"]),
+        "{pauschale}": _number(billing["price"], 4) if billing["method"] == ladekosten.ACTUAL else _number(pauschale_kwh),
     }
 
     sessions_fmt = [_with_times(s) for s in sessions]
@@ -244,7 +243,8 @@ def _collect(db, year, month, stats=False, readings=False):
         "year": year_str,
         "years": [r["y"] for r in db.execute(
             "SELECT DISTINCT strftime('%Y', start_time) AS y FROM charge_sessions ORDER BY y DESC")],
-        "month_name": MONTH_NAMES_DE[month_int],
+        "month_name": names[month_int],
+        "month_names": names,
         "month_num": f"{month_int:02d}",
         "pauschale_kwh": pauschale_kwh,
         "billing": billing,
@@ -262,6 +262,40 @@ def _collect(db, year, month, stats=False, readings=False):
         "recon": _reconcile(db, all_sessions),
         "now": datetime.now().strftime("%d.%m.%Y"),
     }
+
+
+# ── Document ────────────────────────────────────────────────
+
+def _number(value, digits=2):
+    """1234.5 → '1.234,50' (German) or '1,234.50'."""
+    s = f"{value:,.{digits}f}"
+    return s if get_language() == "EN" else s.translate(str.maketrans(",.", ".,"))
+
+
+def _ct(rate, least=1):
+    """EUR/kWh as cents, more decimals than `least` only where the price has them: 0.34 → '34,0', 0.2845 → '28,45'."""
+    return next((_number(rate * 100, d) for d in range(least, 4) if abs(round(rate * 100, d) - rate * 100) < 1e-6),
+                _number(rate * 100, 4))
+
+
+def _price_shown(billing, kwh):
+    """The price between kWh and amount, with as many decimals as it takes for
+    the three printed figures to be right as a calculation.
+    → {text, exact}; not exact: average of several rates, or amounts kept from before."""
+    if billing["missing_bill"]:
+        return {"text": "–", "exact": True}
+    price, first = billing["price"] * 100, 2 if billing["method"] == ladekosten.ACTUAL or billing["mixed_rates"] else 1
+    for digits in range(first, 5):
+        if abs(round(price, digits) * round(kwh, 2) / 100 - round(billing["total"], 2)) <= 0.005 + 1e-9:
+            return {"text": _number(price, digits), "exact": True}
+    return {"text": _number(price, first), "exact": False}
+
+
+def _heat(values):
+    """Shade of each month in the table, 0 (lowest) to 4 (highest); no value: 0."""
+    known = [v for v in values if v is not None]
+    low, span = min(known, default=0), max(known, default=0) - min(known, default=0)
+    return [0 if v is None or not span else min(4, int((v - low) / span * 5)) for v in values]
 
 
 @charge_statement_bp.route("/charges/print")
@@ -282,7 +316,7 @@ def charges_print():
     if request.args.get("excluded") == "0":
         c["excluded_sessions"] = []
     g.frame_self = True                 # the editor loads it in a frame
-    return render_template("charge_print.html", show_infos=on("infos"), show_basis=request.args.get("basis") != "0",
+    return render_template("charge_print.html", num=_number, ct=_ct, price_shown=_price_shown, heat=_heat, show_infos=on("infos"), show_basis=request.args.get("basis") != "0",
                            show_stats=on("stats"), show_ext_stats=on("ext_stats"), **c)
 
 
@@ -291,12 +325,6 @@ def charges_print():
 def _plain(value):
     """A stored text (lines separated by <br>) for a text field."""
     return html.unescape(str(_invoice_safe(value)).replace("<br>", "\n"))
-
-
-def _number(value, digits=2):
-    """1234.5 → '1.234,50' (German) or '1,234.50'."""
-    s = f"{value:,.{digits}f}"
-    return s if get_language() == "EN" else s.translate(str.maketrans(",.", ".,"))
 
 
 def _picked_month(now):
@@ -322,9 +350,7 @@ def charges_statement():
     def address(n):
         return f"/charges/statement?year={n // 12}&month={n % 12 + 1:02d}"
     c["texts"] = {k: _plain(v) for k, v in c["texts"].items()}
-    names = MONTH_NAMES["EN" if get_language() == "EN" else "DE"]
-    c.update(month_name=names[int(month)], month_names=names,
-             years=sorted({*c["years"], year, str(now.year)} - {None}, reverse=True),
+    c.update(years=sorted({*c["years"], year, str(now.year)} - {None}, reverse=True),
              home=[s for s in c["sessions"] if s["is_home_charge"]])
     return render_template("charge_statement.html", filled_texts=FILLED_TEXTS, num=_number, running=at == today,
                            prev_url=address(at - 1), next_url=address(at + 1) if at < today else None, **c)

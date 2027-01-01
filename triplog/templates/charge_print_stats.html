@@ -1,0 +1,90 @@
+{# Charge print: statistics of the last 12 months, home charging only, and on a second sheet with the charges on the road.
+   The figures come from statement_stats.py, the charts are drawn by statement-doc.js. #}
+{% set months = stats_data.monthly %}
+{% macro period() %}{{ month_names[months[0].label[:2]|int] }} {{ months[0].label[3:] }} – {{ month_names[months[-1].label[:2]|int] }} {{ months[-1].label[3:] }}{% endmacro %}
+{% macro row(name, key, digits, shade=true) %}{% set values = months|map(attribute=key)|list %}{% set levels = heat(values) if shade else [] %}
+      <tr><td>{{ name }}</td>{% for v in values %}<td class="num{% if levels and levels[loop.index0] %} h{{ levels[loop.index0] }}{% endif %}">{{ num(v, digits) if v is not none else 'X' if shade else '–' }}</td>{% endfor %}</tr>{% endmacro %}
+{% macro legend_month() %}<div class="legend"><i class="k1"></i>{{ month_name }} {{ year }}<i class="k2"></i>{{ t.print_prev_months }}</div>{% endmacro %}
+{% if show_stats %}
+<section class="sheet page-break-before">
+  {{ header(t.print_stats_title, period()) }}
+  <div class="steps" style="margin-top:0">
+    <div><span>{{ t.print_stats_distance }}</span><b>{{ num(stats_data.month_dist, 0) }} km</b></div>
+    <div><span>{{ t.print_stats_energy }}</span><b>{{ num(stats_data.month_kwh) }} kWh</b></div>
+    <div><span>{{ t.print_stats_monthly_cost }}</span><b>{{ num(stats_data.month_cost) }} €</b></div>
+  </div>
+
+  <div class="chart">
+    <div class="chart-hdr"><h2>{{ t.print_stats_wallbox_kwh }} (kWh)</h2>{{ legend_month() }}</div>
+    <div class="chart-body"><canvas id="chartKwh"></canvas></div>
+  </div>
+  <div class="chart">
+    <div class="chart-hdr"><h2>{{ t.print_stats_consumption_100km }} (kWh)</h2>{{ legend_month() }}</div>
+    <div class="chart-body"><canvas id="chartCons"></canvas></div>
+  </div>
+
+  <table class="months">
+    <thead><tr><th>{{ t.print_month }}</th>{% for m in months %}<th class="num">{{ month_names[m.label[:2]|int][:3] }}</th>{% endfor %}</tr></thead>
+    <tbody>{{ row('kWh', 'kwh', 0) }}{{ row('kWh/100 km', 'cons_100', 1) }}{{ row('€/100 km', 'cost_100', 2) }}{{ row(t.print_col_odometer, 'odo', 0, false) }}
+    </tbody>
+  </table>
+  <div class="note">{{ t.print_stats_hint }}{% if stats_data.gaps %}<br>{{ t.print_stats_gaps|replace('{0}', stats_data.gaps|join(', ')) }}{% endif %}</div>
+</section>
+{% endif %}
+
+{% if show_ext_stats %}
+<section class="sheet page-break-before low">
+  {{ header(t.print_stats_ext_title, period()) }}
+  <div class="steps" style="margin-top:0">
+    <div><span>{{ t.print_stats_total_dist }}</span><b>{{ num(stats_data.month_total_dist, 0) }} km</b></div>
+    <div><span>{{ t.print_stats_ext_kwh }}</span><b>{{ num(stats_data.month_ext_kwh) }} kWh</b></div>
+    <div><span>{{ t.print_stats_ext_cost }}</span><b>{{ num(stats_data.month_ext_cost) }} €</b></div>
+  </div>
+
+  <div class="chart">
+    <div class="chart-hdr"><h2>{{ t.print_stats_wallbox_kwh }} (kWh)</h2><div class="legend"><i class="k1"></i>{{ t.print_home }}<i class="k2"></i>{{ t.st_l_ext }}</div></div>
+    <div class="chart-body"><canvas id="chartKwhExt"></canvas></div>
+  </div>
+  <div class="chart">
+    <div class="chart-hdr"><h2>{{ t.print_stats_cons_100_with_ext }}</h2>{{ legend_month() }}</div>
+    <div class="chart-body"><canvas id="chartConsExt"></canvas></div>
+  </div>
+  <div class="chart">
+    <div class="chart-hdr tall"><h2>{{ t.print_stats_cost_100_with_ext }}</h2><div class="legend"><i class="k1"></i>{{ t.print_stats_cost_ext_home_part }}<i class="k2"></i>{{ t.print_stats_cost_ext_surcharge }}<i class="k3"></i>{{ t.print_stats_cost_ext_saving }}</div></div>
+    <div class="chart-body"><canvas id="chartCostExt"></canvas></div>
+  </div>
+  <div class="note" style="margin-top:10px">{{ t.print_stats_ext_hint }}{% if stats_data.diff_eur is not none %}<br>{{ t.print_stats_tariff_compare|replace('{0}', num(stats_data.home_ct, 1))|replace('{1}', num(stats_data.ext_ct, 1))|replace('{2}', num(stats_data.home_kwh_cur, 1))|replace('{3}', ('+' if stats_data.diff_eur > 0 else '') ~ num(stats_data.diff_eur)) }}{% endif %}</div>
+
+  <h2>{{ t.print_stats_ext_table }} ({{ t.print_stats_ext_manual }})</h2>
+  {% if stats_data.ext_sessions %}
+  <table class="split">
+    <thead>
+      <tr>
+        <th>{{ t.print_stats_ext_operator }}</th>
+        <th>{{ t.print_col_date }}</th>
+        <th>{{ t.print_col_time }}</th>
+        <th class="num">{{ t.print_col_odometer }}</th>
+        <th class="num">kWh</th>
+        <th class="num">ct/kWh</th>
+        <th class="num">{{ t.print_col_cost }}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for e in stats_data.ext_sessions %}
+      <tr>
+        <td>{% if e.icon_url %}<span class="ext-op-icon" data-pdf-gray style="background-image:url('{{ e.icon_url }}')"></span>{% else %}{{ e.operator_display or '–' }}{% endif %}</td>
+        <td>{{ e.date_fmt }}</td>
+        <td>{{ e.time_fmt or '–' }}</td>
+        <td class="num">{{ num(e.odometer_print, 0) if e.odometer_print is not none else '–' }}</td>
+        <td class="num">{{ num(e.total_kwh) if e.total_kwh else '–' }}</td>
+        <td class="num">{{ num(e.cost_total / e.total_kwh * 100, 1) if e.cost_total and e.total_kwh else '–' }}</td>
+        <td class="num">{{ num(e.cost_total) ~ ' €' if e.cost_total else '–' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="note">{{ t.print_stats_no_ext }}</div>
+  {% endif %}
+</section>
+{% endif %}

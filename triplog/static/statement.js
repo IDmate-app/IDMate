@@ -121,7 +121,7 @@
         const e = w.document.getElementById(a.id);
         if (e) e.innerText = ST.filled.includes(a.id) ? Object.entries(ST.variables).reduce((s, [k, v]) => s.replaceAll(k, v), value(a)) : value(a);
       });
-      return await w.pdfFromElement(w.document.getElementById('printRoot'));
+      return await w.pdfFromElement(w.document.getElementById('printRoot'), w.statementPdf);
     } finally { $('stDoc').replaceChildren(); }
   }
   $('printBtn').addEventListener('click', () => printOrShare(make, ST.file.replace(/[\\/:*?"<>|]+/g, '_'), $('printBtn')));

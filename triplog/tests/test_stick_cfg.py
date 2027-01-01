@@ -144,5 +144,5 @@ def test_print_adds_the_offset_only_before_the_switch(app_module, db, monkeypatc
         with c.session_transaction() as s:
             s["_user_id"] = "1"
         html = c.get("/charges/print?year=2026&month=11&ext_stats=1").get_data(as_text=True)
-    assert "37805" in html            # before the switch: CAN km + 5
-    assert "38205" in html and "38210" not in html   # after: already dashboard km
+    assert "37.805" in html            # before the switch: CAN km + 5
+    assert "38.205" in html and "38.210" not in html   # after: already dashboard km

@@ -1,22 +1,7 @@
 {# Charge print: the page that says what the price is based on (BMF letter of 11 Nov 2025). Not editable: every figure comes from the calculation. #}
 {% set actual = billing.method == 'actual' %}
-<style>
-  /* compact: the whole page, sources included, fits on one sheet */
-  .basis h2{margin:0.7rem 0 0.4rem;padding-bottom:0.2rem;font-size:10.5pt}
-  .basis .letter-text{font-size:9pt;line-height:1.4;margin:0 0 0.4rem}
-  .basis .page-hdr{margin-bottom:0.8rem}
-  .basis table{margin-bottom:0.5rem}
-  .basis td{padding:0.2rem 0.4rem}
-  .basis-quote{border-left:3px solid #999;padding-left:0.7rem;font-style:italic}
-  .basis .basis-src td{border:none;padding:1px 6px 2px 0;vertical-align:top;font-size:8.5pt;line-height:1.35;text-align:left;white-space:normal}
-  .basis-src tbody tr:nth-child(even){background:none}
-  .basis-src td:first-child{white-space:nowrap;width:1%}
-</style>
-<div class="page-break-before basis">
-  <div class="page-hdr">
-    <span class="page-hdr-title">{{ t.basis_title }}</span>
-    <span class="page-hdr-sub">{{ month_name }} {{ year }} &middot; {{ vehicle.plate if vehicle else filter_vehicle }}</span>
-  </div>
+<section class="sheet page-break-before basis">
+  {{ header(t.basis_title) }}
 
   <h2>{{ t.basis_h_price }}</h2>
   {% if actual %}
@@ -27,9 +12,9 @@
   <div class="letter-text">{{ t.print_rates_by_date }}</div>
   {% elif billing.flat_official %}
   <div class="letter-text">{{ t.basis_flat }}</div>
-  <div class="letter-text">{{ t.basis_flat_source|replace('{1}', year)|replace('{2}', '%.0f' % (billing.price * 100)) }}</div>
+  <div class="letter-text">{{ t.basis_flat_source|replace('{1}', year)|replace('{2}', ct(billing.price, 0)) }}</div>
   {% else %}
-  <div class="letter-text">{{ t.basis_agreed|replace('{0}', '%.4g' % (billing.price * 100)) }}</div>
+  <div class="letter-text">{{ t.basis_agreed|replace('{0}', ct(billing.price, 0)) }}</div>
   {% endif %}
 
   <h2>{{ t.basis_h_calc }}</h2>
@@ -37,28 +22,28 @@
     <tbody>
       {% if actual %}
       {% if billing.bill.fees is not none %}
-      <tr><td>{{ t.basis_row_energy }}</td><td class="num">{{ '%.2f' % (billing.bill.amount - billing.bill.fees) }} EUR</td></tr>
-      <tr><td>+ {{ t.basis_row_fees }}</td><td class="num">{{ '%.2f' % billing.bill.fees }} EUR</td></tr>
+      <tr><td>{{ t.basis_row_energy }}</td><td class="num">{{ num(billing.bill.amount - billing.bill.fees) }} €</td></tr>
+      <tr><td>+ {{ t.basis_row_fees }}</td><td class="num">{{ num(billing.bill.fees) }} €</td></tr>
       {% endif %}
-      <tr><td>{{ '= ' if billing.bill.fees is not none else '' }}{{ t.basis_row_amount }}</td><td class="num">{{ '%.2f' % billing.bill.amount }} EUR</td></tr>
-      <tr><td>÷ {{ t.basis_row_house }}</td><td class="num">{{ '%.2f' % billing.bill.kwh }} kWh</td></tr>
-      <tr><td>= {{ t.basis_row_price_actual }}</td><td class="num">{{ '%.4f' % (billing.price * 100) }} ct/kWh</td></tr>
+      <tr><td>{{ '= ' if billing.bill.fees is not none else '' }}{{ t.basis_row_amount }}</td><td class="num">{{ num(billing.bill.amount) }} €</td></tr>
+      <tr><td>÷ {{ t.basis_row_house }}</td><td class="num">{{ num(billing.bill.kwh) }} kWh</td></tr>
+      <tr><td>= {{ t.basis_row_price_actual }}</td><td class="num">{{ num(billing.price * 100, 4) }} ct/kWh</td></tr>
       {% else %}
-      <tr><td>{{ t.print_average_rate if billing.mixed_rates else t.print_electricity_price }}</td><td class="num">{{ '%.2f' % (billing.price * 100) }} ct/kWh</td></tr>
+      <tr><td>{{ t.print_average_rate if billing.mixed_rates else t.print_electricity_price }}</td><td class="num">{{ ct(billing.price) }} ct/kWh</td></tr>
       {% endif %}
-      <tr><td>× {{ t.basis_row_car }}</td><td class="num">{{ '%.2f' % own_total_kwh }} kWh</td></tr>
+      <tr><td>× {{ t.basis_row_car }}</td><td class="num">{{ num(own_total_kwh) }} kWh</td></tr>
     </tbody>
-    <tfoot><tr><td>= {{ t.basis_row_total }}</td><td class="num">{{ '%.2f' % own_total_cost }} EUR</td></tr></tfoot>
+    <tfoot><tr><td>= {{ t.basis_row_total }}</td><td class="num">{{ num(own_total_cost) }} €</td></tr></tfoot>
   </table>
   {% if actual %}<div class="letter-text">{{ t.basis_round }}</div>{% endif %}
 
   <h2>{{ t.basis_h_energy }}</h2>
   <div class="letter-text">{{ t.basis_energy }}</div>
   {% if billing.unmetered.n %}
-  <div class="letter-text">{{ t.basis_unmetered|replace('{0}', '%.2f' % billing.unmetered.kwh)|replace('{1}', billing.unmetered.ids) }}</div>
+  <div class="letter-text">{{ t.basis_unmetered|replace('{0}', num(billing.unmetered.kwh))|replace('{1}', billing.unmetered.ids) }}</div>
   {% endif %}
   {% if billing.edited.n %}
-  <div class="letter-text">{{ t.basis_edited|replace('{0}', '%.2f' % billing.edited.kwh)|replace('{1}', billing.edited.ids) }}</div>
+  <div class="letter-text">{{ t.basis_edited|replace('{0}', num(billing.edited.kwh))|replace('{1}', billing.edited.ids) }}</div>
   {% endif %}
 
   {% if actual or billing.flat_official %}
@@ -77,4 +62,4 @@
       {% endif %}
     </tbody>
   </table>
-</div>
+</section>

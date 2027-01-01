@@ -2,568 +2,126 @@
 <html lang="{{ current_lang|lower }}">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=780">
   <link rel="icon" type="image/svg+xml" href="/static/print-icon.svg">
+  {% set plate = vehicle.plate if vehicle else filter_vehicle %}
   {# also the PDF file name: "Ladekostenabrechnung 2026 09-September <Kennzeichen>" #}
-  <title>{{ t.print_title }}{% if month_name and year %} {{ year }} {{ month_num }}-{{ month_name }}{% endif %}{% set _plate = vehicle.plate if vehicle else filter_vehicle %}{% if _plate %} {{ _plate }}{% endif %}</title>
-  <style>
-    @media (prefers-reduced-motion: reduce){*{animation-duration:0.01ms !important;transition-duration:0.01ms !important;scroll-behavior:auto !important}}
-    @view-transition{navigation:auto}
-    @supports (padding: env(safe-area-inset-top)){body{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}.hdr{padding-top:max(0.5rem,env(safe-area-inset-top))}.menu{padding-top:max(1rem,env(safe-area-inset-top))}.content{padding-bottom:max(0.8rem,env(safe-area-inset-bottom))}}
-    @media (pointer: coarse){.burger,.close-btn,.veh-picker{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}.menu a{padding-top:0.9rem;padding-bottom:0.9rem}.tab{min-height:40px}.modal button:not(.mini-btn),.form-actions button{min-height:44px}}
-    *{box-sizing:border-box;margin:0;padding:0}
-    /* iOS vergroessert Kleintext automatisch, sobald die Seite breiter als
-       das Display ist (beim PDF-Rendern 703 px): Datum, Hinweise und
-       Tarifvergleich wurden im PDF riesig. Abschalten. */
-    html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
-    body{font-family:'Segoe UI',Arial,Helvetica,sans-serif;background:#fff;color:#222;font-size:10pt;padding:1.5cm 2cm}
-
-    /* Opened by itself and not by the editor: the way to it */
-    .to-editor{display:block;margin:-0.5cm 0 1rem;font-size:10pt}
-    .to-editor[hidden]{display:none}
-
-    /* Page header */
-    .page-hdr{display:flex;justify-content:space-between;align-items:baseline;border-bottom:2px solid #222;padding-bottom:0.4rem;margin-bottom:1.5rem}
-    .page-hdr-title{font-size:13pt;font-weight:700;letter-spacing:0.02em}
-    .page-hdr-sub{font-size:9pt;color:#555}
-
-    /* Letter layout */
-    .addr-row{display:flex;justify-content:space-between;margin-bottom:1.8rem}
-    .addr-sender{font-size:10pt;line-height:1.5}
-    .addr-recipient{font-size:10pt;line-height:1.5;text-align:right}
-
-    .date-block{text-align:right;margin-bottom:1.2rem;font-size:9pt;line-height:1.6}
-
-    h2{font-size:12pt;font-weight:700;margin-bottom:1rem;border-bottom:1px solid #ccc;padding-bottom:0.3rem}
-
-    .letter-text{font-size:9pt;line-height:1.6;margin-bottom:0.8rem}
-
-    /* Info box */
-    .info-box{border:1px solid #999;border-radius:10px;padding:0.8rem 1rem;margin-bottom:1.2rem;display:flex;gap:1.5rem;flex-wrap:wrap;background:#fafafa}
-    .info-col{flex:1;min-width:200px}
-    .info-row{display:flex;gap:0.4rem;font-size:9.5pt;line-height:1.8}
-    .info-label{font-weight:700;min-width:110px;color:#333}
-    .info-val{flex:1}
-
-    /* Summary box */
-    .summary-box{background:#f0f0f0;border:1px solid #999;border-radius:10px;padding:0.6rem 1rem;margin-bottom:0.6rem;font-size:10pt;font-weight:700}
-    .excluded-note{font-size:6pt;color:#555;margin-bottom:1rem}
-
-    /* Table */
-    table{width:100%;border-collapse:collapse;font-size:8pt;margin-bottom:1rem;table-layout:auto}
-    th{text-align:left;padding:0.35rem 0.4rem;border-bottom:2px solid #222;font-weight:700;font-size:7.5pt;color:#333}
-    th small{font-weight:400;color:#777}
-    td{padding:0.3rem 0.4rem;border-bottom:1px solid #ddd;font-size:8pt;white-space:nowrap}
-    tbody tr:nth-child(even){background:#f7f7f7}
-    .num{text-align:right;font-variant-numeric:tabular-nums}
-    tfoot td{font-weight:700;border-top:2px solid #222;border-bottom:none;background:transparent}
-
-    /* Footer */
-    .footer{text-align:center;font-size:7.5pt;color:#999;margin-top:2rem;border-top:1px solid #ccc;padding-top:0.4rem}
-
-    /* Statistics charts */
-    .stat-tiles{display:flex;gap:1rem;margin-bottom:1.5rem;flex-wrap:wrap}
-    .stat-tile{flex:1;min-width:140px;border:1px solid #999;border-radius:10px;padding:0.6rem 0.8rem;text-align:center;background:#fafafa}
-    .stat-tile-label{font-size:8pt;color:#555;margin-bottom:0.2rem}
-    .stat-tile-val{font-size:13pt;font-weight:700}
-    .chart-grid{display:flex;flex-direction:column;gap:0.8rem}
-    .chart-card{border:1px solid #ccc;border-radius:10px;padding:0.5rem;overflow:hidden;min-width:0}
-    .chart-card .chart-title{font-size:8pt;font-weight:700;margin-bottom:0.3rem;color:#333}
-    /* Feste Kartenhoehe; Chart.js misst den Elternblock der Canvas. Ohne
-       eigenen Block war die Canvas so hoch wie die ganze Karte und ragte
-       unter dem Titel hinaus: Achsenbeschriftung und Werte klebten am Rand. */
-    .chart-card{position:relative;height:190px;display:flex;flex-direction:column}
-    .chart-card .chart-title{flex:none}
-    .chart-body{flex:1 1 auto;min-height:0;position:relative}
-    .chart-card canvas{display:block}
-
-    /* Data info page */
-    .data-info-section{margin-bottom:1.2rem;padding:0.6rem 0;border-bottom:1px solid #eee}
-    .data-info-section:last-child{border-bottom:none}
-
-    /* External-charge operator icon (rendered B/W for print via grayscale filter;
-       the in-app PDF cannot use CSS filters, so idmate.js swaps the image for a
-       grey copy while rendering: data-pdf-gray) */
-    .ext-op-icon{display:inline-block;width:14px;height:14px;vertical-align:middle;
-      background:transparent no-repeat center/contain;
-      filter:grayscale(1) contrast(1.05)}
-    .ext-icon-fallback{display:inline-block;width:10px;height:12px;vertical-align:middle;
-      background:transparent no-repeat center/contain;
-      background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'><path d='M6 0 L0 7 H3 L1.5 12 L10 5 H6.5 L8 0 Z' fill='%23000'/></svg>")}
-    .ext-empty{font-size:8.5pt;color:#777;font-style:italic;padding:0.4rem 0}
-    .ext-sub{font-size:7.5pt;color:#888;font-weight:normal}
-
-    /* Page footer on every page */
-    @page{
-      margin:1.5cm 1.5cm 2.5cm;
-      @bottom-center{
-        content:"{{ t.print_footer }} \00B7  v{{ version }} \00B7  {{ repo_url }} \2014  {{ t.print_footer_generated }} {{ now }}  \2014  " counter(page) " / " counter(pages);
-        font-size:7.5pt;color:#999;
-      }
-    }
-
-    /* Print — force backgrounds */
-    @media print{
-      *{-webkit-print-color-adjust:exact!important;print-color-adjust:exact!important}
-      body{padding:0.5cm 1.5cm}
-      .to-editor{display:none}
-      .info-box{border:1px solid #000;border-radius:10px}
-      .summary-box{border:1px solid #000}
-      .page-break-before{page-break-before:always}
-      .footer{display:none}
-    }
-    /* PDF aus der App (idmate.js pdfFromElement): während des Renderns gelten
-       dieselben Regeln wie beim Druck; den Seitenfuß aus @page kann das PDF
-       nicht setzen, deshalb bleibt der sichtbare .footer stehen. */
-    html.pdf-rendering body{padding:0.5cm 0 0;background:#fff}
-    html.pdf-rendering .info-box{border:1px solid #000;border-radius:10px}
-    html.pdf-rendering .summary-box{border:1px solid #000}
-    html.pdf-rendering .footer{display:block}
-    /* Mobile print — tighter margins for iPhone Safari */
-    @media print and (max-width:600px){
-      @page{margin:0.5cm}
-      body{padding:0.2cm 0.3cm;font-size:9pt}
-    }
-  </style>
+  <title>{{ t.print_title }}{% if month_name and year %} {{ year }} {{ month_num }}-{{ month_name }}{% endif %}{% if plate %} {{ plate }}{% endif %}</title>
+{% include "charge_print_style.html" %}
   <script defer src="/static/idmate.js"></script>
   <script defer src="/static/vendor/html2pdf.bundle.min.js"></script>
 </head>
+{# The document only. It is set up in the editor (charge_statement.html), which makes the PDF from #printRoot:
+   every .sheet begins a page, statement-doc.js continues a sheet that is too long on the next one. #}
+{% macro header(title, sub=none) %}<div class="sheet-hdr"><div><h1>{{ title }}</h1><div>{{ sub or month_name ~ ' ' ~ year }}{% if plate %} · {{ plate }}{% endif %}</div></div><img src="/static/icon-192.png" alt=""></div>{% endmacro %}
 <body>
-
-{# The document only. It is set up in the editor (charge_statement.html), which makes the PDF from #printRoot. #}
 {% if month and year %}<a class="to-editor" id="toEditor" href="/charges/statement?year={{ year }}&amp;month={{ month_num }}">{{ t.st_to_editor }}</a>{% endif %}
 
-<div id="printRoot">
-<!-- ── Page header ── -->
-<div class="page-hdr">
-  <span class="page-hdr-title">{{ t.print_cost_title }}</span>
-  <span class="page-hdr-sub">{{ month_name }} {{ year }} &middot; {{ vehicle.plate if vehicle else filter_vehicle }}</span>
-</div>
+<div id="printRoot" data-made="{{ t.print_made_with }} {{ version }} · {{ repo_url|replace('https://', '') }}" data-page="{% if plate %}{{ plate }} · {% endif %}{{ month_name }} {{ year }} · {{ t.print_page }}">
+<section class="sheet">
+  {{ header(t.print_title) }}
 
-<!-- ── Sender / Recipient ── -->
-<div class="addr-row">
-  <div class="addr-sender" id="invoice_sender">{{ texts.invoice_sender|invoice_safe }}</div>
-  <div class="addr-recipient" id="invoice_recipient">{{ texts.invoice_recipient|invoice_safe }}</div>
-</div>
-
-<!-- ── Date ── -->
-<div class="date-block">
-  <div>{{ t.print_date }}:<br><strong>{{ now }}</strong></div>
-  <div style="margin-top:0.3rem">{{ t.print_billing_month }}:<br><strong>{{ month_name }} {{ year }}</strong></div>
-</div>
-
-<!-- ── Cover letter ── -->
-<div class="letter-text" id="invoice_intro">{{ texts.invoice_intro|invoice_safe }}</div>
-
-<div class="letter-text" id="invoice_meter_text">{{ texts.invoice_meter_text|invoice_safe }}</div>
-
-<!-- ── Info box ── -->
-<div class="info-box">
-  <div class="info-col">
-    <div class="info-row"><span class="info-label">{{ t.print_plate }}:</span><span class="info-val">{{ vehicle.plate if vehicle else filter_vehicle }}</span></div>
-    <div class="info-row"><span class="info-label">{{ t.print_vehicle }}:</span><span class="info-val">{{ vehicle.model if vehicle and vehicle.model else '--' }}</span></div>
-    <div class="info-row"><span class="info-label">{{ t.print_vin }}:</span><span class="info-val">{{ vehicle.vin if vehicle and vehicle.vin else '--' }}</span></div>
-    <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-weight:700">{{ t.print_meter }}:</span><span class="info-val" id="invoice_meter_info">{{ texts.invoice_meter_info|invoice_safe }}</span></div>
-  </div>
-  <div class="info-col">
-    <div class="info-row"><span class="info-label">{{ t.print_year }}:</span><span class="info-val">{{ year }}</span></div>
-    <div class="info-row"><span class="info-label">{{ t.print_month }}:</span><span class="info-val">{{ month_name }}</span></div>
-    <div class="info-row"><span class="info-label">{{ t.print_average_rate if billing.mixed_rates else t.print_electricity_price }}:</span><span class="info-val">{{ ('%.4f' if billing.method == 'actual' or billing.mixed_rates else '%.2f') % billing.price if not billing.missing_bill else '--' }} EUR/kWh</span></div>
-    {% if billing.method == 'actual' %}
-    <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-size:9pt;min-width:auto">{{ t.print_actual_line }}</span></div>
-    {% elif billing.mixed_rates %}
-    <div class="info-row"><span class="info-label">{{ t.print_rates_by_date }}</span></div>
-    {% else %}
-    <div class="info-row" style="margin-top:0.4rem"><span class="info-label" style="font-size:9pt">{{ t.print_flat_rate }} {{ year }} = {{ '%.2f' % pauschale_kwh }} EUR/kWh</span></div>
-    <div class="info-row"><span class="info-label" id="invoice_tariff_ref" style="font-size:9pt;min-width:auto">{{ texts.invoice_tariff_ref|invoice_safe }}</span></div>
-    {% endif %}
-  </div>
-</div>
-
-<!-- ── Summary ── -->
-<div class="summary-box">
-  {{ t.print_cost_summary|replace('{0}', month_name)|replace('{1}', year|string) }}&nbsp; {{ '%.2f' % own_total_cost }} EUR {{ t.print_cost_for }} {{ '%.2f' % own_total_kwh }} kWh.
-</div>
-{% if excluded_sessions %}
-<div class="excluded-note">{{ t.print_excluded|replace('{0}', excluded_sessions|join(', ')) }}</div>
-{% endif %}
-
-<!-- ── Table (new page) ── -->
-<div class="page-break-before">
-<div class="page-hdr">
-  <span class="page-hdr-title">{{ t.print_cost_title }}</span>
-  <span class="page-hdr-sub">{{ month_name }} {{ year }} &middot; {{ vehicle.plate if vehicle else filter_vehicle }}</span>
-</div>
-</div>
-<table>
-  <thead>
-    <tr>
-      <th class="num">{{ t.print_col_nr }}</th>
-      <th>{{ t.print_col_date }}<br><small>[{{ t.print_col_time }}]</small></th>
-      <th class="num">{{ t.print_col_odometer }}</th>
-      <th class="num">{{ t.print_col_meter_start }}<br><small>[kWh]</small></th>
-      <th class="num">{{ t.print_col_meter_end }}<br><small>[kWh]</small></th>
-      <th class="num">{{ t.print_col_charged }}<br><small>[kWh]</small></th>
-      <th class="num">{{ t.print_col_price }}<br><small>[ct/kWh]</small></th>
-      <th class="num">{{ t.print_col_cost }}<br><small>[€]</small></th>
-    </tr>
-  </thead>
-  <tbody>
-    {% for s in sessions %}
-    {% if s.is_home_charge %}
-    <tr>
-      <td class="num">{{ labels[s.id] }}</td>
-      <td>{{ s.start_fmt }}<br><small>{{ s.start_time_fmt or '' }}–{{ '*' if s.end_next_day else '' }}{{ s.end_time_fmt or '' }}</small></td>
-      <td class="num">{{ '%d' % s.odometer if s.odometer else '--' }}</td>
-      <td class="num">{{ '%.2f' % s.meter_start if s.meter_start else '--' }}</td>
-      <td class="num">{{ '%.2f' % s.meter_end if s.meter_end else '--' }}</td>
-      <td class="num">{{ '%.2f' % s.total_kwh if s.total_kwh else '--' }}</td>
-      <td class="num">{{ '%.2f' % (billing.price * 100) if billing.method == 'actual' else '%.1f' % (billing.line_rates[s.id] * 100) }}</td>
-      <td class="num">{{ '%.2f' % billing.rows[s.id] }} €</td>
-    </tr>
-    {% endif %}
-    {% endfor %}
-  </tbody>
-  <tfoot>
-    <tr>
-      <td colspan="5">{{ t.common_sum }}</td>
-      <td class="num">{{ '%.2f' % own_total_kwh }}</td>
-      <td></td>
-      <td class="num">{{ '%.2f' % own_total_cost }} €</td>
-    </tr>
-  </tfoot>
-</table>
-{% if any_end_next_day %}
-<p style="margin-top:4px;font-size:11px;color:#777">{{ t.print_note_end_next_day }}</p>
-{% endif %}
-
-{% if show_basis and month and year and not billing.missing_bill %}{% include "charge_print_basis.html" %}{% endif %}
-{% if annex is not none %}{% include "charge_print_readings.html" %}{% endif %}
-
-{% if show_stats and stats_data and stats_data.monthly %}
-<!-- ── Statistics page ── -->
-<div class="page-break-before">
-  <div class="page-hdr">
-    <span class="page-hdr-title">{{ t.print_stats_title }}</span>
-    <span class="page-hdr-sub">{{ month_name }} {{ year }} &middot; {{ vehicle.plate if vehicle else filter_vehicle }}</span>
+  <div class="cols letter">
+    <div><span class="label">{{ t.print_to }}</span><div id="invoice_recipient">{{ texts.invoice_recipient|invoice_safe }}</div></div>
+    <div><span class="label">{{ t.print_from }}</span><div id="invoice_sender">{{ texts.invoice_sender|invoice_safe }}</div></div>
+    <div class="date"><span class="label">{{ t.print_date }}</span>{{ now }}</div>
   </div>
 
-  <!-- Tiles -->
-  <div class="stat-tiles">
-    <div class="stat-tile">
-      <div class="stat-tile-label">{{ t.print_stats_energy }}</div>
-      <div class="stat-tile-val">{{ '%.2f' % stats_data.month_kwh }} kWh</div>
-    </div>
-    <div class="stat-tile">
-      <div class="stat-tile-label">{{ t.print_stats_distance }}</div>
-      <div class="stat-tile-val">{{ '%.0f' % stats_data.month_dist }} km</div>
-    </div>
-    <div class="stat-tile">
-      <div class="stat-tile-label">{{ t.print_stats_monthly_cost }}</div>
-      <div class="stat-tile-val">{{ '%.2f' % stats_data.month_cost }} €</div>
-    </div>
+  <div class="letter-text" id="invoice_intro">{{ texts.invoice_intro|invoice_safe }}</div>
+  <div class="letter-text" id="invoice_meter_text">{{ texts.invoice_meter_text|invoice_safe }}</div>
+
+  {% set shown = price_shown(billing, own_total_kwh) %}
+  <div class="steps">
+    <div><span>{{ t.print_stats_energy }}</span><b>{{ num(own_total_kwh) }} kWh</b></div>
+    <div><i>×</i><span>{{ t.print_average_rate if billing.mixed_rates else t.print_electricity_price }}</span><b>{{ shown.text }} ct/kWh</b></div>
+    <div><i>{{ '=' if shown.exact else '≈' }}</i><span>{{ t.basis_row_total }}</span><b>{{ num(own_total_cost) }} €</b></div>
   </div>
 
-  <div style="font-size:7pt;color:#777;margin-bottom:1rem;font-style:italic">{{ t.print_stats_hint }}{% if stats_data.gaps %}<br>{{ t.print_stats_gaps|replace('{0}', stats_data.gaps|join(', ')) }}{% endif %}</div>
-
-  <!-- Charts grid -->
-  <div class="chart-grid">
-    <div class="chart-card">
-      <div class="chart-title">{{ t.print_stats_odometer_12m }}</div>
-      <div class="chart-body"><canvas id="chartOdo"></canvas></div>
-    </div>
-    <div class="chart-card">
-      <div class="chart-title">{{ t.print_stats_wallbox_kwh }}</div>
-      <div class="chart-body"><canvas id="chartKwh"></canvas></div>
-    </div>
-    <div class="chart-card">
-      <div class="chart-title">{{ t.print_stats_consumption_100km }}</div>
-      <div class="chart-body"><canvas id="chartCons"></canvas></div>
-    </div>
-    <div class="chart-card">
-      <div class="chart-title">{{ t.print_stats_cost_100km }}</div>
-      <div class="chart-body"><canvas id="chartCost"></canvas></div>
-    </div>
-  </div>
-</div>
-{% endif %}
-
-{% if show_ext_stats and stats_data and stats_data.monthly_with_ext %}
-<!-- ── Statistics page incl. external charges ── -->
-<div class="page-break-before">
-  <div class="page-hdr">
-    <span class="page-hdr-title">{{ t.print_stats_ext_title }}</span>
-    <span class="page-hdr-sub">{{ month_name }} {{ year }} &middot; {{ vehicle.plate if vehicle else filter_vehicle }}</span>
-  </div>
-
-  <div class="stat-tiles">
-    <div class="stat-tile">
-      <div class="stat-tile-label">{{ t.print_stats_ext_kwh }}</div>
-      <div class="stat-tile-val">{{ '%.2f' % stats_data.month_ext_kwh }} kWh</div>
-    </div>
-    <div class="stat-tile">
-      <div class="stat-tile-label">{{ t.print_stats_ext_cost }}</div>
-      <div class="stat-tile-val">{{ '%.2f' % stats_data.month_ext_cost }} €</div>
-    </div>
-    <div class="stat-tile">
-      <div class="stat-tile-label">{{ t.print_stats_total_dist }}</div>
-      <div class="stat-tile-val">{{ '%.0f' % stats_data.month_total_dist }} km</div>
-    </div>
-  </div>
-
-  <div style="font-size:7pt;color:#777;margin-bottom:1rem;font-style:italic">{{ t.print_stats_ext_hint }}</div>
-
-  <div class="chart-grid">
-    <div class="chart-card">
-      <div class="chart-title">{{ t.print_stats_cons_100_with_ext }}</div>
-      <div class="chart-body"><canvas id="chartConsExt"></canvas></div>
-    </div>
-    <div class="chart-card">
-      <div class="chart-title">{{ t.print_stats_cost_100_with_ext }}</div>
-      <div class="chart-body"><canvas id="chartCostExt"></canvas></div>
-    </div>
-  </div>
-
-  {% if stats_data.ext_ct_fmt and stats_data.diff_eur_fmt %}
-  <div style="font-size:8pt;color:#555;font-style:italic;margin:0.6rem 0 0.2rem;text-align:center">
-    {{ t.print_stats_tariff_compare|replace('{0}', stats_data.home_ct_fmt)|replace('{1}', stats_data.ext_ct_fmt)|replace('{2}', stats_data.home_kwh_cur_fmt)|replace('{3}', stats_data.diff_eur_fmt) }}
-  </div>
-  {% endif %}
-
-  <h2 style="margin-top:1.2rem;font-size:11pt">{{ t.print_stats_ext_table }} <span class="ext-sub">— {{ t.print_stats_ext_manual }}</span></h2>
-  {% if stats_data.ext_sessions %}
-  <table>
+  <table class="split">
     <thead>
       <tr>
-        <th>{{ t.print_stats_ext_operator }}</th>
+        <th>{{ t.print_col_nr }}</th>
         <th>{{ t.print_col_date }}</th>
+        <th>{{ t.print_col_time }}</th>
         <th class="num">{{ t.print_col_odometer }}</th>
+        <th class="num">{{ t.print_col_meter_start }}</th>
+        <th class="num">{{ t.print_col_meter_end }}</th>
         <th class="num">kWh</th>
-        <th class="num">€</th>
         <th class="num">ct/kWh</th>
+        <th class="num">{{ t.print_col_cost }}</th>
       </tr>
     </thead>
     <tbody>
-      {% for e in stats_data.ext_sessions %}
+      {% for s in sessions if s.is_home_charge %}
       <tr>
-        <td>{% if e.icon_url %}<span class="ext-op-icon" data-pdf-gray style="background-image:url('{{ e.icon_url }}')"></span>{% elif e.operator_display %}{{ e.operator_display }}{% else %}--{% endif %}</td>
-        <td>{{ e.date_fmt }}{% if e.time_fmt %} <small style="color:#777">{{ e.time_fmt }}</small>{% endif %}</td>
-        <td class="num">{{ '%d' % e.odometer_print if e.odometer_print is not none else '--' }}</td>
-        <td class="num">{{ '%.2f' % e.total_kwh if e.total_kwh else '--' }}</td>
-        <td class="num">{{ '%.2f' % e.cost_total if e.cost_total else '--' }}</td>
-        <td class="num">{{ '%.1f' % (e.cost_total / e.total_kwh * 100) if e.cost_total and e.total_kwh else '--' }}</td>
+        <td>{{ labels[s.id] }}</td>
+        <td>{{ s.day_fmt }}</td>
+        <td>{{ s.start_time_fmt or '' }}–{{ s.end_time_fmt or '' }}{{ '*' if s.end_next_day else '' }}</td>
+        <td class="num">{{ num(s.odometer, 0) if s.odometer else '–' }}</td>
+        <td class="num">{{ num(s.meter_start) if s.meter_start else '–' }}</td>
+        <td class="num">{{ num(s.meter_end) if s.meter_end else '–' }}</td>
+        <td class="num">{{ num(s.total_kwh) if s.total_kwh else '–' }}</td>
+        <td class="num">{{ num(billing.price * 100) if billing.method == 'actual' else ct(billing.line_rates[s.id]) }}</td>
+        <td class="num">{{ num(billing.rows[s.id]) }} €</td>
       </tr>
       {% endfor %}
     </tbody>
+    <tfoot>
+      <tr>
+        <td colspan="6">{{ t.common_sum }}</td>
+        <td class="num">{{ num(own_total_kwh) }}</td>
+        <td></td>
+        <td class="num">{{ num(own_total_cost) }} €</td>
+      </tr>
+    </tfoot>
   </table>
-  {% else %}
-  <div class="ext-empty">{{ t.print_stats_no_ext }}</div>
-  {% endif %}
-</div>
-{% endif %}
+  {% if any_end_next_day %}<div class="note" style="padding-left:12px">{{ t.print_note_end_next_day }}</div>{% endif %}
+  {% if excluded_sessions %}<div class="note" style="padding-left:12px">{{ t.print_excluded|replace('{0}', excluded_sessions|join(', ')) }}</div>{% endif %}
+
+  <div class="cols facts">
+    <div><span class="label">{{ t.print_vehicle }}</span>{% if vehicle and vehicle.model %}{{ vehicle.model }}<br>{% endif %}{{ plate }}{% if vehicle and vehicle.vin %}<br>{{ t.print_vin }} {{ vehicle.vin }}{% endif %}</div>
+    <div><span class="label">{{ t.print_meter }}</span><div id="invoice_meter_info">{{ texts.invoice_meter_info|invoice_safe }}</div></div>
+    <div><span class="label">{{ t.print_electricity_price }}</span>
+      {% if billing.method == 'actual' %}{{ t.print_actual_line }}
+      {% elif billing.mixed_rates %}{{ t.print_rates_by_date }}
+      {% else %}{{ t.print_flat_rate }} {{ year }}: {{ ct(pauschale_kwh, 0) }} ct/kWh<div id="invoice_tariff_ref">{{ texts.invoice_tariff_ref|invoice_safe }}</div>{% endif %}
+    </div>
+  </div>
+</section>
+
+{% if show_basis and month and year and not billing.missing_bill %}{% include "charge_print_basis.html" %}{% endif %}
+{% if annex is not none %}{% include "charge_print_readings.html" %}{% endif %}
+{% if stats_data and stats_data.monthly %}{% include "charge_print_stats.html" %}{% endif %}
 
 {% if show_infos %}
-<!-- ── Data info page ── -->
-<div class="page-break-before">
-  <div class="page-hdr">
-    <span class="page-hdr-title">{{ t.print_data_info_title }}</span>
-    <span class="page-hdr-sub">{{ vehicle.plate if vehicle else filter_vehicle }}</span>
-  </div>
+<section class="sheet page-break-before">
+  {{ header(t.print_data_info_title) }}
   <div class="letter-text" id="invoice_data_info">{{ texts.invoice_data_info|invoice_safe }}</div>
-</div>
+</section>
 {% endif %}
-
-<!-- Footer rendered via @page @bottom-center on every printed page -->
-<div class="footer">{{ t.print_footer }} &middot; v{{ version }} &middot; {{ repo_url }} — {{ t.print_footer_generated }} {{ now }}</div>
 </div><!-- /printRoot -->
 
-{% if show_stats or show_ext_stats %}
+{% if (show_stats or show_ext_stats) and stats_data and stats_data.monthly %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<script nonce="{{ csp_nonce }}">
+window.STATEMENT_STATS = (() => {
+  const labels = {{ stats_data.monthly | map(attribute='label') | list | tojson }};
+  const ticks = {{ month_names | tojson }};
+  const dataKwh = {{ stats_data.monthly | map(attribute='kwh') | list | tojson }};
+  const dataKwhExt = {{ stats_data.monthly | map(attribute='kwh_ext') | list | tojson }};
+  const dataCons = {{ stats_data.monthly | map(attribute='cons_100') | list | tojson }};
+  const dataCost = {{ stats_data.monthly | map(attribute='cost_100') | list | tojson }};
+  const labelsExt = {{ stats_data.monthly_with_ext | map(attribute='label') | list | tojson }};
+  const dataConsExt = {{ stats_data.monthly_with_ext | map(attribute='cons_100_ext') | list | tojson }};
+  const dataCostExt = {{ stats_data.monthly_with_ext | map(attribute='cost_100_ext') | list | tojson }};
+  return {labels: labels.map(l => ticks[+l.slice(0, 2)].slice(0, 3)), dataKwh, dataKwhExt, dataCons, dataCost, labelsExt, dataConsExt, dataCostExt};
+})();
+</script>
 {% endif %}
-
+<script src="/static/statement-doc.js?v={{ version }}"></script>
 <script nonce="{{ csp_nonce }}">
   // in the editor's frame there is no need for the way back
   if (window.top !== window && document.getElementById('toEditor')) document.getElementById('toEditor').hidden = true;
-
-{% if (show_stats or show_ext_stats) and stats_data %}
-// ── Statistics Charts (B/W for print) ──
-(function() {
-  // Data label plugin — show value on top of each bar/point
-  const dlPlugin = {
-    id: 'dlPlugin',
-    afterDatasetsDraw(chart) {
-      const { ctx } = chart;
-      const drawLabel = (v, x, y) => {
-        ctx.save();
-        ctx.font = '600 12px sans-serif';
-        ctx.fillStyle = '#000';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        const fmt = v >= 1000 ? Math.round(v).toLocaleString('de-DE') : (Number.isInteger(v) ? String(v) : v.toFixed(1));
-        ctx.fillText(fmt, x, y - 4);
-        ctx.restore();
-      };
-      // No value for this month (no home charge yet): an "X" at the baseline —
-      // an empty slot or a "0" would claim a measurement that doesn't exist.
-      const drawMissing = (i) => {
-        ctx.save();
-        ctx.font = '600 13px sans-serif';
-        ctx.fillStyle = '#777';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'bottom';
-        ctx.fillText('X', chart.scales.x.getPixelForValue(i), chart.scales.y.getPixelForValue(0) - 4);
-        ctx.restore();
-      };
-      const isBar = chart.config.type === 'bar';
-      const n = chart.data.labels.length;
-      const stacked = chart.options.scales && chart.options.scales.y && chart.options.scales.y.stacked;
-      if (stacked) {
-        // Stacked bars: ONE label per bar with the stack total, placed on the
-        // topmost segment — per-segment labels would overprint each other.
-        // Datasets flagged dlExclude (the "saving" band drawn up to the home
-        // level) count for the label position but not for the value.
-        for (let i = 0; i < n; i++) {
-          let total = 0, any = false, top = null;
-          chart.data.datasets.forEach((ds, di) => {
-            const v = ds.data[i];
-            if (v == null) return;
-            any = true;
-            if (!ds.dlExclude) total += v;
-            const el = chart.getDatasetMeta(di).data[i];
-            if (el && (top === null || el.y < top.y)) top = el;
-          });
-          if (any && top) drawLabel(total, top.x, top.y);
-          else if (!any && isBar) drawMissing(i);
-        }
-        return;
-      }
-      for (let i = 0; i < n; i++) {
-        let any = false;
-        chart.data.datasets.forEach((ds, di) => {
-          const v = ds.data[i];
-          if (v == null) return;
-          any = true;
-          const el = chart.getDatasetMeta(di).data[i];
-          if (el) drawLabel(v, el.x, el.y);
-        });
-        if (!any && isBar) drawMissing(i);
-      }
-    }
-  };
-
-  const chartOpts = {
-    responsive: true, maintainAspectRatio: false,
-    animation: false, devicePixelRatio: 2,
-    layout: { padding: { top: 18, bottom: 2, right: 12, left: 8 } },
-    plugins: { legend: { display: false }, tooltip: { enabled: false } },
-    scales: {
-      x: { grid: { color: '#ddd' }, ticks: { font: { size: 10 }, maxRotation: 45, color: '#222' } },
-      y: { grid: { color: '#ddd' }, ticks: { font: { size: 10 }, color: '#222' } }
-    }
-  };
-  const barOpts = {
-    ...chartOpts,
-    scales: { ...chartOpts.scales, y: { ...chartOpts.scales.y, beginAtZero: true } }
-  };
-
-  const lineDset = { borderColor: '#000', backgroundColor: 'rgba(0,0,0,0.08)', fill: true, borderWidth: 1.5, tension: 0.3, pointRadius: 3, pointBackgroundColor: '#000', spanGaps: true };
-  const barDset = { backgroundColor: 'rgba(0,0,0,0.55)', borderColor: '#000', borderWidth: 1 };
-
-  {% if show_stats and stats_data.monthly %}
-  const labels = {{ stats_data.monthly | map(attribute='label') | list | tojson }};
-  const dataKwh = {{ stats_data.monthly | map(attribute='kwh') | list | tojson }};
-  const dataOdo = {{ stats_data.monthly | map(attribute='odo') | list | tojson }};
-  const dataCons = {{ stats_data.monthly | map(attribute='cons_100') | list | tojson }};
-  const dataCost = {{ stats_data.monthly | map(attribute='cost_100') | list | tojson }};
-
-  new Chart(document.getElementById('chartOdo'), {
-    type: 'line',
-    data: { labels, datasets: [{ ...lineDset, data: dataOdo }] },
-    options: chartOpts,
-    plugins: [dlPlugin]
-  });
-  // Energy per month: home charging only (wallbox-metered + charges booked to a
-  // home location). External charges have their own section and are not stacked
-  // in here.
-  new Chart(document.getElementById('chartKwh'), {
-    type: 'bar',
-    data: { labels, datasets: [
-      { ...barDset, label: {{ t.print_stats_kwh_wallbox | tojson }}, data: dataKwh }
-    ] },
-    options: {
-      ...barOpts,
-      plugins: { ...barOpts.plugins, legend: { display: false } },
-      scales: { x: { ...barOpts.scales.x }, y: { ...barOpts.scales.y } }
-    },
-    plugins: [dlPlugin]
-  });
-  new Chart(document.getElementById('chartCons'), {
-    type: 'bar',
-    data: { labels, datasets: [{ ...barDset, data: dataCons }] },
-    options: barOpts,
-    plugins: [dlPlugin]
-  });
-  new Chart(document.getElementById('chartCost'), {
-    type: 'bar',
-    data: { labels, datasets: [{ ...barDset, data: dataCost }] },
-    options: barOpts,
-    plugins: [dlPlugin]
-  });
-  {% endif %}
-
-  {% if show_ext_stats and stats_data.monthly_with_ext %}
-  const labelsExt = {{ stats_data.monthly_with_ext | map(attribute='label') | list | tojson }};
-  const dataCostExt = {{ stats_data.monthly_with_ext | map(attribute='cost_100_ext') | list | tojson }};
-  const dataConsExt = {{ stats_data.monthly_with_ext | map(attribute='cons_100_ext') | list | tojson }};
-  // Consumption over ALL km and ALL charges (home metered + external
-  // receipts); the home chart above counts home->home segments only.
-  const elConsExt = document.getElementById('chartConsExt');
-  if (elConsExt) {
-    new Chart(elConsExt, {
-      type: 'bar',
-      data: { labels: labelsExt, datasets: [{ ...barDset, data: dataConsExt }] },
-      options: barOpts,
-      plugins: [dlPlugin]
-    });
-  }
-  // Same month order as monthly_with_ext (both iterate stats_months).
-  const dataCostHome = {{ stats_data.monthly | map(attribute='cost_100') | list | tojson }};
-  // Stacked against the home EUR/100km as reference:
-  //   incl. ABOVE home → usual grey up to home, the surcharge caused by
-  //                      external charges on top in a darker grey;
-  //   incl. BELOW home → usual grey up to the incl. value, then a lighter
-  //                      band up to the home level = the saving (cheap AC
-  //                      charging abroad, 33 ct vs 34 ct flat rate).
-  // The label is always the incl. value (the saving band is excluded from
-  // the total). Without a home value there is no reference to stack
-  // against, but the external charge is real: the whole bar counts as
-  // external (dark). Only a month without any value shows the X.
-  const dataExtBase = dataCostExt.map((v, i) => v == null ? null : Math.min(dataCostHome[i] == null ? 0 : dataCostHome[i], v));
-  const dataExtSurcharge = dataCostExt.map((v, i) => v == null ? null : Math.max(v - dataExtBase[i], 0));
-  const dataExtSaving = dataCostExt.map((v, i) => (v == null || dataCostHome[i] == null) ? null : Math.max(dataCostHome[i] - v, 0));
-  const elCostExt = document.getElementById('chartCostExt');
-  if (elCostExt) {
-    new Chart(elCostExt, {
-      type: 'bar',
-      data: { labels: labelsExt, datasets: [
-        { ...barDset, label: {{ t.print_stats_cost_ext_home_part | tojson }}, data: dataExtBase },
-        { ...barDset, backgroundColor: 'rgba(0,0,0,0.85)', label: {{ t.print_stats_cost_ext_surcharge | tojson }}, data: dataExtSurcharge },
-        { ...barDset, backgroundColor: 'rgba(0,0,0,0.18)', label: {{ t.print_stats_cost_ext_saving | tojson }}, data: dataExtSaving, dlExclude: true }
-      ] },
-      options: {
-        ...barOpts,
-        plugins: { ...barOpts.plugins, legend: { display: true, position: 'bottom', labels: { boxWidth: 12, font: { size: 10 }, color: '#222' } } },
-        scales: { x: { ...barOpts.scales.x, stacked: true }, y: { ...barOpts.scales.y, stacked: true } }
-      },
-      plugins: [dlPlugin]
-    });
-  }
-  {% endif %}
-
-})();
-{% endif %}
-
 </script>
-
 </body>
 </html>

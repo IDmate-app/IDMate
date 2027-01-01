@@ -321,7 +321,19 @@ async function pdfSwapGray(el) {
   return swaps;
 }
 
-async function pdfFromElement(el) {
+/* Zeile am Fuß jeder Seite, in den unteren Rand geschrieben: links, rechts. */
+function pdfFoot(pdf, foot) {
+  const pages = pdf.internal.getNumberOfPages(), w = pdf.internal.pageSize.getWidth(), y = pdf.internal.pageSize.getHeight() - 7;
+  pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7); pdf.setTextColor(91, 104, 120);
+  for (let n = 1; n <= pages; n++) {
+    const [left, right] = foot(n, pages);
+    pdf.setPage(n); pdf.text(left, 12, y); pdf.text(right, w - 12, y, { align: 'right' });
+  }
+}
+
+/* opts.prepare(Höhe einer Seite in px): letzte Änderungen am Inhalt, wenn die
+   Seite schon A4-Breite hat (Seitenumbrüche); opts.foot(Seite, Seiten) → [links, rechts]. */
+async function pdfFromElement(el, opts = {}) {
   const body = document.body, html = document.documentElement;
   const prev = { width: body.style.width, minWidth: body.style.minWidth, overflowX: body.style.overflowX };
   body.style.width = PDF_CONTENT_PX + 'px'; body.style.minWidth = PDF_CONTENT_PX + 'px'; body.style.overflowX = 'hidden';
@@ -334,19 +346,25 @@ async function pdfFromElement(el) {
     await nextFrame();
     charts.forEach(c => { try { c.resize(); c.update('none'); } catch (e) { /* egal */ } });
     await nextFrame(); await new Promise(r => setTimeout(r, 120));
+    const margin = [12, 12, 14, 12], pageHeight = Math.floor((297 - margin[0] - margin[2]) / 186 * PDF_CONTENT_PX) - 4;
+    if (opts.prepare) { opts.prepare(pageHeight); await nextFrame(); }
     // html2pdf klont Canvas als <img> in Bitmap-Groesse (bei Chart.js
     // devicePixelRatio 2 also doppelt so gross -> beschnitten). Deshalb
     // die Canvas selbst kurz durch ein Bild in CSS-Groesse ersetzen.
     swaps = await pdfSwapCanvases(el);
     grays = await pdfSwapGray(el);
-    return await html2pdf().set({
-      margin: [12, 12, 14, 12],
+    const pdf = await html2pdf().set({
+      margin,
       image: { type: 'jpeg', quality: 0.95 },
       html2canvas: { scale: 2, useCORS: true, backgroundColor: '#ffffff', windowWidth: PDF_CONTENT_PX + 40,
-                     scrollX: 0, scrollY: -window.scrollY },
+                     scrollX: 0, scrollY: -window.scrollY,
+                     // html2canvas misst in einer Kopie der Seite: deren Schriften müssen geladen sein
+                     onclone: doc => Promise.all([...(doc.fonts || [])].map(f => f.load().catch(() => {}))) },
       jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
       pagebreak: { mode: ['css', 'legacy'], before: '.page-break-before' },
-    }).from(el).outputPdf('blob');
+    }).from(el).toPdf().get('pdf');
+    if (opts.foot) pdfFoot(pdf, opts.foot);
+    return pdf.output('blob');
   } finally {
     swaps.forEach(([c, img]) => { img.remove(); c.style.display = ''; });
     grays.forEach(restore => restore());

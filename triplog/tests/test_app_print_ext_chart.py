@@ -44,13 +44,13 @@ def test_print_ext_chart_renders_stacked_series(client, db, app_module):
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     assert 'id="chartCostExt"' in html
-    assert "const dataCostHome = [" in html
+    assert "const dataCost = [" in html and "const dataCostExt = [" in html
     # consumption over all km and all charges, next to the cost chart
     assert 'id="chartConsExt"' in html
     assert "const dataConsExt = [" in html
     assert "Verbrauch pro 100 km (inkl. externe Ladungen)" in html
-    assert "const dataExtSurcharge" in html
-    assert "stacked: true" in html
+    draw = client.get("/static/statement-doc.js").get_data(as_text=True)
+    assert "bars('chartCostExt'" in draw and "stacked: true" in draw
     # legend labels come from the translation files (DE default)
     assert "Heimladung" in html
     assert "Aufschlag durch externe Ladungen" in html
@@ -76,8 +76,7 @@ def test_month_without_home_charge_has_no_energy_value(client, db, app_module):
     assert kwh_line.rstrip().endswith("null];")
     cons_line = next(l for l in html.splitlines() if "const dataCons = [" in l)
     assert cons_line.rstrip().endswith("null];")
-    assert "const dataExtSaving" in html
-    assert "dlExclude: true" in html
+    assert "aside: true" in client.get("/static/statement-doc.js").get_data(as_text=True)     # the saving is not part of the sum
     assert "Ersparnis durch externe Ladungen" in html
 
 
@@ -92,10 +91,10 @@ def test_print_ext_table_carries_the_odometer_plus_provider_offset(client, db, a
     html = client.get("/charges/print?year=2024&month=06&stats=1&ext_stats=1").get_data(as_text=True)
     ext_table = html.split("Externe Ladungen im Monat", 1)[1].split("</table>", 1)[0]
     assert "km-Stand" in ext_table
-    assert "<td class=\"num\">1505</td>" in ext_table
-    assert "<td class=\"num\">1500</td>" not in ext_table
+    assert "<td class=\"num\">1.505</td>" in ext_table
+    assert "<td class=\"num\">1.500</td>" not in ext_table
     home_table = html.split("Externe Ladungen im Monat", 1)[0]
-    assert "<td class=\"num\">1100</td>" in home_table   # raw stamp, no offset
+    assert "<td class=\"num\">1.100</td>" in home_table   # raw stamp, no offset
 
 
 def test_print_page_disables_ios_text_autosizing(client, db, app_module):
@@ -121,8 +120,8 @@ def test_print_charts_span_the_full_width(client, db, app_module):
     with client.session_transaction() as s:
         s["vehicle"] = "EV1"
     html = client.get("/charges/print?year=2024&month=06&stats=1").get_data(as_text=True)
-    grid_css = html.split(".chart-grid{", 1)[1].split("}", 1)[0]
-    assert "max-width" not in grid_css
+    for block in (".chart{", ".chart-body{"):
+        assert "width" not in html.split(block, 1)[1].split("}", 1)[0]
 
 
 def test_yearly_estimate_sheet_is_visible_while_pdf_renders(client, db, app_module):

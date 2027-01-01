@@ -151,7 +151,7 @@ def test_print_lines_and_actual_statistic(admin, db, app_module):
     stats = render.call_args.kwargs["stats_data"]
     january = next(m for m in stats["monthly"] if m["label"] == "01/2026")
     assert january["cost"] == stats["month_cost"] == 10.13
-    assert 'class="stat-tile-val">10.13 €' in html
+    assert html.count("<b>10,13 €</b>") == 2                    # statement and statistics
 
 
 def post_reading(admin, **values):
@@ -185,8 +185,8 @@ def test_tariff_change_inside_month_shows_both_rates(admin, db, app_module):
         assert admin.post("/api/charge/tariffs", json={"valid_from": "2026-01-15",
                                                        "pauschale_kwh": price}).status_code == 200
         html = admin.get("/charges/print?year=2026&month=01").get_data(as_text=True)
-        assert '<td class="num">34.0</td>' in html and '<td class="num">38.0</td>' in html
-        assert '0.3600 EUR/kWh' in html and '7.20 €' in html
+        assert '<td class="num">34,0</td>' in html and '<td class="num">38,0</td>' in html
+        assert 'Ø Strompreis</span><b>36,00 ct/kWh' in html and '7,20 €' in html
 
 
 @pytest.mark.parametrize("unknown,estimate", [(3, None), (2, 24.50), (1, 24.75)])

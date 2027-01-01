@@ -57,7 +57,7 @@ Live map with heading, SoC, range (from your recent consumption), charging state
 
 The operator comes from the charge location (geofence) first, then from the receipt.
 
-**Print / billing:** a monthly statement for your employer. Choose the method per calendar year at the top of the print view:
+**Print / billing:** a monthly statement for your employer. Set it up in the editor, choose there what goes into the PDF, and the method per calendar year:
 - **Flat rate:** the price per kWh from Settings → Charges.
 - **Actual cost:** enter the supplier's electricity bill of the month (gross cost and kWh of the household). The price is cost ÷ kWh, so the base fee is included pro rata. Attach a copy of the bill. Without a bill for the month, printing is blocked.
 

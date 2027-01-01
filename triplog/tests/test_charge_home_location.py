@@ -77,8 +77,8 @@ def test_home_flagged_location_counts_as_home_charge(app_module, db):
     assert kwh_by_month["02/2026"] == round(METERED_KWH + HOME_KWH, 2)
 
     # External bucket holds ONLY the two real DC charges -> sane ct/kWh.
-    assert f"{EXT_KWH:.2f} kWh" in html
-    assert f"{EXT_COST / EXT_KWH * 100:.1f}" in html      # 72.9 ct/kWh
+    assert f"{EXT_KWH:.2f} kWh".replace(".", ",") in html
+    assert f"{EXT_COST / EXT_KWH * 100:.1f}".replace(".", ",") in html      # 72.9 ct/kWh
 
 
 def test_without_home_flag_the_old_broken_split_remains(app_module, db):
