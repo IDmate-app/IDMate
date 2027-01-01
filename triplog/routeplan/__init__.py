@@ -48,21 +48,6 @@ def _place(p):
     return (float(p[0]), float(p[1]))
 
 
-def _time_at(route, at_m):
-    """Seconds along [route] by its steps (Valhalla's times) at [at_m] metres."""
-    steps = route.get("steps") or []
-    m = s = 0.0
-    for st in steps:
-        d, t = st["distance_m"], st["duration_s"]
-        if m + d >= at_m:
-            return s + (t * (at_m - m) / d if d > 0 else 0.0)
-        m += d
-        s += t
-    if not steps and route.get("distance_m"):
-        return route["duration_s"] * min(1.0, at_m / route["distance_m"])
-    return s
-
-
 class Pace:
     """When the trip is where: the map server's times with the difference the speeds planned with make (Mate's
     PreviewDrive) - at 110 it takes longer than the road's own 130, not only less energy."""
@@ -74,7 +59,7 @@ class Pace:
         self.extra = [a - b for a, b in zip(track.seconds, plain.seconds)] if same else []
 
     def at(self, m):
-        s = _time_at(self.route, m)
+        s = valhalla.time_at(self.route, m)
         if self.extra:
             s += self.extra[min(len(self.extra) - 1, bisect.bisect_left(self.metres, m))]
         return max(0.0, s)

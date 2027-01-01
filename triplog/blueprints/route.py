@@ -299,8 +299,10 @@ class Trip:
         full = all(w["result"] for w in self.ways)
         km = [((w["result"]["route"] if full else w["route"])["distance_m"] or 0) / 1000 for w in self.ways]
         mins = [w["result"]["trip_min"] if full else w["route"]["duration_s"] / 60 for w in self.ways]
-        return [{"kind": w["kind"], "roles": r, "km": round(k, 1), "min": round(m, 1), "planned": w["result"] is not None}
-                for w, r, k, m in zip(self.ways, choices.roles(km, mins), km, mins)]
+        names = choices.roles(km, mins)
+        idle = choices.idle([choices.Way.of(w["route"]) for w in self.ways], names, mins) if full else [False] * len(km)
+        return [{"kind": w["kind"], "roles": r, "km": round(k, 1), "min": round(m, 1), "planned": w["result"] is not None, "idle": x}
+                for w, r, k, m, x in zip(self.ways, names, km, mins, idle)]
 
 
 # plan id -> Trip, the newest last; only what the page is working on

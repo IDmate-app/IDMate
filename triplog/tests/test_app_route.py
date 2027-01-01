@@ -109,6 +109,8 @@ def test_routes_to_choose_from_and_the_chosen_one_sent(env):
     # all planned: named by the time with the stops - the quickest one is now the best, too
     d = adm.post(url + "2", json={}).get_json()
     assert [c["roles"] for c in d["choices"]] == [[], ["best", "fastest"], ["shortest"]]
+    # the one without a name left is far slower on the same road: no longer shown
+    assert [c["idle"] for c in d["choices"]] == [True, False, False] and not any(c["idle"] for c in j["choices"])
     # another charger for a stop, one left out
     n = len(calls)
     adm.post(url + "1", json={"take": [{"lat": 52.6, "lon": 13.0}], "skip": [{"lat": 52.5, "lon": 13.0}, {"lat": "x"}]})

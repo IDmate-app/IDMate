@@ -107,7 +107,7 @@
     const way = trip.ways[chosen];
     const lineOf = i => (trip.ways[i].plan ? trip.ways[i].plan.route.points : trip.choices[i].line);
     trip.choices.forEach((c, i) => {
-      if (i === chosen) return;
+      if (i === chosen || c.idle) return;
       L.polyline(lineOf(i), { color: '#fff', weight: 8, opacity: 0.5 }).addTo(layer);
       L.polyline(lineOf(i), { color: '#7d8796', weight: 5, opacity: 0.9 }).addTo(layer);
       L.polyline(lineOf(i), { weight: 22, opacity: 0 }).bindTooltip(el('span', null, nameOf(c)), { sticky: true })
@@ -164,7 +164,7 @@
 
   /** The best first, as Mate shows them: with the charging stops planned it may be another than before. */
   function order() {
-    const has = r => trip.choices.findIndex(c => c.roles.includes(r)), all = trip.choices.map((c, i) => i);
+    const has = r => trip.choices.findIndex(c => c.roles.includes(r)), all = trip.choices.map((c, i) => i).filter(i => i === chosen || !trip.choices[i].idle);
     const first = Math.max(0, has('best') >= 0 ? has('best') : has('fastest'));
     return [first].concat(all.filter(i => i !== first));
   }

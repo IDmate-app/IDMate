@@ -280,3 +280,64 @@ def test_every_station_by_the_route_for_the_map():
     base = valhalla.route(URL, [START, DEST], http=s)
     r = plan(s, index=idx, base=base, take=[(n["lat"], n["lon"])], rules=dict(RULES, preferred=["ionity"], only=True))
     assert [x["taken"] for x in r["stops"] if x["name"] == "Norlys"] == [True] and all(x["name"] in ("IONITY", "Norlys") for x in r["stops"])
+
+
+def test_an_alternative_far_slower_where_it_leaves_the_road():
+    """L-039: off the motorway, through a town and back on it is no alternative - another motorway is one."""
+    def bent(frm, to, off=0.1):
+        line = road()
+        for k in range(frm, to):
+            line[k] = (line[k][0] + off, line[k][1])
+        return line
+    fast = way(200, 110)
+    town = Way(204, 124, bent(400, 500))             # 25 km of it: 27 min instead of 14
+    assert not alike(fast, town) and kinds(pick([fast, town])) == [("fast", 200)]
+    # the next one is taken instead
+    assert kinds(pick([fast, town, way(215, 124, 0.4)])) == [("fast", 200), ("alt", 215)]
+    assert kinds(pick([fast, Way(204, 114, bent(400, 500))])) == [("fast", 200), ("alt", 204)]
+    # once the stops are planned: a route without a name is an alternative, too
+    ways = [way(200, 110), Way(198, 112, bent(400, 500)), way(190, 125, 0.4)]
+    assert choices.idle(ways, [["fastest"], [], ["shortest"]], [130, 150, 190]) == [False, True, False]
+    assert choices.idle(ways, [["fastest"], [], ["shortest"]], [130, 134, 190]) == [False, False, False]
+    assert choices.idle(ways[:1], [[]], [130]) == [False]
+
+
+class Town(Roads):
+    """The alternative runs over a town beside its way: [off] the way itself, 35 km there and back."""
+
+    def __init__(self, off=-0.3, **kw):
+        super().__init__(**kw)
+        self.off = off
+
+    def route(self, q):
+        data = json.loads(super().route(q))
+        for a in (data.get("alternates") or [])[:1]:
+            pts = [(self.off * math.sin(math.pi * k / 2000), DEST[1] * k / 2000) for k in range(2001)]
+            for k in range(60):
+                pts[1000 + k] = (pts[1000 + k][0] - 0.3 * (1 - abs(k - 30) / 30), pts[1000 + k][1])
+            a["trip"]["legs"][0]["shape"] = polyline.encode6(pts)
+        return json.dumps(data)
+
+
+def test_a_side_trip_taken_out_of_an_alternative():
+    """L-039: the server itself would not drive that way round - the same way is asked for without it."""
+    s, notes = Town(), []
+    got = dict(routeplan.choose(START, DEST, avoid=["tolls"], valhalla_url=URL, http=s, notes=notes))
+    assert set(got) == {"best", "fast", "alt"} and any("makes a side trip - asked for without it" in n for n in notes), notes
+    again = s.routes()[-1]
+    assert [loc["type"] for loc in again["locations"]] == ["break", "through", "break"]
+    at = (again["locations"][1]["lat"], again["locations"][1]["lon"])
+    # the point to drive through is on the alternative, away from the town
+    assert abs(at[0] + 0.3 * math.sin(math.pi * at[1] / DEST[1])) < 0.01 and abs(at[1] - DEST[1] * 0.515) > 0.15
+    assert max(-p[0] for p in got["alt"]["points"]) < 0.35
+    # what is to be avoided is avoided in the question, too
+    asked = [q for u, q in s.asked if u.endswith("/sources_to_targets")]
+    assert len(asked) == 2 and all(q["costing_options"]["auto"]["use_tolls"] == 0.0 for q in asked)
+    # nothing but the way round: no alternative
+    notes = []
+    got = routeplan.choose(START, DEST, valhalla_url=URL, http=Town(off=0.0), notes=notes)
+    assert [k for k, _ in got] == ["best", "fast"] and any(n.endswith("left out") for n in notes), notes
+    # the server does not answer that: the alternative stays as it is, and a word
+    notes = []
+    got = routeplan.choose(START, DEST, valhalla_url=URL, http=Town(fail=["/sources_to_targets"]), notes=notes)
+    assert [k for k, _ in got] == ["best", "fast", "alt"] and any("not looked at for side trips" in n for n in notes), notes

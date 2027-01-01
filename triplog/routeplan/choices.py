@@ -7,7 +7,7 @@ with its alternatives, and two with the distance weighed in.
 import math
 from concurrent.futures import ThreadPoolExecutor
 
-from . import valhalla
+from . import sidetrip, valhalla
 from .chargers import distance_m
 from .direction import dense, share
 
@@ -71,6 +71,17 @@ def _shorter(km, than):
     return than - km >= max(SHORTER_KM, than * SHORTER)
 
 
+def _grain(km):
+    """How closely two lines of [km] are compared: every so many metres, side by side within so many."""
+    return min(max(km * 1000 / 60, 50.0), 2_000.0), min(max(km * 10, 40.0), 400.0)
+
+
+def side_trip(w, shown):
+    """Whether the alternative [w] is far slower than one of those [shown] where it leaves its road."""
+    step, near = _grain(w.km)
+    return any(sidetrip.slower_apart(w.minutes, o.minutes, 1 - share(o.line, w.dense(near), step, near)) for o in shown)
+
+
 def alike(a, b):
     """Whether [a] and [b] are the same road for the driver: they run apart on a small part of the way only."""
     if a is b:
@@ -78,17 +89,17 @@ def alike(a, b):
     km = max(a.km, b.km)
     if km <= 0:
         return True
-    step = min(max(km * 1000 / 60, 50.0), 2_000.0)
-    near = min(max(km * 10, 40.0), 400.0)
+    step, near = _grain(km)
     need = 1 - min(APART, APART_KM / km)
     return share(a.line, b.dense(near), step, near) >= need and share(b.line, a.dense(near), step, near) >= need
 
 
-def pick(fast, best=None, short=None):
+def pick(fast, best=None, short=None, straight=lambda w, quick: w):
     """The routes to show as (kind, way), the best first: [fast] the server's fastest with its alternatives,
     [best] and [short] asked for with the distance weighed in. The best is the least of time and distance,
     whichever request gave it; the fastest and the shortest stand beside it only where they are other
-    roads. Room left goes to an alternative."""
+    roads. Room left goes to an alternative that is another way, not a side trip: [straight] gives an
+    alternative without the side trips in it, None when nothing is left of it."""
     every = list(fast) + [w for w in (best, short) if w is not None]
     if not every:
         return []
@@ -113,9 +124,15 @@ def pick(fast, best=None, short=None):
     if new(shortest) and _shorter(shortest.km, min(w.km for _, w in out)):
         out.append(("short", shortest))
     if len(out) < MAX:
-        other = next((w for w in fast if w in fair and new(w)), None)
-        if other is not None:
-            out.append(("alt", other))
+        for w in fast:
+            if w not in fair or not new(w):
+                continue
+            other = straight(w, quick)
+            if other is None or other is not w and (not new(other) or other.minutes > quick.minutes * SLOWER + SLOWER_MIN):
+                continue
+            if not side_trip(other, [o for _, o in out]):
+                out.append(("alt", other))
+                break
     return out
 
 
@@ -148,6 +165,18 @@ def roles(km, minutes):
     return out
 
 
+def idle(ways, names, minutes):
+    """Which of the routes shown say nothing any more once the charging stops are planned: without a name
+    ([names], see roles) they are only an alternative, and far slower than the fastest ([minutes] with the
+    stops) where they leave its road."""
+    quick = next((i for i, n in enumerate(names) if "fastest" in n), None)
+    if quick is None:
+        return [False for _ in ways]
+    than = Way(ways[quick].km, minutes[quick], ways[quick].line)
+    return [not n and i != quick and side_trip(Way(w.km, minutes[i], w.line), [than])
+            for i, (w, n) in enumerate(zip(ways, names))]
+
+
 def ask(base_url, start, dest, via=(), avoid=(), http=None, language=None, notes=None):
     """The routes to choose from as (kind, route), the best first. Only the fastest has to come: a refused
     one with the distance weighed in is left out (and said in [notes])."""
@@ -166,7 +195,28 @@ def ask(base_url, start, dest, via=(), avoid=(), http=None, language=None, notes
             except Exception as e:
                 if notes is not None:
                     notes.append("route %s refused: %s" % (k, str(e) or type(e).__name__))
-    chosen = pick(ways, got.get("best"), got.get("short"))
+    the_http = http or valhalla.default_http
+
+    def straight(w, quick):
+        """The alternative [w] without a side trip: asked for again through a point of what is left of it."""
+        near = _grain(w.km)[1]
+        for again in (True, False):
+            try:
+                through = sidetrip.check(base_url, w.route, quick.dense(near), near, avoid, the_http)
+                if through is None:
+                    return w
+                if notes is not None:
+                    notes.append("alternative %.1f km %.0f min makes a side trip - %s" % (
+                        w.km, w.minutes, "asked for without it" if through and again else "left out"))
+                if not through or not again:
+                    return None
+                w = Way.of(valhalla.route(base_url, points, "fast", http=http, language=language, avoid=avoid,
+                                          through=[(len(points) - 1, through[0])]))
+            except Exception as e:
+                if notes is not None:
+                    notes.append("alternative not looked at for side trips: %s" % (str(e) or type(e).__name__))
+                return w
+    chosen = pick(ways, got.get("best"), got.get("short"), straight)
     if notes is not None:
         notes.append("routes to choose from: " + ", ".join("%s %.1f km %.0f min" % (k, w.km, w.minutes) for k, w in chosen) +
                      " (of %d fast%s)" % (len(ways), "".join(", 1 " + k for k in got)))

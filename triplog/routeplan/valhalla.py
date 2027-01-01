@@ -164,3 +164,18 @@ def routes(base_url, points, kind="fast", http=None, language=None, timeout=ROUT
     http = http or default_http
     body = json.dumps(route_request(points, kind, (), language, avoid, alternates))
     return parse_routes(http(check_url(base_url) + "/route", body, timeout))
+
+
+def time_at(route, at_m):
+    """Seconds along [route] by its steps (Valhalla's times) at [at_m] metres."""
+    steps = route.get("steps") or []
+    m = s = 0.0
+    for st in steps:
+        d, t = st["distance_m"], st["duration_s"]
+        if m + d >= at_m:
+            return s + (t * (at_m - m) / d if d > 0 else 0.0)
+        m += d
+        s += t
+    if not steps and route.get("distance_m"):
+        return route["duration_s"] * min(1.0, at_m / route["distance_m"])
+    return s
