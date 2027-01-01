@@ -241,7 +241,7 @@ def test_the_weather_of_a_later_start():
     assert weather.days_for(40 * 86_400_000) == 16
     import time
     s = Servers()
-    plan(s, now=time.time() + 2 * 86400)
+    plan(s, now=time.time() + 2.5 * 86400)            # not right at a whole day: milliseconds would decide
     asked = [u for u, _ in s.asked if "open-meteo" in u]
     assert len(asked) == 1 and "forecast_days=5" in asked[0]
 
@@ -251,3 +251,14 @@ def test_only_favourites_offered_for_a_stop():
     assert any(x["others"] for x in r["stops"])
     assert all(x["network"] == "ionity" for x in r["stops"] + [o for x in r["stops"] for o in x["others"]])
     assert choices.MAX == 3
+
+
+def test_the_networks_by_the_route():
+    """L-037: which operators have stations on this way, most of them first; entries side by side are one station."""
+    idx = ChargerIndex([Charger((0.001, lon(km)), 150, 4, op) for km, op in (
+        (50, "OK"), (50.1, "OK"), (90, "OK"), (400, "Norlys"), (400, "Dorfwerke"), (595, "Clever"))] +
+        [Charger((0.3, lon(200)), 300, 4, "EWII"), Charger((0.0, lon(250)), 50, 2, "Q8")])
+    got = plan(Servers(), index=idx)["networks"]
+    assert [(n["id"], n["name"], n["stations"]) for n in got] == [("ok", "OK", 2), ("clever", "Clever", 1), ("norlys", "Norlys", 1)]
+    # only strong ones count, as for the plan
+    assert [n["id"] for n in plan(Servers(), index=idx, rules=dict(RULES, min_kw=50))["networks"]] == ["ok", "clever", "norlys", "q8"]

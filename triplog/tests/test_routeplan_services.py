@@ -225,6 +225,8 @@ def test_networks_and_the_grid():
     assert network_of("BP Europa SE") == "aral" and network_of("Aral pulse") == "aral"
     assert network_of("Mer Germany GmbH") == "mer" and network_of("Merkur") is None
     assert network_of("OK Plus") == "ok" and network_of("Okay") is None
+    assert [network_of(x) for x in ("Q8 Danmark", "EWII Herning", "Uno-X Mobility Danmark A/S", "eviny", "Spirii", "Monta", "Montabaur")] == [
+        "q8", "ewii", "unox", "eviny", "spirii", "monta", None]
     assert network_of("") is None and network_of("Stadtwerke Irgendwo") is None
     # chargers on both sides of a cell's edge, found from either side
     a = Charger((0.0999, 0.0999), 150, 4, "IONITY GmbH")

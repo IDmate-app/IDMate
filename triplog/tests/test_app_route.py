@@ -200,6 +200,10 @@ def test_networks_charged_at_most_come_first(env):
     nets = route_prefs.networks(db)
     assert [(n["id"], n["used"]) for n in nets[:3]] == [("enbw", 3), ("ionity", 2), (nets[2]["id"], 0)]
     assert len(nets) == len(route_prefs.IDS)
+    # not charged at yet: the Danish ones by their size, then the others by name
+    rest = [n for n in nets if not n["used"]]
+    assert [n["id"] for n in rest if n["danish"]] == list(route_prefs.DANISH) and [n["danish"] for n in rest] == sorted((n["danish"] for n in rest), reverse=True)
+    assert [n["name"].casefold() for n in rest if not n["danish"]] == sorted(n["name"].casefold() for n in rest if not n["danish"])
 
 
 def test_plan_needs_places_and_a_level(env):

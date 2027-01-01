@@ -171,6 +171,7 @@
     $('planBody').classList.toggle('busy', busy);
     $('sendBtn').disabled = !d || busy;
     if (!d) return;
+    page.setOnWay(d.networks);
     $('sumKm').textContent = Math.round(d.route.distance_m / 1000) + ' km';
     $('sumTime').textContent = dur(d.trip_min || 0);
     $('sumArrive').textContent = pct(d.arrive_pct);

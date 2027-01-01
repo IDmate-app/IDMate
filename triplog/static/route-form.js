@@ -146,7 +146,8 @@
     $('stationOpts').hidden = !some;
   }
   oneOf($('stationOpts'), ['only', 'prefer', 'all'], () => S.stations, v => { S.stations = v; drawFavs(); changed(); }, v => T['stations_' + v]);
-  nets.forEach(n => {
+  let onWay = [];                              // the networks by the route planned, with their stations
+  function favRow(n, note, title) {
     const l = el('label', 'fav-row'), c = el('input'), star = el('span', 'star', '★'), text = el('span', 'fav-name', n.name);
     c.type = 'checkbox'; c.checked = S.favorites.includes(n.id);
     c.addEventListener('change', () => {
@@ -155,9 +156,22 @@
       drawFavs(); changed();
     });
     l.append(c, star, text);
-    if (n.used) { const u = el('small', null, n.used + '×'); u.title = T.fav_used.replace('{n}', n.used); l.appendChild(u); }
-    $('favList').appendChild(l);
-  });
+    if (note) { const u = el('small', null, note); u.title = title; l.appendChild(u); }
+    return l;
+  }
+  /** The list in groups, each network once: by the route planned, charged at before, Danish, the others. */
+  function drawList() {
+    const left = nets.slice(), take = f => left.filter(f).map(n => left.splice(left.indexOf(n), 1)[0]);
+    const way = onWay.map(w => ({ w, n: take(n => n.id === w.id)[0] })).filter(x => x.n);
+    const used = n => (n.used ? [n.used + '×', T.fav_used.replace('{n}', n.used)] : []);
+    const groups = [[T.fav_on_way, way.map(x => favRow(x.n, String(x.w.stations), T.fav_stations.replace('{n}', x.w.stations)))],
+      [T.fav_charged, take(n => n.used).map(n => favRow(n, ...used(n)))], [T.fav_danish, take(n => n.danish).map(n => favRow(n))],
+      [T.fav_more, left.map(n => favRow(n))]];
+    $('favList').replaceChildren(...groups.filter(g => g[1].length).flatMap(g => [el('div', 'fav-head', g[0])].concat(g[1])));
+    $('favSum').textContent = way.length ? T.fav_way_sum.replace('{n}', way.length) : '';
+  }
+  page.setOnWay = function (list) { if (JSON.stringify(list || []) !== JSON.stringify(onWay)) { onWay = list || []; drawList(); } };
+  drawList();
   if (!S.favorites.length) $('favBox').open = true;
   drawFavs();
 

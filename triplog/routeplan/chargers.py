@@ -50,6 +50,9 @@ NETWORKS = (
     Network("fastned", "Fastned", "fastned"), Network("jolt", "Jolt", "jolt"), Network("electra", "Electra", "electra"),
     Network("jet", "JET", r"^jet\b"), Network("enercity", "enercity", "enercity"),
     Network("lidl", "Lidl / Kaufland", "lidl|kaufland|schwarz"),
+    # the further big ones in Denmark (L-037)
+    Network("q8", "Q8", r"^q8\b"), Network("ewii", "EWII", "ewii"), Network("unox", "Uno-X", r"uno-?x\b"),
+    Network("eviny", "Eviny", "eviny"), Network("spirii", "Spirii", "spirii"), Network("monta", "Monta", r"^monta\b"),
 )
 
 

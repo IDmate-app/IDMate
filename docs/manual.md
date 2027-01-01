@@ -48,7 +48,7 @@ Plans a trip with its charging stops and sends it to the Mate app in the car. Ne
 
 - **Start, stops, destination:** type, pick from the chips, or press long on the map. Without a start the car's position counts.
 - **Departure** now or later (weather of that time); **battery at departure:** the car's level of now or another; **battery on arrival:** the least level wanted.
-- **Charging stations:** mark operators with a star as favourites. Tap a favourite to leave it out for this trip. *Favourites only* takes others just where it would not be enough otherwise.
+- **Charging stations:** mark operators with a star as favourites. The list starts with the operators on the route just planned, then those you have charged at, then the Danish and the other ones. Tap a favourite to leave it out for this trip. *Favourites only* takes others just where it would not be enough otherwise.
 - **More settings:** driving style or a speed of your own, avoid motorways, tolls, ferries or borders, charge up to, least level at a charger, minimum power and minimum time of a stop. All of it is kept per vehicle.
 - **Result:** up to three routes (optimal, fastest, shortest or an alternative), each with its stops. They are shown only where they are different roads. Tap one to choose it, on the card or on the map.
 - **Other charger** at a stop swaps it or leaves it out; the trip is planned again at once.

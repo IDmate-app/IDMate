@@ -8,9 +8,11 @@ them) gives the real way.
 import json
 from bisect import bisect_left
 
-from .chargers import visit_rank
+from .chargers import distance_m, network_name, visit_rank
 from .nearest import nearest
 
+# entries of one network closer together than this are one station
+STATION_M = 400.0
 # off the route by more than this, the way there is asked of the map server when the charger is chosen
 EXACT_FROM_M = 800.0
 # roads are longer than the crow flies
@@ -166,3 +168,23 @@ def matrix_fetch(http, base_url, cands, track):
     """Asks the map server for the ways to [cands] (at most MATRIX_MAX)."""
     ask = list(cands)[:MATRIX_MAX]
     return matrix_apply(ask, http(base_url + "/sources_to_targets", matrix_request(ask, track), MATRIX_TIMEOUT_S))
+
+
+def networks_on(points, chargers, rules):
+    """The networks with stations by the route [points], most of them first: [{"id", "name", "stations"}] -
+    which operators are worth being favourites on this way. [chargers]: (place, metres, least kW) -> chargers."""
+    found = {}
+    since = rules.search_m
+    for i, p in enumerate(points):
+        if i:
+            since += distance_m(points[i - 1], p)
+        if since < rules.search_m and i < len(points) - 1:
+            continue
+        since = 0.0
+        for c in chargers(p, rules.search_m, rules.min_kw):
+            if c.network is not None:
+                at = found.setdefault(c.network, [])
+                if all(distance_m(c.at, x) > STATION_M for x in at):
+                    at.append(c.at)
+    return sorted(({"id": k, "name": network_name(k), "stations": len(v)} for k, v in found.items()),
+                  key=lambda n: (-n["stations"], n["name"].casefold()))

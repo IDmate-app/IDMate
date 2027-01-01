@@ -18,6 +18,8 @@ DEFAULTS = {"at_charger": 10, "at_destination": 15, "charge_up_to": 80, "min_kw"
 LIMITS = {"at_charger": (0, 50), "at_destination": (0, 100), "charge_up_to": (30, 100), "min_kw": (50, 350),
           "min_minutes": (0, 60)}
 IDS = [n.id for n in NETWORKS]
+# those at home in Denmark, the biggest first: a group of their own in the list
+DANISH = ("clever", "norlys", "ok", "circlek", "q8", "ewii", "unox", "spirii", "eviny", "monta")
 
 
 def clean(given, kept=None):
@@ -68,7 +70,8 @@ def rules(prefs):
 
 
 def networks(db):
-    """The networks to choose favourites from, those charged at most often first."""
+    """The networks to choose favourites from: those charged at, the most often first, then the Danish ones by
+    their size, then the others by name."""
     used = {}
     for r in db.execute(
             "SELECT COALESCE(op.name, NULLIF(cl.operator, ''), cs.location_name) AS who, COUNT(*) AS n FROM charge_sessions cs "
@@ -78,4 +81,5 @@ def networks(db):
         net = who if who in IDS else network_of(who)
         if net:
             used[net] = used.get(net, 0) + r["n"]
-    return sorted(({"id": n.id, "name": n.name, "used": used.get(n.id, 0)} for n in NETWORKS), key=lambda n: -n["used"])
+    return sorted(({"id": n.id, "name": n.name, "used": used.get(n.id, 0), "danish": n.id in DANISH} for n in NETWORKS),
+                  key=lambda n: (-n["used"], DANISH.index(n["id"]) if n["danish"] else len(DANISH), n["name"].casefold()))

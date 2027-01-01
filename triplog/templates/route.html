@@ -53,8 +53,9 @@
   details.more{border-top:1px solid var(--border-soft);padding:0.7rem 0 0.1rem;margin-bottom:0.7rem}
   details.more>summary small{display:block;margin:0.15rem 0 0 1rem;font-size:0.72rem}
   details.more[open]>summary{margin-bottom:0.7rem}
-  #favList{display:grid;grid-template-columns:1fr 1fr;gap:0 0.6rem;max-height:250px;overflow:auto;margin-top:0.4rem;padding:0.2rem 0.5rem;border:1px solid var(--border-soft);border-radius:6px}
+  #favList{display:grid;grid-template-columns:1fr 1fr;gap:0 0.6rem;max-height:300px;overflow:auto;margin-top:0.4rem;position:relative;padding:0.2rem 0.5rem;border:1px solid var(--border-soft);border-radius:6px}
   .field label.fav-row{display:flex;align-items:center;gap:0.4rem;min-height:36px;cursor:pointer;color:var(--text-1);font-size:0.82rem}
+  .fav-head{grid-column:1/-1;position:sticky;top:-0.2rem;z-index:1;background:var(--bg-card);margin:0 -0.5rem;padding:0.4rem 0.5rem 0.25rem;font-size:0.7rem;font-weight:600;color:var(--accent)}
   .fav-row input{position:absolute;opacity:0;width:1px;height:1px}
   .fav-row .star{font-size:1.1rem;color:var(--text-2);opacity:0.4}
   .fav-row input:checked+.star{color:#f5b301;opacity:1}
@@ -167,7 +168,7 @@
           <div class="opts" id="favs"></div>
           <div class="sub" id="favHint"></div>
           <div class="opts" id="stationOpts"></div>
-          <details id="favBox"><summary>{{ t.route_fav_choose }}</summary><div id="favList"></div></details>
+          <details id="favBox"><summary>{{ t.route_fav_choose }}<span id="favSum"></span></summary><div id="favList"></div></details>
         </div>
 
         <details class="more">
