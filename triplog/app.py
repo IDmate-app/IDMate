@@ -48,6 +48,8 @@ from flask_wtf.csrf import CSRFProtect, generate_csrf
 from werkzeug.security import generate_password_hash as _werkzeug_hash, check_password_hash as _werkzeug_check
 from argon2 import PasswordHasher as _Argon2Hasher
 from argon2.exceptions import VerificationError, VerifyMismatchError
+from jinja2.utils import htmlsafe_json_dumps
+from markupsafe import Markup, escape
 from werkzeug.utils import secure_filename
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -210,7 +212,6 @@ def _invoice_safe(value):
     Enter as <div>...</div>/<p>...</p> blocks and spaces as &nbsp; — existing
     values from the innerHTML-storage era otherwise showed up as a literal
     "<div>" in the field. Block starts become <br>, block ends are removed."""
-    from markupsafe import escape, Markup
     esc = str(escape(value or ""))
     for br in ("&lt;br&gt;", "&lt;br/&gt;", "&lt;br /&gt;"):
         esc = esc.replace(br, "<br>")
@@ -4308,7 +4309,7 @@ def mqtt_monitor():
 <h1>MQTT Monitor</h1>
 <div id="status" class="status offline">Connecting...</div>
 <div style="font-size:0.75rem;color:#484f58;margin:0.3rem 0">
-  Broker: {config.MQTT_BROKER}:{config.MQTT_PORT} | Topic: {config.MQTT_TOPIC} | TLS: {'✓' if config.MQTT_TLS else '✗'}
+  Broker: {escape(config.MQTT_BROKER)}:{config.MQTT_PORT} | Topic: {escape(config.MQTT_TOPIC)} | TLS: {'✓' if config.MQTT_TLS else '✗'}
 </div>
 <table><thead><tr><th>Time</th><th>Topic</th><th>Payload</th><th>QoS</th></tr></thead>
 <tbody id="msgs"></tbody></table>
@@ -4327,9 +4328,16 @@ async function refresh() {{
       el.textContent = '● Not connected';
     }}
     const tbody = document.getElementById('msgs');
-    tbody.innerHTML = data.messages.map(m =>
-      `<tr><td class="time">${{m.time}}</td><td class="topic">${{m.topic}}</td><td>${{m.payload}}</td><td>${{m.qos}}</td></tr>`
-    ).join('');
+    // Topic and payload come from the broker: text, never markup.
+    tbody.replaceChildren(...data.messages.map(m => {{
+      const tr = document.createElement('tr');
+      for (const [value, cls] of [[m.time, 'time'], [m.topic, 'topic'], [m.payload, ''], [m.qos, '']]) {{
+        const td = tr.insertCell();
+        td.className = cls;
+        td.textContent = value ?? '';
+      }}
+      return tr;
+    }}));
   }} catch(e) {{}}
 }}
 refresh();
@@ -4480,7 +4488,7 @@ def debug_page():
     fields = ["_time"] + sorted(all_keys - {"_time"})
 
     html = f"""<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Debug — {device}</title>
+<html><head><meta charset="utf-8"><title>Debug — {escape(device)}</title>
 <style>
   body {{ background:#0d1117; color:#c9d1d9; font-family:monospace; margin:1rem }}
   h1 {{ font-size:1.2rem; color:#58a6ff }}
@@ -4510,20 +4518,20 @@ def debug_page():
 <form method="get" style="flex-wrap:wrap">
   <label>Device:</label>
   <select name="device" id="devSel">
-    {''.join(f'<option value="{d}" {"selected" if d==device else ""}>{d}</option>' for d in devices)}
+    {''.join(f'<option value="{escape(d)}" {"selected" if d==device else ""}>{escape(d)}</option>' for d in devices)}
   </select>
   <label>Hours:</label>
   <input type="number" name="hours" value="{hours}" style="width:60px">
   <span style="color:#484f58">or</span>
   <label>From:</label>
-  <input type="datetime-local" name="from" value="{date_from}" style="width:180px">
+  <input type="datetime-local" name="from" value="{escape(date_from)}" style="width:180px">
   <label>To:</label>
-  <input type="datetime-local" name="to" value="{date_to}" style="width:180px">
+  <input type="datetime-local" name="to" value="{escape(date_to)}" style="width:180px">
   <button type="submit" class="btn">Load</button>
 </form>
 
 <div class="meta">
-  <b>Device:</b> {device} &nbsp;|&nbsp;
+  <b>Device:</b> {escape(device)} &nbsp;|&nbsp;
   <b>Range:</b> {since.astimezone(detector.LOCAL_TZ).strftime('%Y-%m-%d %H:%M')} → {until.astimezone(detector.LOCAL_TZ).strftime('%Y-%m-%d %H:%M') if until else 'now'} &nbsp;|&nbsp;
   <b>last_trip_end:</b> {last_end.astimezone(detector.LOCAL_TZ).strftime('%Y-%m-%d %H:%M')}<br>
   <b>Rows:</b> {len(rows)} &nbsp;|&nbsp;
@@ -4569,7 +4577,7 @@ def debug_page():
     html += "<div style='max-height:70vh;overflow:auto'><table id='dtable'><thead><tr>"
     html += '<th><input type="checkbox" class="selall"></th><th>trip</th>'
     for f in fields:
-        html += f"<th>{f}</th>"
+        html += f"<th>{escape(f)}</th>"
     n_cols = 2 + len(fields) + 3  # checkbox + trip + fields + gap + stop + gps
     html += "<th>gap</th><th>stop</th><th>gps Δm</th></tr>"
     html += '<tr class="filter-row">'
@@ -4642,7 +4650,7 @@ def debug_page():
                 val = f"{val:.5f}"
             elif isinstance(val, float):
                 val = f"{val:.2f}"
-            html += f"<td>{val if val is not None else ''}</td>"
+            html += f"<td>{escape(val) if val is not None else ''}</td>"
         html += f"<td{gap_class}>{gap}</td>"
         html += f"<td>{stop}</td>"
         html += f"<td{gps_delta_cls}>{gps_delta}</td></tr>"
@@ -4656,7 +4664,7 @@ def debug_page():
     # selection stayed at "0 selected". Script carries the nonce, events are
     # bound here.
     html += f"""<script nonce="{g.get('csp_nonce', '')}">
-const device = {json.dumps(device)};
+const device = {htmlsafe_json_dumps(device)};
 
 function visibleRows() {{
   return Array.from(document.querySelectorAll('#dtable tbody tr')).filter(r => r.style.display !== 'none');

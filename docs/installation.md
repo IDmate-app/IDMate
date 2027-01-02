@@ -83,7 +83,7 @@ openssl rand -base64 32     # INFLUX_TOKEN, CHARGE_WEBHOOK_TOKEN
 | `MQTT_TLS` / `MQTT_DOMAIN` | TLS to the broker / cert host name | 0 / localhost |
 | `CHARGE_WEBHOOK_TOKEN` | Token for the Home Assistant webhook | empty = no auth |
 | `ROUNDTRIP_URL` | Use a [Roundtrip](https://github.com/TheInGoF/roundtrip) world map instead of public tiles | empty |
-| `ENABLE_DEBUG` | Debug routes | 1 |
+| `ENABLE_DEBUG` | Debug routes (`/debug`, `/mqtt-monitor`): 1 only while you need them | 0 |
 
 ## Updates
 
