@@ -129,7 +129,10 @@ def _billing(db, year, month, plate, own_sessions, labels):
         if s["cost_pauschale"] is None:
             s["cost_pauschale"] = (s["total_kwh"] or 0) * rate
         elif floor and charge_parts.time_key(s["start_time"]) < floor and s["total_kwh"]:
-            rate = round(s["cost_pauschale"] / s["total_kwh"], 4)
+            # Amounts have four decimal places. Inverting that rounding
+            # invents a second rate for small deliveries at the same price.
+            if round(rate * s["total_kwh"], 4) != s["cost_pauschale"]:
+                rate = round(s["cost_pauschale"] / s["total_kwh"], 4)
         line_rates[s["id"]] = rate
     mixed_rates = len(set(line_rates.values())) > 1
     if mixed_rates and own_total_kwh:

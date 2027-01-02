@@ -1267,6 +1267,7 @@
   "admin_cgaps_before": "Before",
   "admin_cgaps_after": "After",
   "admin_cgaps_missing": "missing",
+  "admin_cgaps_billed_overlaps": "Possible duplicate charges in the billed period. The entries remain unchanged.",
   "admin_cgaps_overcount": "Possible over-count (kWh > meter span)",
   "admin_cgaps_unassigned": "{0} unassigned readings — “Rebuild” links them back.",
   "admin_cgaps_fill_title": "Backfill charge gap",

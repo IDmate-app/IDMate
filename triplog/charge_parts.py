@@ -2,13 +2,14 @@
 splitting a charge that holds several of them.
 
 A split is stored (table charge_splits, one row per part), so every rebuild keeps
-it. It works on billed charges too: kWh and cost only move between the parts.
+it. The original and all its parts must still be open for edits.
 The parts are numbered 98a, 98b, …; undo restores the charge as it was."""
 
 import json
 from datetime import datetime, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 
+import charge_guard
 import fahrzeugmodell as fm
 
 PAUSE_MIN = 20          # more than one 15-minute interval between two readings
@@ -179,7 +180,10 @@ def _distances(db, plate, lo, hi):
     rows = db.execute("SELECT id, start_time, odometer FROM charge_sessions WHERE vehicle_plate = ? "
                       "ORDER BY datetime(start_time), id", (plate,)).fetchall()
     lo, hi = lo.replace(" ", "T"), hi.replace(" ", "T")
+    boundary = charge_guard.floor(db)
     for a, b in zip(rows, rows[1:]):
+        if charge_guard.before(boundary, a["start_time"]):
+            continue
         if (b["start_time"] or "").replace(" ", "T") >= lo and (a["start_time"] or "").replace(" ", "T") <= hi \
                 and a["odometer"] is not None and b["odometer"] is not None:
             _write(db, a["id"], {"distance": distance(a["odometer"], b["odometer"])})
@@ -235,6 +239,8 @@ def split(db, sid, at, soc=None):
     sess = db.execute("SELECT * FROM charge_sessions WHERE id = ?", (sid,)).fetchone()
     if not sess or sess["is_external"]:
         raise SplitError("charges_split_none")
+    if charge_guard.locked(db, sess["start_time"]):
+        raise SplitError("charges_merge_billed")
     plate, base = sess["vehicle_plate"], str(sess["session_number"] or sess["id"])
     if is_part(db, sess):
         raise SplitError("charges_split_again")
@@ -307,6 +313,8 @@ def undo(db, sid):
     if len(ids) != len(rows):               # a part was deleted meanwhile
         raise SplitError("charges_split_changed")
     old = json.loads(rows[0]["original"])
+    if charge_guard.sessions_locked(db, ids) or charge_guard.locked(db, old["start_time"]):
+        raise SplitError("charges_merge_billed")
     old.pop("id")
     keep, others = ids[0], ids[1:]
     for o in others:
@@ -316,3 +324,17 @@ def undo(db, sid):
     db.execute("DELETE FROM charge_splits WHERE vehicle_plate = ? AND base = ?", (plate, own["base"]))
     _distances(db, plate, old["start_time"], old["start_time"])
     return keep
+
+
+def corrected_totals(db, session, kwh, start):
+    """Derived values for a manual energy correction. The actual supplier
+    amount still comes from the original meter intervals."""
+    values = {}
+    if session["cost_pauschale"] is not None:
+        flat = round(kwh * fm.flat_rate(db, start), 4)
+        values["cost_pauschale"] = flat
+        if session["cost_tibber"] is not None:
+            values["cost_diff"] = round(flat - session["cost_tibber"], 4)
+    if session["cost_tibber"] is not None:
+        values["avg_tibber_price"] = round(session["cost_tibber"] / kwh, 4) if kwh else None
+    return values

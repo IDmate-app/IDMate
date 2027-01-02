@@ -135,3 +135,15 @@ def restore(db, trash_id):
                 (v["id"], uid, v["id"]))
     db.execute("DELETE FROM vehicle_trash WHERE id = ?", (trash_id,))
     return None
+
+
+def reserved_plates(db):
+    """Readings outlive their vehicle. They must not block a pending undo."""
+    cut = (_now() - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d %H:%M:%S")
+    plates = set()
+    for row in db.execute("SELECT payload FROM vehicle_trash WHERE deleted_at >= ?", (cut,)):
+        try:
+            plates.add(json.loads(row["payload"])["vehicle"]["plate"].casefold())
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return plates

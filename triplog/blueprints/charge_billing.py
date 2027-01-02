@@ -6,6 +6,7 @@ import csv
 import io
 from datetime import datetime, timezone
 
+import charge_guard
 import charge_parts
 import fahrzeugmodell as fm
 import ladekosten
@@ -30,6 +31,10 @@ def set_billing_method():
     """{year, method}: 'flat' or 'actual', for the whole calendar year."""
     d = request.get_json(silent=True) or {}
     db = get_db()
+    year = str(d.get("year", ""))
+    if (len(year) == 4 and year.isdigit() and d.get("method") in ladekosten.METHODS
+            and d["method"] != ladekosten.method_for(db, year) and charge_guard.locked(db, year + "-01-01")):
+        return charge_guard.conflict(db)
     try:
         ladekosten.set_method(db, d.get("year"), d.get("method"))
         db.commit()
@@ -48,6 +53,8 @@ def save_electricity_bill():
     d = request.get_json(silent=True) or {}
     ym = str(d.get("ym") or "")
     db = get_db()
+    if len(ym) == 7 and charge_guard.locked(db, ym + "-01"):
+        return charge_guard.conflict(db)
     try:
         if not str(d.get("amount") or "").strip() and not str(d.get("kwh") or "").strip():
             ladekosten.delete_bill(db, ym)

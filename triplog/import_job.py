@@ -22,6 +22,8 @@ from datetime import date as date_cls, datetime, timedelta, timezone
 from typing import Optional
 
 import config
+import charge_guard
+import charge_estimates
 import detector
 from input_checks import flux_str
 import geocoder as geo
@@ -413,7 +415,7 @@ def get_charges_status() -> dict:
     return s
 
 
-def find_duplicate_charge(db, plate: str, start_time: str) -> Optional[int]:
+def find_duplicate_charge(db, plate: str, start_time: str, end_time: Optional[str] = None) -> Optional[int]:
     """Match a TM session against existing IDMate charge_sessions via plate +
     start_time. Returns the existing id when found.
 
@@ -424,16 +426,26 @@ def find_duplicate_charge(db, plate: str, start_time: str) -> Optional[int]:
     the second one must not be dropped as a duplicate of the first."""
     if not plate or not start_time:
         return None
-    row = db.execute(
-        """SELECT id FROM charge_sessions
+    # When both intervals are known, an overlap with the actual meter
+    # also counts (a long parked interval can put the starts far apart).
+    if end_time:
+        meter = db.execute(
+            """SELECT id FROM charge_sessions WHERE vehicle_plate=? AND is_external=0
+               AND datetime(start_time)<datetime(?) AND datetime(end_time)>datetime(?)
+               ORDER BY datetime(start_time),id LIMIT 1""", (plate, end_time, start_time)).fetchone()
+        if meter:
+            return meter["id"]
+    rows = db.execute(
+        """SELECT * FROM charge_sessions
            WHERE vehicle_plate = ?
              AND ABS(strftime('%s', start_time) - strftime('%s', ?)) <=
                  CASE WHEN COALESCE(session_number, '') LIKE 'TM-%' THEN 30 ELSE 900 END
-           ORDER BY ABS(strftime('%s', start_time) - strftime('%s', ?))
-           LIMIT 1""",
-        (plate, start_time, start_time),
-    ).fetchone()
-    return row["id"] if row else None
+           ORDER BY ABS(strftime('%s', start_time) - strftime('%s', ?))""",
+        (plate, start_time, start_time))
+    for row in rows:
+        if "is_external" not in row.keys() or not charge_estimates.estimated(row):
+            return row["id"]
+    return None
 
 
 def _insert_external_charge(db, plate: str, tm: dict) -> None:
@@ -580,7 +592,13 @@ def _run_charges():
                                   last_session=item.get("start_time"))
                     continue
                 try:
-                    dup_id = find_duplicate_charge(db, plate, item.get("start_time"))
+                    if charge_guard.locked(db, item.get("start_time")):
+                        cur = _read_state(_STATE_KEY_CHG)
+                        _update_state(_STATE_KEY_CHG, processed=idx, last_session=item.get("start_time"),
+                                      skipped_billed=int(cur.get("skipped_billed", 0)) + 1)
+                        log.warning("Skipped TeslaMate charge in the billed period")
+                        continue
+                    dup_id = find_duplicate_charge(db, plate, item.get("start_time"), item.get("end_time"))
                     if dup_id:
                         cur = _read_state(_STATE_KEY_CHG)
                         cur["processed"] = idx
@@ -589,6 +607,7 @@ def _run_charges():
                         _write_state(cur, _STATE_KEY_CHG)
                         continue
                     _insert_external_charge(db, plate, item)
+                    charge_estimates.reconcile(db, since=item.get("start_time"))
                     db.commit()
                 except Exception as e:
                     db.rollback()

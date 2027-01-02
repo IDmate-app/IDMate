@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import config
+import charge_guard
 
 LOCAL_TZ = config.LOCAL_TZ    # TIMEZONE / TZ, default Europe/Berlin
 
@@ -1246,9 +1247,11 @@ def cleanup_db(db):
     # are user-paid energy data; losing them is a billing problem. Once unlinked
     # they surface in the readings editor's "unassigned" view so they can
     # be reassigned (and the next rebuild picks them up).
+    boundary = charge_guard.floor(db)
     r4 = db.execute(
         "UPDATE charge_readings SET session_id = NULL WHERE session_id IS NOT NULL "
-        "AND session_id NOT IN (SELECT id FROM charge_sessions)"
+        "AND session_id NOT IN (SELECT id FROM charge_sessions) "
+        "AND (? IS NULL OR datetime(timestamp)>=datetime(?))", (boundary, boundary)
     )
     total = r1.rowcount + r2.rowcount + r3.rowcount + r4.rowcount + r5.rowcount
     if total > 0:
