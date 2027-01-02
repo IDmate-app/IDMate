@@ -47,9 +47,10 @@ def m001_trips_is_gpx(db, log):
 
 
 def m002_trips_odo(db, log):
-    cols = _cols(db, "trips")
-    if "odo_start" not in cols:
+    columns = _cols(db, "trips")
+    if "odo_start" not in columns:
         db.execute("ALTER TABLE trips ADD COLUMN odo_start REAL")
+    if "odo_end" not in columns:
         db.execute("ALTER TABLE trips ADD COLUMN odo_end REAL")
 
 
@@ -73,14 +74,16 @@ def m004_trips_is_manual(db, log):
 
 
 def m005_trips_geocode_anchors(db, log):
-    # Store the coordinates an address was geocoded for, so the background
-    # geocoder can re-fetch when start/end shifts (e.g. a trip prematurely
-    # closed before arrival and later extended).
-    if "start_geo_lat" not in _cols(db, "trips"):
+    columns = _cols(db, "trips")
+    if "start_geo_lat" not in columns:
         db.execute("ALTER TABLE trips ADD COLUMN start_geo_lat REAL")
+    if "start_geo_lon" not in columns:
         db.execute("ALTER TABLE trips ADD COLUMN start_geo_lon REAL")
+    if "end_geo_lat" not in columns:
         db.execute("ALTER TABLE trips ADD COLUMN end_geo_lat REAL")
+    if "end_geo_lon" not in columns:
         db.execute("ALTER TABLE trips ADD COLUMN end_geo_lon REAL")
+    if "start_geo_lat" not in columns:
         # Anchor existing addresses to their current coordinates (no API calls):
         # history stays as-is, but any future coordinate shift now triggers a
         # re-geocode — including trips that are still open right now.
@@ -122,9 +125,12 @@ def m008_users_active_vehicle(db, log):
 
 
 def m009_users_totp(db, log):
-    if "totp_secret" not in _cols(db, "users"):
+    columns = _cols(db, "users")
+    if "totp_secret" not in columns:
         db.execute("ALTER TABLE users ADD COLUMN totp_secret TEXT")
+    if "totp_enabled" not in columns:
         db.execute("ALTER TABLE users ADD COLUMN totp_enabled INTEGER DEFAULT 0")
+    if "setup_required" not in columns:
         db.execute("ALTER TABLE users ADD COLUMN setup_required INTEGER DEFAULT 0")
 
 
@@ -144,21 +150,28 @@ def m012_users_avatar(db, log):
 
 
 def m013_cs_session_number(db, log):
-    if "session_number" not in _cols(db, "charge_sessions"):
+    columns = _cols(db, "charge_sessions")
+    if "session_number" not in columns:
         db.execute("ALTER TABLE charge_sessions ADD COLUMN session_number TEXT")
+    if "is_external" not in columns:
         db.execute("ALTER TABLE charge_sessions ADD COLUMN is_external INTEGER DEFAULT 0")
 
 
 def m014_cs_note_cost(db, log):
-    if "note" not in _cols(db, "charge_sessions"):
+    columns = _cols(db, "charge_sessions")
+    if "note" not in columns:
         db.execute("ALTER TABLE charge_sessions ADD COLUMN note TEXT")
+    if "cost_total" not in columns:
         db.execute("ALTER TABLE charge_sessions ADD COLUMN cost_total REAL")
 
 
 def m015_cs_location(db, log):
-    if "lat" not in _cols(db, "charge_sessions"):
+    columns = _cols(db, "charge_sessions")
+    if "lat" not in columns:
         db.execute("ALTER TABLE charge_sessions ADD COLUMN lat REAL")
+    if "lon" not in columns:
         db.execute("ALTER TABLE charge_sessions ADD COLUMN lon REAL")
+    if "location_name" not in columns:
         db.execute("ALTER TABLE charge_sessions ADD COLUMN location_name TEXT")
 
 
@@ -172,7 +185,7 @@ def m017_route_rules_nullable(db, log):
     rr_info = db.execute("PRAGMA table_info(route_rules)").fetchall()
     rr_cols = {r[1]: r[3] for r in rr_info}  # name -> notnull
     if rr_cols.get("from_location_id") == 1:  # still NOT NULL
-        db.executescript("""
+        db.execute("""
             CREATE TABLE route_rules_new (
                 id               INTEGER PRIMARY KEY AUTOINCREMENT,
                 from_location_id INTEGER REFERENCES locations(id) ON DELETE CASCADE,
@@ -182,11 +195,10 @@ def m017_route_rules_nullable(db, log):
                 visit_reason     TEXT,
                 created_at       TEXT DEFAULT (datetime('now')),
                 UNIQUE(from_location_id, to_location_id)
-            );
-            INSERT INTO route_rules_new SELECT * FROM route_rules;
-            DROP TABLE route_rules;
-            ALTER TABLE route_rules_new RENAME TO route_rules;
-        """)
+            )""")
+        db.execute("INSERT INTO route_rules_new SELECT * FROM route_rules")
+        db.execute("DROP TABLE route_rules")
+        db.execute("ALTER TABLE route_rules_new RENAME TO route_rules")
         log.info("Migration: route_rules – from/to nullable")
 
 
@@ -239,10 +251,14 @@ def m025_cl_color(db, log):
 
 
 def m026_cl_shape(db, log):
-    cl_cols = _cols(db, "charge_locations")
-    if cl_cols and "shape" not in cl_cols:
+    columns = _cols(db, "charge_locations")
+    if not columns:
+        return
+    if "shape" not in columns:
         db.execute("ALTER TABLE charge_locations ADD COLUMN shape TEXT DEFAULT 'circle'")
+    if "lat2" not in columns:
         db.execute("ALTER TABLE charge_locations ADD COLUMN lat2 REAL")
+    if "lon2" not in columns:
         db.execute("ALTER TABLE charge_locations ADD COLUMN lon2 REAL")
 
 
@@ -257,8 +273,10 @@ def m028_cr_soc(db, log):
 
 
 def m029_cs_soc(db, log):
-    if "soc_start" not in _cols(db, "charge_sessions"):
+    columns = _cols(db, "charge_sessions")
+    if "soc_start" not in columns:
         db.execute("ALTER TABLE charge_sessions ADD COLUMN soc_start REAL")
+    if "soc_end" not in columns:
         db.execute("ALTER TABLE charge_sessions ADD COLUMN soc_end REAL")
 
 
@@ -376,10 +394,11 @@ def m033_soc_underflow_repair(db, log):
 
 
 def m034_trips_kw(db, log):
-    if "kw_start" not in _cols(db, "trips"):
+    columns = _cols(db, "trips")
+    if "kw_start" not in columns:
         db.execute("ALTER TABLE trips ADD COLUMN kw_start REAL")
+    if "kw_end" not in columns:
         db.execute("ALTER TABLE trips ADD COLUMN kw_end REAL")
-        log.info("Migration: trips.kw_start/kw_end added")
 
 
 def m035_locations_icon(db, log):
@@ -1266,6 +1285,21 @@ def m095_user_sessions(db, log):
     log.info("Migration: user_sessions added")
 
 
+def m096_interrupted_columns(db, log):
+    """Repair earlier multi-column migrations even if their version was already stamped."""
+    for repair in (m002_trips_odo, m005_trips_geocode_anchors, m009_users_totp,
+                   m013_cs_session_number, m014_cs_note_cost, m015_cs_location,
+                   m026_cl_shape, m029_cs_soc, m034_trips_kw):
+        repair(db, log)
+
+
+def m097_deleted_trip_windows(db, log):
+    """Keep the time spans a user excluded from automatic trip detection."""
+    db.execute("""CREATE TABLE IF NOT EXISTS deleted_trip_windows (
+        device TEXT NOT NULL, start_time TEXT NOT NULL, end_time TEXT NOT NULL,
+        PRIMARY KEY (device, start_time, end_time))""")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1362,6 +1396,8 @@ MIGRATIONS = [
     (93, "route_prefs",            m093_route_prefs),
     (94, "users_all_vehicles",     m094_users_all_vehicles),
     (95, "user_sessions",          m095_user_sessions),
+    (96, "interrupted_columns",    m096_interrupted_columns),
+    (97, "deleted_trip_windows",   m097_deleted_trip_windows),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]
@@ -1382,7 +1418,14 @@ def run_migrations(db, log):
     for version, name, fn in MIGRATIONS:
         if version <= current:
             continue
-        fn(db, log)
-        # PRAGMA does not accept bound params; version is a trusted int literal.
-        db.execute(f"PRAGMA user_version = {version}")
-        db.commit()
+        try:
+            if not db.in_transaction:
+                db.execute("BEGIN IMMEDIATE")
+            # A second process may have completed the step while we waited.
+            if db.execute("PRAGMA user_version").fetchone()[0] < version:
+                fn(db, log)
+                db.execute(f"PRAGMA user_version = {version}")
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise

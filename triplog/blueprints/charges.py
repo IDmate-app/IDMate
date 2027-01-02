@@ -1645,17 +1645,23 @@ def charge_import():
             skipped += 1
             continue
 
-        # Duplicate check: same timestamp + vehicle
-        existing = db.execute(
-            "SELECT id FROM charge_readings WHERE timestamp = ? AND vehicle_plate = ?",
-            (timestamp, vehicle)
-        ).fetchone()
-        if existing:
+        meter_start = _parse_german_num(row.get("Zaehlerstand_Anfang", ""))
+        meter_end = _parse_german_num(row.get("Zaehlerstand_Ende", ""))
+        # Repeated local times on the autumn clock change can represent
+        # distinct intervals. A meter interval is shared across vehicles.
+        duplicate = db.execute(
+            """SELECT 1 FROM charge_readings WHERE timestamp = ? AND vehicle_plate = ?
+               AND (meter_start IS NULL OR meter_end IS NULL OR ? IS NULL OR ? IS NULL
+                    OR (meter_start = ? AND meter_end = ?))""",
+            (timestamp, vehicle, meter_start, meter_end, meter_start, meter_end)).fetchone()
+        if not duplicate and meter_start is not None and meter_end is not None and meter_end > meter_start:
+            duplicate = db.execute(
+                """SELECT 1 FROM charge_readings WHERE meter_end > ? + 0.000001
+                   AND meter_start < ? - 0.000001 LIMIT 1""", (meter_start, meter_end)).fetchone()
+        if duplicate:
             skipped += 1
             continue
 
-        meter_start = _parse_german_num(row.get("Zaehlerstand_Anfang", ""))
-        meter_end = _parse_german_num(row.get("Zaehlerstand_Ende", ""))
         tibber_price = _parse_german_num(row.get("Tibber_Preis_kWh", ""))
         tibber_grund = _parse_german_num(row.get("Tibber_Grundgebuehr_15m", ""))
         odometer = _parse_german_num(row.get("Odometer", ""))

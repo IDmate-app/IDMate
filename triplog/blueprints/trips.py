@@ -515,6 +515,11 @@ def merge_trips():
             merged,
         )
         new_id = cur.lastrowid
+        # The two inner edges disappear. Preserve the user's outer edits.
+        edges = {edge for row, edge in ((a, "start"), (b, "end"))
+                 if row.get("is_manual") or edge in (row.get("manual_fields") or "").split(",")}
+        if edges:
+            db.execute("UPDATE trips SET manual_fields = ? WHERE id = ?", (",".join(sorted(edges)), new_id))
 
         # GPX times may use different offsets. Order by instants when
         # possible, otherwise concatenate the two original track sequences.
@@ -561,12 +566,9 @@ def merge_trips():
 @trips_bp.route("/api/trips/<int:trip_id>", methods=["DELETE"])
 @admin_required
 def delete_trip(trip_id):
-    db = get_db()
-    db.execute("DELETE FROM gpx_waypoints WHERE trip_id = ?", (trip_id,))
-    db.execute("DELETE FROM journey_trips WHERE trip_id = ?", (trip_id,))
-    db.execute("DELETE FROM trips WHERE id = ? AND device = ?", (trip_id, active_device()))
-    db.commit()
-    db.close()
+    if not _delete_trips(active_device(), trip_id, trip_id):
+        tr = _translations.get(get_language(), _translations["DE"])
+        return jsonify({"error": tr["err_trip_not_found"]}), 404
     return jsonify({"ok": True})
 
 
@@ -580,19 +582,25 @@ def delete_trip_range():
     if id_from is None or id_to is None:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["trip_from_to_required"]}), 400
-    db = get_db()
-    db.execute("DELETE FROM gpx_waypoints WHERE trip_id IN (SELECT id FROM trips WHERE id >= ? AND id <= ? AND device = ?)",
-               (id_from, id_to, active_device()))
-    db.execute("DELETE FROM journey_trips WHERE trip_id IN (SELECT id FROM trips WHERE id >= ? AND id <= ? AND device = ?)",
-               (id_from, id_to, active_device()))
-    cur = db.execute(
-        "DELETE FROM trips WHERE id >= ? AND id <= ? AND device = ?",
-        (id_from, id_to, active_device()),
-    )
-    deleted = cur.rowcount
-    db.commit()
-    db.close()
+    deleted = _delete_trips(active_device(), id_from, id_to)
     return jsonify({"ok": True, "deleted": deleted})
+
+
+def _delete_trips(device, first, last):
+    """Apply the same vehicle filter to the trips, tracks and journey links."""
+    db = get_db()
+    try:
+        with db:
+            args = (device, first, last)
+            where = "device = ? AND id BETWEEN ? AND ?"
+            db.execute(f"""INSERT OR IGNORE INTO deleted_trip_windows
+                           SELECT device, start_time, end_time FROM trips WHERE {where}
+                           AND COALESCE(is_manual, 0) = 0 AND COALESCE(is_gpx, 0) = 0""", args)
+            for table in ("gpx_waypoints", "journey_trips", "journey_trip_excluded"):
+                db.execute(f"DELETE FROM {table} WHERE trip_id IN (SELECT id FROM trips WHERE {where})", args)
+            return db.execute(f"DELETE FROM trips WHERE {where}", args).rowcount
+    finally:
+        db.close()
 
 
 @trips_bp.route("/api/import", methods=["POST"])
@@ -644,8 +652,9 @@ def import_csv_upload():
         for row, start_time, end_time in parsed:
             # Duplicate check
             existing = db.execute(
-                "SELECT id FROM trips WHERE device = ? AND start_time = ?",
-                (device, start_time),
+                """SELECT id FROM trips WHERE device = ? AND (start_time = ? OR
+                   (datetime(start_time) < datetime(?) AND datetime(end_time) > datetime(?)))""",
+                (device, start_time, end_time, start_time),
             ).fetchone()
             if existing:
                 skipped += 1
@@ -1351,6 +1360,10 @@ def split_trip(trip_id):
         with db:
             id_a = db.execute(insert_sql, tripA).lastrowid
             id_b = db.execute(insert_sql, tripB).lastrowid
+            original = set(filter(None, (t.get("manual_fields") or "").split(",")))
+            for half, edge in ((id_a, "end"), (id_b, "start")):
+                db.execute("UPDATE trips SET manual_fields = ? WHERE id = ?",
+                           (",".join(sorted(original | {edge})), half))
             # Distribute GPX waypoints across A/B by timestamp (normal trips have
             # none — their track comes live from InfluxDB by time range).
             if t.get("is_gpx"):

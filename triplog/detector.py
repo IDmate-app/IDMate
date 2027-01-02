@@ -942,16 +942,25 @@ def save_trips(db, trips, *, insert_only=False, commit=True):
     locations = db.execute("SELECT * FROM locations").fetchall()
     new = 0
     for t in trips:
+        # Only an explicit administrator rescan may restore a deleted trip.
+        if not insert_only and db.execute(
+            "SELECT 1 FROM deleted_trip_windows WHERE device = ? AND start_time < ? AND end_time > ?",
+            (t["device"], t["end_time"], t["start_time"]),
+        ).fetchone():
+            continue
         # Duplicate check: overlap with existing trip in same time window
         # (exact start_time match is not enough — timestamps may slightly differ)
-        existing = db.execute(
+        overlaps = db.execute(
             """SELECT id, start_time, end_time, odo_start, odo_end, soc_start, soc_end,
                       distance_km, is_manual, manual_fields
                FROM trips WHERE device = ?
                AND datetime(start_time) < datetime(?)
-               AND datetime(end_time)   > datetime(?)""",
+               AND datetime(end_time)   > datetime(?) LIMIT 2""",
             (t["device"], t["end_time"], t["start_time"]),
-        ).fetchone()
+        ).fetchall()
+        if len(overlaps) > 1:
+            continue  # never extend a trip through another one
+        existing = overlaps[0] if overlaps else None
         if existing and insert_only:
             continue
         if existing:
@@ -1045,6 +1054,11 @@ def save_trips(db, trips, *, insert_only=False, commit=True):
                ORDER BY end_time DESC LIMIT 1""",
             (t["device"], t["start_time"], cutoff, t["start_time"], config.MERGE_GAP_MIN),
         ).fetchone()
+        if split and db.execute(
+                """SELECT 1 FROM trips WHERE device = ? AND end_time > ? AND start_time < ?
+                   UNION ALL SELECT 1 FROM deleted_trip_windows WHERE device = ? AND end_time > ? AND start_time < ?""",
+                (t["device"], split["end_time"], t["start_time"]) * 2).fetchone():
+            split = None
         # A dead zone (tunnel) never raises the SoC: with a rise of
         # SOC_JUMP_MIN in between the car was charged — two trips, so the
         # charge between them can be found (detect_external_from_trips).

@@ -146,3 +146,40 @@ def test_route_rules_rebuild_makes_from_nullable(tmp_path):
         assert notnull.get("to_location_id") == 0
     finally:
         db.close()
+
+
+def test_interrupted_ddl_is_rolled_back_and_existing_missing_columns_are_repaired(tmp_path):
+    db = _build(str(tmp_path / "restart.db"))
+    db.execute("ALTER TABLE trips DROP COLUMN kw_start")
+    db.execute("ALTER TABLE trips DROP COLUMN kw_end")
+    db.execute("PRAGMA user_version=33")
+    db.commit()
+
+    def authorize(action, table, column, database, trigger):
+        if action == sqlite3.SQLITE_ALTER_TABLE:
+            authorize.count += 1
+            if authorize.count == 2:
+                return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    authorize.count = 0
+    db.set_authorizer(authorize)
+    try:
+        run_migrations(db, _log)
+    except sqlite3.DatabaseError:
+        assert authorize.count == 2
+    else:
+        raise AssertionError("second ALTER should have been denied")
+    db.set_authorizer(None)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 33
+    assert not _has_col(db, "trips", "kw_start")
+    db.close()
+    db = sqlite3.connect(tmp_path / "restart.db")
+    run_migrations(db, _log)
+    assert _has_col(db, "trips", "kw_end") and _has_col(db, "trips", "kw_start")
+    db.execute("ALTER TABLE trips DROP COLUMN kw_end")
+    db.execute("PRAGMA user_version=95")
+    db.commit()
+    run_migrations(db, _log)
+    assert _has_col(db, "trips", "kw_end")
+    db.close()
