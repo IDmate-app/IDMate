@@ -392,7 +392,7 @@ def api_reverse_geocode():
     try:
         name, cc = geo.reverse_geocode(lat, lon)
     except Exception as e:
-        log.warning("reverse-geocode failed for %s,%s: %s", lat, lon, e)
+        log.warning("reverse-geocode failed: %s", e)
         return jsonify({"name": "", "country_code": ""})
     return jsonify({"name": name or "", "country_code": (cc or "").upper()[:2]})
 

@@ -14,6 +14,7 @@ from flask_login import current_user
 import config
 import detector
 import diagnose
+import diagnose_anon
 import fahrzeugmodell as fm
 import migrations
 import trip_check
@@ -411,8 +412,10 @@ def _build_export(p, user_id, active_plate, zo):
     db = get_db()
     try:
         vehicles = _vehicles(db)
+        if anon:
+            zo.filter = diagnose_anon.Anonymizer(db)
         for tbl in diagnose.table_names(db):
-            res = zo.safe(f"data/{tbl}.csv", lambda tbl=tbl: diagnose.table_csv(db, tbl, since, until, anon, full))
+            res = zo.safe(f"data/{tbl}.csv", lambda tbl=tbl: diagnose.table_csv(db, tbl, since, until, full))
             if res:
                 zo.text(f"data/{tbl}.csv", res[0], res[1])
         zo.json("settings.json", diagnose.redact_settings(

@@ -996,7 +996,7 @@
   "dg_opt_window": "Resolution",
   "dg_opt_raw": "raw (max. 3 days)",
   "dg_opt_calc": "Calculations and analysis data",
-  "dg_opt_anon": "Coarsen positions (~1 km) and remove addresses",
+  "dg_opt_anon": "Without places: positions to about 1 km, addresses, place names, destinations and notes replaced",
   "dg_opt_longterm": "Long-term telemetry: whole history, hourly (no positions)",
   "dg_opt_readings_all": "All wallbox readings (not only the range)",
   "dg_download": "Download ZIP",

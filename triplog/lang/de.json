@@ -996,7 +996,7 @@
   "dg_opt_window": "Auflösung",
   "dg_opt_raw": "roh (max. 3 Tage)",
   "dg_opt_calc": "Berechnungen und Analyse-Daten",
-  "dg_opt_anon": "Positionen vergröbern (~1 km) und Adressen entfernen",
+  "dg_opt_anon": "Ohne Orte: Positionen auf etwa 1 km vergröbern, Adressen, Ortsnamen, Ziele und Notizen ersetzen",
   "dg_opt_longterm": "Langzeit-Telemetrie: ganze Historie, stündlich (ohne Positionen)",
   "dg_opt_readings_all": "Alle Wallbox-Ablesungen (nicht nur Zeitraum)",
   "dg_download": "ZIP herunterladen",

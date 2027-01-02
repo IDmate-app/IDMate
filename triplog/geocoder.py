@@ -204,7 +204,7 @@ def geocode_trips(db):
                     "UPDATE trips SET start_address = ?, start_geo_lat = ?, start_geo_lon = ? WHERE id = ?",
                     (loc["name"], slat, slon, trip_id))
                 db.commit()
-                log.info("Trip %d Start (Geofence): %s", trip_id, loc["name"])
+                log.info("Trip %d start: geofence", trip_id)
                 count += 1
             else:
                 try:
@@ -214,7 +214,7 @@ def geocode_trips(db):
                         "start_geo_lat = ?, start_geo_lon = ? WHERE id = ?",
                         (addr, cc or None, slat, slon, trip_id))
                     db.commit()
-                    log.info("Trip %d Start: %s", trip_id, addr)
+                    log.info("Trip %d start: address found", trip_id)
                     count += 1
                 except RateLimitError:
                     db.commit()
@@ -229,7 +229,7 @@ def geocode_trips(db):
                     "UPDATE trips SET end_address = ?, end_geo_lat = ?, end_geo_lon = ? WHERE id = ?",
                     (loc["name"], elat, elon, trip_id))
                 db.commit()
-                log.info("Trip %d destination (geofence): %s", trip_id, loc["name"])
+                log.info("Trip %d destination: geofence", trip_id)
                 count += 1
             else:
                 try:
@@ -243,7 +243,7 @@ def geocode_trips(db):
                             "UPDATE trips SET country_code = ? WHERE id = ? AND country_code IS NULL",
                             (cc, trip_id))
                     db.commit()
-                    log.info("Trip %d destination: %s", trip_id, addr)
+                    log.info("Trip %d destination: address found", trip_id)
                     count += 1
                 except RateLimitError:
                     db.commit()
@@ -270,14 +270,14 @@ def geocode_charges(db):
         loc = _address_location(db, lat, lon)
         if loc:
             db.execute("UPDATE charges SET address = ? WHERE id = ?", (loc["name"], charge_id))
-            log.info("Charge %d (Geofence): %s", charge_id, loc["name"])
+            log.info("Charge %d: geofence", charge_id)
             count += 1
         else:
             try:
                 addr, _cc = _safe_geocode(lat, lon)
                 db.execute("UPDATE charges SET address = ? WHERE id = ?", (addr, charge_id))
                 db.commit()
-                log.info("Charge %d: %s", charge_id, addr)
+                log.info("Charge %d: address found", charge_id)
                 count += 1
             except RateLimitError:
                 log.warning("Rate limit reached — geocoding will resume later")

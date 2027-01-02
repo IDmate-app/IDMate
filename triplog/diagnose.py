@@ -64,7 +64,7 @@ def log_lines(min_level="INFO", limit=500):
 EXCLUDED_TABLES = {
     "users", "user_sessions", "passkeys", "journey_shares", "journey_share_devices", "user_notes",
     "user_vehicle_access", "purpose_visibility", "preset_value_visibility",
-    "route_rule_visibility", "sqlite_sequence",
+    "route_rule_visibility", "sqlite_sequence", "read_api_keys",
     "settings",  # exported redacted as settings.json
 }
 # Tables cut to the export range: table → SQL condition on ? (from) / ? (to)
@@ -74,9 +74,6 @@ RANGE_FILTER = {
     "gpx_waypoints": "trip_id IN (SELECT id FROM trips WHERE start_time >= ? AND start_time < ?)",
 }
 SECRET_WORDS = ("token", "password", "passwd", "secret", "api_key", "apikey", "aes", "credential")
-COORD_COLS = {"lat", "lon", "lat2", "lon2", "start_lat", "start_lon", "end_lat", "end_lon",
-              "start_geo_lat", "start_geo_lon", "end_geo_lat", "end_geo_lon"}
-ADDRESS_COLS = {"start_address", "end_address", "address", "polygon_coords"}
 
 
 def _is_secret(name):
@@ -122,7 +119,7 @@ def table_names(db):
         if r[0] not in EXCLUDED_TABLES]
 
 
-def table_csv(db, table, since, until, anon=False, full=()):
+def table_csv(db, table, since, until, full=()):
     """One table as CSV text (range-filtered where RANGE_FILTER says so,
     unless the table is in full)."""
     sql, params = f'SELECT * FROM "{table}"', ()
@@ -144,10 +141,8 @@ def table_csv(db, table, since, until, anon=False, full=()):
                 v = _vin(v)
             elif table == "settings" and c == "value" and _is_secret(row[0] or ""):
                 v = "[redacted]" if v else ""
-            elif anon and c in COORD_COLS and isinstance(v, (int, float)):
-                v = round(v, 2)
-            elif anon and c in ADDRESS_COLS and v:
-                v = "[anon]"
+            elif table == "vehicle_trash" and c == "payload":
+                v = f"[{len(v or '')} characters]"     # a whole vehicle with its VIN and keys
             vals.append(v)
         w.writerow(vals)
         n += 1
@@ -474,7 +469,10 @@ def telemetry_hourly_csv(client, bucket, org, device):
 
 class ZipOut:
     """ZIP in memory, or straight into a file (path) for large exports.
-    progress(name) is told each part as it starts."""
+    progress(name) is told each part as it starts. filter: a
+    diagnose_anon.Anonymizer every file passes through."""
+    filter = None
+
     def __init__(self, path=None, progress=None):
         self.path = path
         self.buf = None if path else io.BytesIO()
@@ -484,11 +482,20 @@ class ZipOut:
         self.progress = progress or (lambda name: None)
 
     def text(self, name, content, rows=None):
+        # fine telemetry is rounded by telemetry_csv, the hourly one has no positions
+        if self.filter and not name.startswith("telemetry"):
+            if name.endswith(".csv"):
+                content = self.filter.table(name, content)
+            elif name.endswith(".jsonl"):
+                content = self.filter.log(content)
         self.zf.writestr(name, content)
         self.files.append({"file": name, "rows": rows, "bytes": len(content.encode("utf-8"))})
 
     def json(self, name, obj):
-        self.text(name, json.dumps(obj, ensure_ascii=False, indent=1, default=str))
+        if self.filter:
+            obj = self.filter.value(json.loads(json.dumps(obj, default=str)))
+        content = json.dumps(obj, ensure_ascii=False, indent=1, default=str)
+        self.text(name, self.filter.inside(content) if self.filter else content)
 
     def safe(self, name, fn):
         """Run fn() → content; an error lands in errors.json, not in a 500."""
@@ -546,5 +553,10 @@ telemetry_hourly/<device>.csv   whole history, hourly means of SoC, odometer,
 logs/recent.jsonl          last log records of the running process
 
 Not included: users, passkeys, guest links and devices, personal notes,
-encrypted settings, secrets.
+keys of the read API, encrypted settings, secrets.
+
+With "without places" positions are rounded to two decimals (about 1 km);
+addresses, place names, destinations, reasons and notes read "[place 12]",
+the same text always with the same number. Plates, vehicle names, purposes
+and charging providers stay.
 """
