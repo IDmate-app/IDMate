@@ -17,7 +17,8 @@ import config
 import fahrzeugmodell as fm
 import gpxexport
 import detector
-from input_checks import day, flux_str
+from input_checks import (BadValue, checked_timestamp, csv_text, day, flux_str, id_list, integer,
+                          latitude, longitude, optional_number, picked_day)
 import vehicle_pick
 import geocoder as geo
 from flask import (Blueprint, Response, jsonify, redirect, render_template,
@@ -47,8 +48,8 @@ def trips_list():
     # Shared global range: explicit URL params override and re-stamp the session;
     # otherwise default to the last 30 days, auto-reverting after 60 min (perf).
     if request.args.get("from") or request.args.get("to"):
-        date_from = day(request.args.get("from"))
-        date_to = day(request.args.get("to"))
+        date_from = picked_day(request.args.get("from"))
+        date_to = picked_day(request.args.get("to"))
         session["date_from"] = date_from
         session["date_to"] = date_to
         session["date_set_at"] = datetime.now().isoformat()
@@ -158,7 +159,7 @@ def trips_visits():
     db = get_db()
     device = active_device()
     if request.args.get("from") or request.args.get("to"):
-        date_from, date_to = day(request.args.get("from")), day(request.args.get("to"))
+        date_from, date_to = picked_day(request.args.get("from")), picked_day(request.args.get("to"))
         session["date_from"], session["date_to"] = date_from, date_to
         session["date_set_at"] = datetime.now().isoformat()
     else:
@@ -359,7 +360,7 @@ def update_trip(trip_id):
 @trips_bp.route("/api/trips/batch", methods=["POST"])
 def batch_update():
     data = request.get_json()
-    ids = data.get("ids", [])
+    ids = id_list(data.get("ids", []))
     _t = _translations.get(get_language(), _translations["DE"])
     if not ids:
         return jsonify({"error": _t["analysis_no_trips_short"]}), 400
@@ -421,7 +422,7 @@ def retag_trip(trip_id):
 @login_required
 def merge_trips():
     data = request.get_json()
-    ids = data.get("ids", [])
+    ids = id_list(data.get("ids", []))
     _t = _translations.get(get_language(), _translations["DE"])
     if len(ids) != 2:
         return jsonify({"error": _t["trip_merge_need_two"]}), 400
@@ -582,7 +583,7 @@ def delete_trip_range():
     if id_from is None or id_to is None:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["trip_from_to_required"]}), 400
-    deleted = _delete_trips(active_device(), id_from, id_to)
+    deleted = _delete_trips(active_device(), integer(id_from), integer(id_to))
     return jsonify({"ok": True, "deleted": deleted})
 
 
@@ -619,7 +620,7 @@ def import_csv_upload():
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_no_file"]}), 400
 
-    text = f.read().decode("utf-8-sig")
+    text = csv_text(f.read())
     reader = csv.DictReader(io.StringIO(text))
     # The export carries just the start date. Validate the entire file
     # before writing, so the user can correct an ambiguous row and retry.
@@ -661,10 +662,10 @@ def import_csv_upload():
                 continue
 
             # Coordinates
-            start_lat = _parse_coord(row.get("Start LAT", ""))
-            start_lon = _parse_coord(row.get("Start LON", ""))
-            end_lat = _parse_coord(row.get("Ende LAT", ""))
-            end_lon = _parse_coord(row.get("Ende LON", ""))
+            start_lat = _parse_coord(row.get("Start LAT", ""), latitude)
+            start_lon = _parse_coord(row.get("Start LON", ""), longitude)
+            end_lat = _parse_coord(row.get("Ende LAT", ""), latitude)
+            end_lon = _parse_coord(row.get("Ende LON", ""), longitude)
 
             # Distance from odometer
             odo_start = _parse_num(row.get("Start ODO", ""))
@@ -754,6 +755,11 @@ def gpx_import():
             r = el.findall(tag)
         return r
 
+    def _value(element):
+        if element is None:
+            return None
+        return (element.text or "").strip() or None
+
     db = get_db()
     veh = db.execute("SELECT device, name FROM vehicles WHERE plate = ?",
                      (vehicle_plate,)).fetchone()
@@ -779,8 +785,8 @@ def gpx_import():
             waypoints = []
             for seg in _findall(trk, "trkseg"):
                 for pt in _findall(seg, "trkpt"):
-                    lat = float(pt.get("lat"))
-                    lon = float(pt.get("lon"))
+                    lat = latitude(pt.get("lat"))
+                    lon = longitude(pt.get("lon"))
                     ts_el = _find(pt, "time")
                     ele_el = _find(pt, "ele")
                     spd_el = _find(pt, "speed")
@@ -789,11 +795,12 @@ def gpx_import():
                         ext = _find(pt, "extensions")
                         if ext is not None:
                             spd_el = ext.find(".//{*}speed")
+                    ts = _value(ts_el)
                     wp = {
                         "lat": lat, "lon": lon,
-                        "ts": ts_el.text.strip() if ts_el is not None else None,
-                        "ele": float(ele_el.text) if ele_el is not None else None,
-                        "speed": float(spd_el.text) if spd_el is not None else None,
+                        "ts": checked_timestamp(ts) if ts else None,
+                        "ele": optional_number(_value(ele_el)),
+                        "speed": optional_number(_value(spd_el)),
                     }
                     waypoints.append(wp)
 
@@ -817,8 +824,8 @@ def gpx_import():
                     if dt.tzinfo is None:
                         return dt.strftime("%Y-%m-%dT%H:%M:%S")
                     return dt.astimezone(_LOCAL_TZ).strftime("%Y-%m-%dT%H:%M:%S")
-                except (ValueError, TypeError):
-                    return ts.replace("Z", "")
+                except (ValueError, TypeError, OverflowError):
+                    raise BadValue("time") from None
             start_time = _gpx_to_local(start_time)
             end_time = _gpx_to_local(end_time)
 
@@ -841,7 +848,7 @@ def gpx_import():
 
             # Track name
             name_el = _find(trk, "name")
-            note = name_el.text.strip() if name_el is not None else None
+            note = _value(name_el)
 
             cur = db.execute(
                 """INSERT INTO trips

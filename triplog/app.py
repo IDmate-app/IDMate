@@ -34,7 +34,7 @@ try:
 except ImportError:
     _TOTP_AVAILABLE = False
 
-from flask import Flask, render_template, request, jsonify, Response, redirect, url_for, session, send_from_directory, abort, g
+from flask import Flask, Request, render_template, request, jsonify, Response, redirect, url_for, session, send_from_directory, abort, g
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from flask_wtf.csrf import CSRFProtect, generate_csrf
 from werkzeug.security import generate_password_hash as _werkzeug_hash, check_password_hash as _werkzeug_check
@@ -60,7 +60,8 @@ import charge_guard
 import vehicle_plate
 import vehicle_trash
 from access import NO_DEVICE, allowed_vehicle_ids
-from input_checks import BadValue, day, device_tag, flux_str, hex_color, latitude, longitude, radius
+from input_checks import (BadValue, CsvEncodingError, day, device_tag, flux_str, hex_color, integer,
+                          latitude, longitude, optional_id, optional_number, picked_day, radius)
 from live_filter import LiveFilter
 from plmn import PLMN_INFO, plmn_info, plmn_color
 from settings_crypto import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, NoEncryption, _decrypt_setting,
@@ -119,7 +120,21 @@ def _consume_recovery_code(db, user_id, code):
     return False
 
 
+class ObjectRequest(Request):
+    """JSON endpoints consume objects. Check at read time, after each endpoint's authorization."""
+
+    def get_json(self, force=False, silent=False, cache=True):
+        data = super().get_json(force=force, silent=silent, cache=cache)
+        # Some POST actions have optional parameters and allow no body.
+        if data is None and silent and not self.get_data(cache=cache):
+            return None
+        if not isinstance(data, dict):
+            raise BadValue("JSON object")
+        return data
+
+
 app = Flask(__name__)
+app.request_class = ObjectRequest
 
 # ProxyFix: honours X-Forwarded-For/-Proto/-Host from the reverse proxy
 # (Nginx/Caddy/Traefik in front of the container). Without this wrapper Flask
@@ -641,7 +656,8 @@ def debug_required(f):
 @app.errorhandler(BadValue)
 def bad_value(e):
     _t = _translations.get(get_language(), _translations["DE"])
-    return jsonify({"error": _t["err_invalid_value"]}), 400
+    key = "err_csv_encoding" if isinstance(e, CsvEncodingError) else "err_invalid_value"
+    return jsonify({"error": _t[key]}), 400
 
 
 @app.errorhandler(NoEncryption)
@@ -798,7 +814,10 @@ def effective_date_range(default_days=DATE_RANGE_DEFAULT_DAYS):
         except (TypeError, ValueError):
             fresh = False
     if fresh:
-        return day(session.get("date_from")), day(session.get("date_to"))
+        try:
+            return picked_day(session.get("date_from")), picked_day(session.get("date_to"))
+        except BadValue:
+            pass  # Discard an unusable range left by an older version.
     # Nothing set, or the picked range expired → fall back to the default and
     # clear the stale selection so the picker label snaps back to "Letzte 30 Tage".
     if set_at is not None:
@@ -814,9 +833,7 @@ def set_daterange():
     """Store date range in session (global for all pages). Stamped with the
     selection time so effective_date_range() can expire it after 60 min."""
     data = request.get_json()
-    picked = {k: day(data.get(k)) for k in ("from", "to")}
-    if any(data.get(k) and not picked[k] for k in picked):
-        raise BadValue("date")
+    picked = {k: picked_day(data.get(k)) for k in ("from", "to")}
     session["date_from"], session["date_to"] = picked["from"], picked["to"]
     session["date_set_at"] = datetime.now().isoformat()
     return jsonify({"ok": True})
@@ -1111,10 +1128,10 @@ def inject_device_info():
 def set_default_vehicle():
     """Set default vehicle for the user."""
     data = request.get_json()
-    vehicle_id = data.get("vehicle_id")
+    vehicle_id = optional_id(data.get("vehicle_id"))
     db = get_db()
     db.execute("UPDATE users SET default_vehicle_id = ? WHERE id = ?",
-               (int(vehicle_id) if vehicle_id else None, current_user.id))
+               (vehicle_id, current_user.id))
     db.commit()
     db.close()
     return jsonify({"ok": True})
@@ -1206,16 +1223,16 @@ def delete_note(nid):
 def set_active_vehicle():
     """Save active vehicle persistently in DB (survives browser reload)."""
     data = request.get_json()
-    vehicle_id = data.get("vehicle_id")
+    vehicle_id = optional_id(data.get("vehicle_id"))
     db = get_db()
     # Don't set a disallowed vehicle as active (per-user visibility).
     allowed = allowed_vehicle_ids(db, current_user)
-    if vehicle_id and allowed is not None and int(vehicle_id) not in allowed:
+    if vehicle_id and allowed is not None and vehicle_id not in allowed:
         db.close()
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_no_vehicle_access"]}), 403
     db.execute("UPDATE users SET active_vehicle_id = ? WHERE id = ?",
-               (int(vehicle_id) if vehicle_id else None, current_user.id))
+               (vehicle_id, current_user.id))
     db.commit()
     db.close()
     return jsonify({"ok": True})
@@ -3832,9 +3849,10 @@ def dismiss_location_suggestion():
     if lat is None or lon is None:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_lat_lon_required"]}), 400
+    lat, lon = latitude(lat), longitude(lon)
     db = get_db()
     dismissed = _load_dismissed_suggestions(db)
-    dismissed.append([float(lat), float(lon)])
+    dismissed.append([lat, lon])
     _save_dismissed_suggestions(db, dismissed)
     db.close()
     return jsonify({"ok": True})
@@ -3848,10 +3866,11 @@ def restore_location_suggestion():
     if lat is None or lon is None:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_lat_lon_required"]}), 400
+    lat, lon = latitude(lat), longitude(lon)
     db = get_db()
     dismissed = _load_dismissed_suggestions(db)
     kept = [d for d in dismissed
-            if detector.haversine_m(float(lat), float(lon), d[0], d[1]) > _SUGGEST_CLUSTER_M]
+            if detector.haversine_m(lat, lon, d[0], d[1]) > _SUGGEST_CLUSTER_M]
     _save_dismissed_suggestions(db, kept)
     db.close()
     return jsonify({"ok": True})
@@ -3878,8 +3897,8 @@ def list_route_rules():
 @admin_required
 def create_route_rule():
     data = request.get_json()
-    from_id = data.get("from_location_id") or None
-    to_id = data.get("to_location_id") or None
+    from_id = optional_id(data.get("from_location_id"))
+    to_id = optional_id(data.get("to_location_id"))
     purpose = data.get("purpose", "").strip()
     _t = _translations.get(get_language(), _translations["DE"])
     if not from_id and not to_id:
@@ -4109,20 +4128,16 @@ def _annotate_gaps(db, plate, device, gaps):
 
 # ── CSV-Import ──────────────────────────────────────────────
 
-def _parse_coord(s):
+def _parse_coord(s, validate):
     """'53,546541' or '53.546541' -> 53.546541 or None"""
-    s = s.strip().strip('"')
-    if not s:
-        return None
-    return float(s.replace(",", "."))
+    value = _parse_num(s)
+    return validate(value) if value is not None else None
 
 
 def _parse_num(s):
     """Parse number with comma or dot decimal, return None if empty."""
-    s = s.strip().strip('"')
-    if not s:
-        return None
-    return float(s.replace(",", "."))
+    s = (s or "").strip().strip('"')
+    return optional_number(s.replace(",", "."))
 
 
 def _parse_german_num(s):
@@ -4396,16 +4411,16 @@ def debug_page():
     device = request.args.get("device") or active_device()
     date_from = request.args.get("from", "")
     date_to = request.args.get("to", "")
-    hours = int(request.args.get("hours", 48))
+    hours = integer(request.args.get("hours", 48), low=0)
 
-    if date_from:
-        since = datetime.fromisoformat(date_from).replace(tzinfo=detector.LOCAL_TZ).astimezone(timezone.utc)
-    else:
-        since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    if date_to:
-        until = datetime.fromisoformat(date_to).replace(tzinfo=detector.LOCAL_TZ).astimezone(timezone.utc)
-    else:
-        until = None
+    def as_utc(value):
+        return datetime.fromisoformat(value).replace(tzinfo=detector.LOCAL_TZ).astimezone(timezone.utc)
+
+    try:
+        since = as_utc(date_from) if date_from else datetime.now(timezone.utc) - timedelta(hours=hours)
+        until = as_utc(date_to) if date_to else None
+    except (ValueError, OverflowError):
+        raise BadValue("date range") from None
 
     db = detector.get_db()
 
@@ -6523,6 +6538,7 @@ def create_vehicle():
         return jsonify({"error": _t["err_plate_required"]}), 400
 
     device = device_tag(data.get("device"))
+    capacity = optional_number(data.get("battery_capacity_kwh"))
     db = get_db()
     try:
         db.execute(
@@ -6531,7 +6547,7 @@ def create_vehicle():
              data.get("model", "").strip() or None,
              device,
              data.get("vin", "").strip() or None,
-             data.get("battery_capacity_kwh") or None)
+             capacity or None)
         )
         db.commit()
         if device:
@@ -6585,7 +6601,9 @@ def update_vehicle(vehicle_id):
     for field in allowed:
         if field in data:
             val = data[field]
-            if field == "body_style":
+            if field == "battery_capacity_kwh":
+                val = optional_number(val)
+            elif field == "body_style":
                 val = _kartenauto_body(val)
             elif field == "color":
                 val = _kartenauto_color(val)
@@ -6776,8 +6794,8 @@ def _change_tariffs(db, sql, args):
 @admin_required  # FIXES 15.2: tariffs are system config (cost calculation) -- admin only
 def create_tariff():
     data = request.get_json()
-    valid_from = data.get("valid_from", "").strip()
-    pauschale = data.get("pauschale_kwh")
+    valid_from = day(data.get("valid_from"))
+    pauschale = optional_number(data.get("pauschale_kwh"))
     if not valid_from or pauschale is None:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_tariff_fields_required"]}), 400
@@ -6785,7 +6803,7 @@ def create_tariff():
     _change_tariffs(
         get_db(), """INSERT INTO charge_tariffs (valid_from, pauschale_kwh) VALUES (?, ?)
            ON CONFLICT(valid_from) DO UPDATE SET pauschale_kwh = ?""",
-        (valid_from, float(pauschale), float(pauschale))
+        (valid_from, pauschale, pauschale)
     )
     return jsonify({"ok": True})
 
@@ -6988,7 +7006,7 @@ def create_charge_location():
          hex_color(data.get("color"), "#8b949e"),
          data.get("note", ""),
          (data.get("country_code", "DE") or "DE").upper()[:2],
-         int(data["operator_id"]) if data.get("operator_id") else None),
+         optional_id(data.get("operator_id"))),
     )
     db.commit()
     loc_id = cur.lastrowid
@@ -7017,7 +7035,7 @@ def update_charge_location(loc_id):
             elif field == "color":
                 val = hex_color(val, "#8b949e")
             elif field == "operator_id":
-                val = int(val) if val else None
+                val = optional_id(val)
             elif field == "is_home":
                 val = 1 if val else 0
             sets.append(f"{field} = ?")

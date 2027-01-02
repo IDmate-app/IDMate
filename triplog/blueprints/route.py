@@ -29,6 +29,7 @@ from flask import Blueprint, jsonify, render_template, request
 from flask_login import login_required
 
 from app import _vehicle_state, active_vehicle, get_db, log
+from input_checks import integer
 
 route_bp = Blueprint("route", __name__)
 
@@ -454,7 +455,7 @@ def send():
         v = active_vehicle(db)
         if v is None:
             return jsonify({"error": "no_vehicle"}), 400
-        row = db.execute("SELECT id FROM route_plans WHERE id = ? AND vehicle_id = ?", (body.get("id"), v["id"])).fetchone()
+        row = db.execute("SELECT id FROM route_plans WHERE id = ? AND vehicle_id = ?", (integer(body.get("id")), v["id"])).fetchone()
         if row is None:
             return jsonify({"error": "not_found"}), 404
         n = body.get("way", 0)

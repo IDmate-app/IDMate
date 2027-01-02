@@ -21,6 +21,7 @@ import charge_parts
 import fahrzeugmodell as fm
 import ladekosten
 import statement_stats
+from input_checks import BadValue
 from app import (ENCRYPTED_SETTINGS, _billed_floor, _decrypt_setting, _invoice_safe, _settings_fernet,
                  active_device, active_vehicle, get_db, get_language)
 from ladekosten import IS_HOME_SQL
@@ -188,6 +189,10 @@ def _with_times(s):
 def _collect(db, year, month, stats=False, readings=False):
     """Everything the document and the editor show for one month of the active
     vehicle (the pick in the header). year 'YYYY' and month '1'…'12', or ''."""
+    if year and (len(year) != 4 or not year.isdecimal() or not int(year)):
+        raise BadValue("year")
+    if month and (len(month) > 2 or not month.isdecimal() or not 1 <= int(month) <= 12):
+        raise BadValue("month")
     v = active_vehicle()
     plate = v["plate"] if v else ""
     plates = access.allowed_plates(db)          # None: all
@@ -341,7 +346,7 @@ def _plain(value):
 def _picked_month(now):
     """(year, month) of the address, the current month if there is none or it is not one."""
     y, m = request.args.get("year", ""), request.args.get("month", "")
-    if y.isdigit() and len(y) == 4 and m.isdigit() and 1 <= int(m) <= 12:
+    if len(y) == 4 and y.isdecimal() and int(y) and len(m) <= 2 and m.isdecimal() and 1 <= int(m) <= 12:
         return y, str(int(m))
     return str(now.year), str(now.month)
 

@@ -22,7 +22,8 @@ import fahrzeugmodell as fm
 from datetime import datetime, timedelta, timezone
 
 import config
-from input_checks import day
+from input_checks import (BadValue, checked_timestamp, csv_text, day, id_list, integer,
+                          number, optional_number, picked_day)
 import vehicle_pick
 from detector import sanitize_soc as _sanitize_soc, valid_fix
 from flask import (Response, Blueprint, jsonify, redirect, render_template, request,
@@ -101,7 +102,9 @@ def charge_webhook():
         log.warning("charge_webhook: 400 — body is not JSON or empty")
         return jsonify({"error": "JSON expected"}), 400
 
-    vehicle = str(data.get("vehicle", "")).strip()
+    if not isinstance(data.get("vehicle", ""), str):
+        raise BadValue("vehicle")
+    vehicle = data.get("vehicle", "").strip()
     if not vehicle or vehicle == "free":
         log.info("charge_webhook: skipped — vehicle=%r (HA input_select appears to be 'free' or empty)",
                  vehicle)
@@ -116,12 +119,12 @@ def charge_webhook():
     #       intervals (e.g. close the old car at 10:07, open the next at 10:08)
     #       without HA having to track its own last_meter — the meter readings
     #       themselves guarantee no gap or double-count at the boundary.
-    meter_start = float(data.get("meter_start", 0) or 0)
-    meter_end = float(data.get("meter_end", 0) or 0)
+    meter_start = optional_number(data.get("meter_start")) or 0.0
+    meter_end = optional_number(data.get("meter_end")) or 0.0
     kwh_raw = data.get("kwh", None)
     _kwh_span_derived = False
     if kwh_raw not in ("", None):
-        kwh = float(kwh_raw)
+        kwh = number(kwh_raw)
     elif meter_start > 0 and meter_end >= meter_start:
         kwh = round(meter_end - meter_start, 3)
         # Span-derived energy gets a plausibility check (meter reset / stale
@@ -148,13 +151,10 @@ def charge_webhook():
     except (ValueError, OverflowError):
         return jsonify({"error": "A valid ISO timestamp with date and time is required",
                         "field": "timestamp"}), 400
-    odometer_raw = data.get("odometer", "")
-    odometer = float(odometer_raw) if odometer_raw not in ("", None) else None
-
-    tibber_price_raw = data.get("tibber_price")
-    tibber_grund_raw = data.get("tibber_grundgebuehr", 0)
-    soc_raw = data.get("soc", None)
-    soc = _sanitize_soc(soc_raw) if soc_raw not in ("", None) else None
+    odometer = optional_number(data.get("odometer"))
+    tibber_price = optional_number(data.get("tibber_price"))
+    tibber_grund = optional_number(data.get("tibber_grundgebuehr", 0))
+    soc = _sanitize_soc(optional_number(data.get("soc")))
 
     db = get_db()
     if charge_guard.locked(db, timestamp):
@@ -244,8 +244,8 @@ def charge_webhook():
         meter_start,
         meter_end,
         kwh,
-        float(tibber_price_raw) if tibber_price_raw not in ("", None) else None,
-        float(tibber_grund_raw) if tibber_grund_raw not in ("", None) else None,
+        tibber_price,
+        tibber_grund,
         odometer,
         soc,
     ))
@@ -276,8 +276,8 @@ def _overview_filters(stamp=True):
     # defaults to the last 30 days and auto-reverts after 60 min (perf: never
     # query 5y of full history as the steady state).
     if "from" in request.args or "to" in request.args:
-        date_from = day(request.args.get("from"))
-        date_to = day(request.args.get("to"))
+        date_from = picked_day(request.args.get("from"))
+        date_to = picked_day(request.args.get("to"))
         if not stamp:            # a download leaves the range of the lists alone
             return filter_vehicle or (active_vehicle() or {}).get("plate", ""), date_from, date_to
         session["date_from"] = date_from
@@ -722,8 +722,16 @@ def insert_charge_reading():
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"error": _t["charge_reading_ts_plate_required"]}), 400
 
-    m_start = float(data["meter_start"]) if data.get("meter_start") not in ("", None) else None
-    m_end = float(data["meter_end"]) if data.get("meter_end") not in ("", None) else None
+    ts = checked_timestamp(ts)
+    if not isinstance(plate, str):
+        raise BadValue("vehicle_plate")
+    m_start = optional_number(data.get("meter_start"))
+    m_end = optional_number(data.get("meter_end"))
+    kwh = optional_number(data.get("kwh")) or 0.0
+    price = optional_number(data.get("tibber_price"))
+    fee = optional_number(data.get("tibber_grundgebuehr"))
+    odometer = optional_number(data.get("odometer"))
+    soc = _sanitize_soc(optional_number(data.get("soc")))
 
     db = get_db()
     if charge_guard.locked(db, ts):
@@ -762,12 +770,7 @@ def insert_charge_reading():
            (timestamp, vehicle_plate, meter_start, meter_end, kwh,
             tibber_price, tibber_grundgebuehr, odometer, soc)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (ts, plate, m_start, m_end,
-         float(data.get("kwh") or 0),
-         float(data["tibber_price"]) if data.get("tibber_price") not in ("", None) else None,
-         float(data["tibber_grundgebuehr"]) if data.get("tibber_grundgebuehr") not in ("", None) else None,
-         float(data["odometer"]) if data.get("odometer") not in ("", None) else None,
-         _sanitize_soc(data.get("soc")) if data.get("soc") not in ("", None) else None)
+        (ts, plate, m_start, m_end, kwh, price, fee, odometer, soc)
     )
     db.commit()
     rid = db.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -917,7 +920,11 @@ def update_charge_reading(reading_id):
             val = data[field]
             if field in ("odometer", "meter_start", "meter_end", "kwh",
                          "tibber_price", "tibber_grundgebuehr", "soc"):
-                val = float(val) if val not in ("", None) else None
+                val = optional_number(val)
+            elif field == "timestamp":
+                val = checked_timestamp(val)
+            elif val is not None and not isinstance(val, str):
+                raise BadValue(field)
             sets.append(f"{field} = ?")
             params.append(val)
 
@@ -970,7 +977,11 @@ def update_charge_session(session_id):
         if field in data:
             val = data[field]
             if field in ("total_kwh", "cost_total", "odometer", "soc_start", "soc_end"):
-                val = float(val) if val not in ("", None) else None
+                val = optional_number(val)
+            elif field in ("start_time", "end_time"):
+                val = checked_timestamp(val)
+            elif val is not None and not isinstance(val, str):
+                raise BadValue(field)
             sets.append(f"{field} = ?")
             params.append(val)
 
@@ -1088,7 +1099,7 @@ def update_charge_session_location(session_id):
 def batch_update_charge_session_location():
     """Set location for multiple charge sessions at once."""
     data = request.get_json()
-    ids = data.get("ids", [])
+    ids = id_list(data.get("ids", []))
     name = data.get("location_name", "").strip() or None
     if not ids:
         lang = get_language()
@@ -1152,7 +1163,7 @@ def merge_charge_sessions():
     the range of the old numbers ("246-249")."""
     import json as _json
     data = request.get_json(silent=True) or {}
-    ids = [int(i) for i in data.get("ids", []) if str(i).isdigit()]
+    ids = id_list(data.get("ids", []))
     if len(ids) < 2:
         return _fehler("charges_merge_need_two", 400)
     db = get_db()
@@ -1339,10 +1350,7 @@ def charge_gaps():
     """
     date_from = day(request.args.get("from"))
     date_to = day(request.args.get("to"))
-    try:
-        min_kwh = float(request.args.get("min_kwh", "0.05") or 0.05)
-    except (TypeError, ValueError):
-        min_kwh = 0.05
+    min_kwh = number(request.args.get("min_kwh") or 0.05)
     to_bound = (date_to + "T23:59:59") if date_to else ""
     db = get_db()
 
@@ -1460,7 +1468,7 @@ def list_unassigned_readings():
 def batch_update_charge_session_vehicle():
     """Reassign vehicle_plate for multiple charge sessions."""
     data = request.get_json()
-    ids = data.get("ids", [])
+    ids = id_list(data.get("ids", []))
     plate = data.get("vehicle_plate", "").strip()
     lang = get_language()
     _t = _translations.get(lang, _translations["DE"])
@@ -1514,7 +1522,7 @@ def delete_charge_session(session_id):
 @admin_required
 def charge_session_start():
     data = request.get_json()
-    val = int(data.get("value", 1))
+    val = integer(data.get("value"), low=1)
     db = get_db()
     db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('charge_session_start', ?)", (str(val),))
     db.commit()
@@ -1529,14 +1537,13 @@ def charge_billed_until():
     """Set (or clear) the 'billed until' cutoff date. Sessions on/before this
     date are frozen and never rebuilt. Strictly manual — never auto-set."""
     data = request.get_json() or {}
-    val = str(data.get("value", "")).strip()[:10]  # 'YYYY-MM-DD' or '' to clear
-    if val:
-        try:
-            datetime.fromisoformat(val)
-        except ValueError:
-            lang = get_language()
-            _t = _translations.get(lang, _translations["DE"])
-            return jsonify({"error": _t["err_invalid_date"]}), 400
+    # Only the explicit empty string from the Clear action may remove a lock.
+    # The next day's start must exist for the inclusive cutoff to work.
+    val = data.get("value")
+    if val != "" and (not isinstance(val, str) or day(val) != val or val == "9999-12-31"):
+        lang = get_language()
+        _t = _translations.get(lang, _translations["DE"])
+        return jsonify({"error": _t["err_invalid_date"]}), 400
     db = get_db()
     db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('charge_billed_until', ?)", (val,))
     db.commit()
@@ -1552,7 +1559,7 @@ def charge_rebuild():
     # because not every session of the whole period + its Influx SoC queries run
     # again. Used by gap-filling, which only backfills one specific charge.
     data = request.get_json(silent=True) or {}
-    since = (data.get("since") or "").strip() or None
+    since = checked_timestamp(data["since"]) if data.get("since") not in (None, "") else None
     db = get_db()
     # The rebuild itself never touches billed sessions — but the CALLER asked
     # for `since`; when part of that range lies before the freeze, say so
@@ -1647,7 +1654,7 @@ def charge_import():
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"error": _t["err_no_file"]}), 400
 
-    text = f.read().decode("utf-8-sig")
+    text = csv_text(f.read())
     reader = csv.DictReader(io.StringIO(text))
 
     db = get_db()
@@ -1658,15 +1665,21 @@ def charge_import():
     boundary = _billed_floor(db)
 
     for i, row in enumerate(reader, start=2):
-        timestamp = row.get("Datum", "").strip()
+        timestamp = (row.get("Datum") or "").strip()
         if not timestamp:
+            continue
+        try:
+            checked_timestamp(timestamp)
+        except BadValue:
+            skipped += 1
+            errors.append(f"Row {i}: invalid timestamp")
             continue
         if charge_guard.before(boundary, timestamp):
             skipped += 1
             errors.append(f"Row {i}: within billed period")
             continue
 
-        vehicle = row.get("Auto", "").strip()
+        vehicle = (row.get("Auto") or "").strip()
         if not vehicle or vehicle.lower() in ("free", "error"):
             skipped += 1
             continue
@@ -1713,9 +1726,9 @@ def charge_import():
 
     db.commit()
 
-    # Rebuild sessions after import — scoped to the imported range (never touches
-    # billed/older sessions). Falls back to full when nothing usable was found.
-    rebuild_charge_sessions(db, since=min_ts)
+    # Only inserted readings require a rebuild. A rejected file must leave the ledger alone.
+    if min_ts is not None:
+        rebuild_charge_sessions(db, since=min_ts)
     db.close()
 
     return jsonify({
@@ -1833,8 +1846,15 @@ def charge_external_beleg():
 def _soc_oder_none(wert):
     if wert in ("", None):
         return None
-    soc = float(wert)
-    return soc if 0 <= soc <= 100 else None
+    # Optional text from a receipt may not be a number. Drop unreadable
+    # entries, but reject explicit non-finite numeric inputs.
+    try:
+        soc = float(wert)
+    except (TypeError, ValueError):
+        return None
+    except OverflowError:
+        raise BadValue("soc") from None
+    return soc if 0 <= number(soc) <= 100 else None
 
 
 @charges_bp.route("/api/charge/external", methods=["POST"])
@@ -1847,8 +1867,10 @@ def charge_external():
     if not data:
         return jsonify({"error": "JSON expected"}), 400
 
-    vehicle = str(data.get("vehicle_plate", "")).strip()
-    kwh = float(data.get("kwh", 0) or 0)
+    if not isinstance(data.get("vehicle_plate", ""), str):
+        raise BadValue("vehicle_plate")
+    vehicle = data.get("vehicle_plate", "").strip()
+    kwh = optional_number(data.get("kwh")) or 0.0
     if not vehicle or kwh <= 0:
         return jsonify({"error": _t["charge_vehicle_kwh_required"]}), 400
 
@@ -1860,15 +1882,12 @@ def charge_external():
         dt_start, dt_end = _parse_local(timestamp), _parse_local(end_time)
     except (ValueError, OverflowError):
         return jsonify({"error": _t["err_invalid_date"], "field": "timestamp"}), 400
-    odometer = float(data["odometer"]) if data.get("odometer") not in ("", None) else None
-    cost_total = float(data["cost_total"]) if data.get("cost_total") not in ("", None) else None
+    odometer = optional_number(data.get("odometer"))
+    cost_total = optional_number(data.get("cost_total"))
     note = str(data.get("note", "")).strip() or None
     location_name = str(data.get("location_name") or "").strip()[:120] or None
-    try:
-        soc_start = _soc_oder_none(data.get("soc_start"))
-        soc_end = _soc_oder_none(data.get("soc_end"))
-    except (TypeError, ValueError):
-        soc_start = soc_end = None
+    soc_start = _soc_oder_none(data.get("soc_start"))
+    soc_end = _soc_oder_none(data.get("soc_end"))
 
     # Calculate duration and average power
     duration_minutes = max(0, int((dt_end.timestamp() - dt_start.timestamp()) / 60))

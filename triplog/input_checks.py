@@ -1,11 +1,15 @@
 """Values from requests before they are stored or put into a query."""
 import math
 import re
-from datetime import date
+from datetime import date, datetime
 
 
 class BadValue(ValueError):
     """Answered with 400 by app.bad_value."""
+
+
+class CsvEncodingError(BadValue):
+    """The input is neither UTF-8 nor Windows-1252."""
 
 
 def hex_color(value, default):
@@ -16,13 +20,47 @@ def hex_color(value, default):
 
 def number(value, low=None, high=None):
     """A finite number within the limits."""
+    if isinstance(value, bool):
+        raise BadValue(value)
     try:
         n = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         raise BadValue(value) from None
     if not math.isfinite(n) or (low is not None and n < low) or (high is not None and n > high):
         raise BadValue(value)
     return n
+
+
+def optional_number(value):
+    return None if value in ("", None) else number(value)
+
+
+def integer(value, low=-(2**63), high=2**63 - 1):
+    """Integer suitable for an SQLite binding, without rounding fractions."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError, OverflowError):
+        raise BadValue(value) from None
+    if isinstance(value, bool) or isinstance(value, float) and value != n or not low <= n <= high:
+        raise BadValue(value)
+    return n
+
+
+def optional_id(value):
+    """A missing selection or zero stands for an unassigned reference."""
+    if value in ("", None):
+        return None
+    return integer(value) or None
+
+
+def flag(value):
+    return int(value) if isinstance(value, bool) else integer(value, 0, 1)
+
+
+def id_list(values):
+    if not isinstance(values, list):
+        raise BadValue("ids")
+    return [integer(v) for v in values]
 
 
 def latitude(value):
@@ -45,6 +83,43 @@ def day(value):
         return text if re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", text) and date.fromisoformat(text) else ""
     except ValueError:
         return ""
+
+
+def picked_day(value):
+    """An explicit picker value must be valid before replacing the previous range."""
+    if value in (None, ""):
+        return ""
+    text = day(value)
+    # The visits page queries an extra day before and two days after.
+    if not text or not "0001-01-02" <= text <= "9999-12-29":
+        raise BadValue("date")
+    return text
+
+
+def checked_timestamp(value):
+    """Validate a local or offset ISO value, keeping the caller's precision and time zone."""
+    if not isinstance(value, str):
+        raise BadValue("timestamp")
+    value = value.strip()
+    # Queries compare the calendar date by its first ten characters.
+    if not day(value[:10]) or (len(value) > 10 and value[10] not in ("T", " ")):
+        raise BadValue("timestamp")
+    try:
+        datetime.fromisoformat(value)
+    except (ValueError, OverflowError):
+        raise BadValue("timestamp") from None
+    return value
+
+
+def csv_text(raw):
+    """Excel files can use Windows Western European encoding. Prefer UTF-8."""
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            return raw.decode("cp1252")
+        except UnicodeDecodeError:
+            raise CsvEncodingError() from None
 
 
 def device_tag(value, current=None):
