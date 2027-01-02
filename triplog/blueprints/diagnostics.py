@@ -577,17 +577,26 @@ def _run_job(job_id, params, user_id, active_plate, path):
 @admin_required
 def diagnostics_export_start():
     args = {**request.args, **(request.get_json(silent=True) or {})}
+    try:
+        params = _export_params(args)
+    except (TypeError, ValueError, OverflowError):
+        return jsonify({"error": "Invalid export parameters"}), 400
     with _job_lock:
         if _job.get("state") == "running":
             return jsonify(_job_public())
+        user_id, plate = current_user.get_id(), _active_plate()
         _drop_old_file()
         job_id = secrets.token_hex(8)
         path = os.path.join(_job_dir(), f"export-{job_id}.zip")
         _job.clear()
         _job.update(id=job_id, state="running", step=None, started=time.time(),
                     finished=None, size=None, error=None, path=path, name=_export_name())
-    threading.Thread(target=_run_job, name="diagnose-export", daemon=True,
-                     args=(job_id, _export_params(args), current_user.get_id(), _active_plate(), path)).start()
+        try:
+            threading.Thread(target=_run_job, name="diagnose-export", daemon=True,
+                             args=(job_id, params, user_id, plate, path)).start()
+        except RuntimeError as error:
+            _job.update(state="error", error=str(error), finished=time.time())
+            return jsonify(_job_public()), 503
     return jsonify(_job_public())
 
 

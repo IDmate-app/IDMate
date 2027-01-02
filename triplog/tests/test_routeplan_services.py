@@ -176,7 +176,9 @@ def test_reads_the_hours_of_each_point():
     assert weather.parse(pts, json.dumps(one(3.0, 6.0, 270.0, 0.0))) is None
 
 
-def test_weather_asked_once_and_failures_said():
+def test_weather_asked_once_and_failures_said(monkeypatch):
+    monkeypatch.setattr(weather, "_now_ms", lambda: T0 * 1000)
+    weather.clear()
     line = [(50.0, 10.0 + k / 70.0) for k in range(301)]
     n = len(weather.points(line))
     calls = []
@@ -192,6 +194,9 @@ def test_weather_asked_once_and_failures_said():
     later = weather.along(line, http, lambda: (T0 + 3600) * 1000)
     assert later.celsius is w.celsius and len(calls) == 1
     assert w.now_ms() == T0 * 1000 and later.now_ms() == (T0 + 3600) * 1000
+    # Crossing the forecast horizon must get a longer answer.
+    assert weather.along(line, http, lambda: (T0 + 3601) * 1000) is not None
+    assert len(calls) == 2 and calls[0] != calls[1]
     weather.clear()
 
     def down(url, body, timeout):

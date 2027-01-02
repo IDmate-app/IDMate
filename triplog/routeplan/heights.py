@@ -135,7 +135,7 @@ def for_line(http, base_url, line, found=None):
     [found] says for the log what came: points and range, "none" or the error."""
     if len(line) < 2:
         return None
-    k = "%.5f,%.5f-%.5f,%.5f-%d" % (line[0][0], line[0][1], line[-1][0], line[-1][1], len(line))
+    k = (base_url, tuple((p[0], p[1]) for p in line))
     with _lock:
         if k in _kept:
             _kept.move_to_end(k)

@@ -42,11 +42,11 @@ S_PAUSED = "paused"
 S_ERROR = "error"
 S_DONE = "done"
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _thread: Optional[threading.Thread] = None
 _stop_flag = threading.Event()
 
-_lock_chg = threading.Lock()
+_lock_chg = threading.RLock()
 _thread_chg: Optional[threading.Thread] = None
 _stop_flag_chg = threading.Event()
 
@@ -70,16 +70,44 @@ def _read_state(key: str = _STATE_KEY) -> dict:
         return {"status": S_IDLE}
 
 
+class _ImportWorker(threading.Thread):
+    """The thread object identifies one run. A restart waits for its predecessor."""
+    def __init__(self, previous, key, work, name):
+        super().__init__(daemon=True, name=name)
+        self.previous, self.key, self.work = previous, key, work
+
+    def run(self):
+        if self.previous and self.previous.is_alive():
+            self.previous.join()
+        self.previous = None
+        if _current(self.key):
+            self.work()
+
+
+def _current(key):
+    caller = threading.current_thread()
+    if not isinstance(caller, _ImportWorker):
+        return True
+    if key == _STATE_KEY_CHG:
+        return caller is _thread_chg and not _stop_flag_chg.is_set()
+    return caller is _thread and not _stop_flag.is_set()
+
+
 def _write_state(state: dict, key: str = _STATE_KEY) -> None:
-    state["updated"] = time.time()
-    db = _get_db()
-    db.execute(
-        "INSERT INTO settings (key, value) VALUES (?, ?) "
-        "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        (key, json.dumps(state)),
-    )
-    db.commit()
-    db.close()
+    with _lock_chg if key == _STATE_KEY_CHG else _lock:
+        if not _current(key):
+            return
+        state["updated"] = time.time()
+        db = _get_db()
+        try:
+            db.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (key, json.dumps(state)),
+            )
+            db.commit()
+        finally:
+            db.close()
 
 
 def _update_state(key: str = _STATE_KEY, **kwargs) -> dict:
@@ -265,10 +293,15 @@ def stop() -> dict:
 def _spawn_worker():
     global _thread
     _stop_flag.clear()
-    if _thread and _thread.is_alive():
-        return
-    _thread = threading.Thread(target=_run, daemon=True, name="tm-import")
-    _thread.start()
+    previous = _thread
+    _thread = _ImportWorker(previous, _STATE_KEY, _run, "tm-import")
+    try:
+        _thread.start()
+    except RuntimeError as error:
+        _thread = previous
+        _stop_flag.set()
+        _update_state(_STATE_KEY, status=S_ERROR, error=str(error))
+        raise
 
 
 # ── Worker ──────────────────────────────────────────────────────
@@ -285,7 +318,7 @@ def _run():
     """
     log.info("Import worker started")
     try:
-        while not _stop_flag.is_set():
+        while _current(_STATE_KEY):
             s = _read_state()
             if s.get("status") != S_RUNNING:
                 break
@@ -314,6 +347,8 @@ def _run():
                 _update_state(status=S_ERROR, error=f"TM read {day_str}: {e}")
                 break
 
+            if not _current(_STATE_KEY):
+                return
             try:
                 existing = _existing_timestamps_for_day(device, day_str)
             except Exception as e:
@@ -341,6 +376,8 @@ def _run():
                 else:
                     kept.append(p)
 
+            if not _current(_STATE_KEY):
+                return
             try:
                 written = _write_day_to_influx(device, kept)
             except Exception as e:
@@ -348,6 +385,8 @@ def _run():
                 _update_state(status=S_ERROR, error=f"Influx write {day_str}: {e}")
                 break
 
+            if not _current(_STATE_KEY):
+                return
             # success → advance state
             new_state = _read_state()
             new_state["written_points"] = int(new_state.get("written_points", 0)) + written
@@ -378,10 +417,12 @@ def _run():
 
             # tiny breather so the UI poll has time to read state
             for _ in range(10):
-                if _stop_flag.is_set():
+                if not _current(_STATE_KEY):
                     break
                 time.sleep(0.1)
 
+        if not _current(_STATE_KEY):
+            return
         # Final sweep — only when the job ran to completion (cursor < from)
         s = _read_state()
         if s.get("status") == S_DONE:
@@ -543,10 +584,15 @@ def stop_charges() -> dict:
 def _spawn_charges_worker():
     global _thread_chg
     _stop_flag_chg.clear()
-    if _thread_chg and _thread_chg.is_alive():
-        return
-    _thread_chg = threading.Thread(target=_run_charges, daemon=True, name="tm-charges")
-    _thread_chg.start()
+    previous = _thread_chg
+    _thread_chg = _ImportWorker(previous, _STATE_KEY_CHG, _run_charges, "tm-charges")
+    try:
+        _thread_chg.start()
+    except RuntimeError as error:
+        _thread_chg = previous
+        _stop_flag_chg.set()
+        _update_state(_STATE_KEY_CHG, status=S_ERROR, error=str(error))
+        raise
 
 
 def _run_charges():
@@ -571,6 +617,8 @@ def _run_charges():
             _update_state(_STATE_KEY_CHG, status=S_ERROR, error=f"TM fetch: {e}")
             return
 
+        if not _current(_STATE_KEY_CHG):
+            return
         _update_state(_STATE_KEY_CHG, total_sessions=len(tm_list))
         if not tm_list:
             _update_state(_STATE_KEY_CHG, status=S_DONE)
@@ -579,7 +627,7 @@ def _run_charges():
         db = _get_db()
         try:
             for idx, item in enumerate(tm_list, start=1):
-                if _stop_flag_chg.is_set():
+                if not _current(_STATE_KEY_CHG):
                     break
                 # Reject sessions without meaningful payload — we never store
                 # zero-energy / no-soc rows; otherwise the log fills with junk.

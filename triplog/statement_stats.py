@@ -206,11 +206,16 @@ def collect(db, vehicle, device, year_str, month, pauschale_kwh, price_kwh, bill
     # that has a reading. Months before the first reading stay unknown.
     driven_by_month = {}
     _prev_odo = None
+    # Closed statements retain the original high-water rule. In open
+    # months restart the baseline after a falling reading, so one bad
+    # reading cannot hide the distance between two later valid readings.
+    import charge_guard
+    boundary = charge_guard.floor(db)
     for _ym in sorted(odo_by_month):
         _cur_odo = odo_by_month[_ym]
         if _prev_odo is not None and _cur_odo > _prev_odo:
             driven_by_month[_ym] = _cur_odo - _prev_odo
-        if _prev_odo is None or _cur_odo > _prev_odo:
+        if _prev_odo is None or _cur_odo > _prev_odo or not boundary or _ym >= boundary[:7]:
             _prev_odo = _cur_odo
 
     # Charge energy from charge_sessions (meter-based, non-external)

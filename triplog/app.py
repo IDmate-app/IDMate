@@ -2164,11 +2164,8 @@ def _vehicle_state(device):
             influx_dt = _parse_local(influx_soc_ts) if influx_soc_ts else None
             if cr_dt is not None and (influx_dt is None or cr_dt > influx_dt):
                 state["soc"] = round(cr["soc"], 1)
-                # Update field_times so dashboard shows fresh timestamp
-                now_iso = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-                if "field_times" not in state:
-                    state["field_times"] = {}
-                state["field_times"]["soc"] = now_iso
+                # A wallbox reading must never refresh the shared CAN timestamp.
+                state["field_times"] = {**ft, "soc": cr_dt.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
 
     if avg_cons:
         state["avg_consumption"] = round(avg_cons, 1)
@@ -5099,6 +5096,7 @@ def background_geocoder():
 # ── Ladetracker ──────────────────────────────────────────────
 
 
+_charge_soc_lock = threading.Lock()
 _charge_soc_cache = {}  # (device, start_local, end_local) -> (soc_start, soc_end)
 
 
@@ -5115,8 +5113,9 @@ def _influx_soc_for_session(device, start_local, end_local, client=None):
     if not device or not start_local or not end_local:
         return (None, None)
     key = (device, start_local, end_local)
-    if key in _charge_soc_cache:
-        return _charge_soc_cache[key]
+    with _charge_soc_lock:
+        if key in _charge_soc_cache:
+            return _charge_soc_cache[key]
     result = (None, None)
     try:
         from zoneinfo import ZoneInfo
@@ -5124,7 +5123,6 @@ def _influx_soc_for_session(device, start_local, end_local, client=None):
         s = datetime.fromisoformat(start_local).replace(tzinfo=tz)
         e = datetime.fromisoformat(end_local).replace(tzinfo=tz)
         if (datetime.now(tz) - s).days > 730:  # outside typical retention
-            _charge_soc_cache[key] = result
             return result
         # Short timeout so a slow/unreachable Influx can't hang the rebuild (and
         # with it the SQLite write lock). Reuse a shared client when the caller
@@ -5163,7 +5161,11 @@ def _influx_soc_for_session(device, start_local, end_local, client=None):
                     client.close()
     except Exception as e:
         log.debug("influx soc lookup failed: %s", e)
-    _charge_soc_cache[key] = result
+    if None not in result:
+        with _charge_soc_lock:
+            if len(_charge_soc_cache) >= 4096:
+                _charge_soc_cache.pop(next(iter(_charge_soc_cache)))
+            _charge_soc_cache[key] = result
     return result
 
 
@@ -5179,7 +5181,7 @@ def session_soc(db, device, main_reads, start_time, end_time, odo, client=None):
     if device:
         inf_start, inf_end = _influx_soc_for_session(
             device, main_reads[0]['timestamp'], main_reads[-1]['timestamp'],
-            client=client)
+            client=False if db.in_transaction else client)
         if inf_start is not None:
             soc_start = inf_start
         if inf_end is not None:
@@ -5296,7 +5298,11 @@ def rebuild_charge_sessions(db, since=None):
         _rebuild_charge_sessions_impl(db, since)
 
 
-def _rebuild_charge_sessions_impl(db, since=None):
+def _rebuild_charge_sessions_impl(db, since=None, prepared=None):
+    # Collect telemetry before taking the write lock. If another connection
+    # commits while we wait, regroup once under the lock using only data
+    # already obtained for the exact same device and time window.
+    revision = db.execute("PRAGMA data_version").fetchone()[0]
     from collections import defaultdict
     from datetime import datetime
 
@@ -5346,9 +5352,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
     ).fetchall()
 
     _c, _p = _scope("start_time")
-    db.execute("UPDATE charge_readings SET session_id = NULL WHERE session_id IN "
-               "(SELECT id FROM charge_sessions WHERE is_external = 0" + _c + ")", _p)
-    db.execute("DELETE FROM charge_sessions WHERE is_external = 0" + _c, _p)
+    assignments = []
 
     # plate -> device for InfluxDB SoC refinement (CAN telemetry beats the
     # coarse HA webhook SoC)
@@ -5408,8 +5412,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
             if moved:
                 continue  # car drove between OFF reading and real one → keep separate
         r['vehicle_plate'] = real_plate
-        db.execute("UPDATE charge_readings SET vehicle_plate = ? WHERE id = ?",
-                   (real_plate, r['id']))
+        assignments.append((real_plate, r['id']))
 
     # Group into one charge per plug-in. A new charge starts only when the car
     # was DRIVEN between two readings — detected via a trip in the gap (≈ the
@@ -5485,12 +5488,35 @@ def _rebuild_charge_sessions_impl(db, since=None):
         charge_parts.rebalance_parts(db, {
             (plate, reads[0]["timestamp"]): row for (plate, reads), row in zip(groups, calculated)
         })
-    _soc_client = detector.get_influx(timeout_ms=2500)
-    for (plate, reads), row in zip(groups, calculated):
-        main_reads = row.pop("main")
-        row["odometer"], row["soc_start"], row["soc_end"] = session_soc(
-            db, plate_device.get(plate), main_reads, row["start_time"], row["end_time"], row["odometer"], _soc_client)
+    if prepared is None:
+        prepared = {}
+        client = detector.get_influx(timeout_ms=2500) if not db.in_transaction and groups else None
+        try:
+            for (plate, reads), row in zip(groups, calculated):
+                main = row["main"]
+                device = plate_device.get(plate)
+                key = (device, main[0]["timestamp"], main[-1]["timestamp"])
+                prepared[key] = session_soc(db, device, main, row["start_time"], row["end_time"],
+                                            row["odometer"], client or False)
+        finally:
+            if client:
+                client.close()
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA data_version").fetchone()[0] != revision:
+                return _rebuild_charge_sessions_impl(db, since, prepared)
 
+    db.execute("UPDATE charge_readings SET session_id = NULL WHERE session_id IN "
+               "(SELECT id FROM charge_sessions WHERE is_external = 0" + _c + ")", _p)
+    db.execute("DELETE FROM charge_sessions WHERE is_external = 0" + _c, _p)
+
+    db.executemany("UPDATE charge_readings SET vehicle_plate = ? WHERE id = ?", assignments)
+    for (plate, reads), row in zip(groups, calculated):
+        main = row.pop("main")
+        device = plate_device.get(plate)
+        key = (device, main[0]["timestamp"], main[-1]["timestamp"])
+        row["odometer"], row["soc_start"], row["soc_end"] = prepared.get(key) or session_soc(
+            db, device, main, row["start_time"], row["end_time"], row["odometer"], False)
         row = {"vehicle_plate": plate, **row}
         cur = db.execute(f"INSERT INTO charge_sessions ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                          list(row.values()))
@@ -5503,8 +5529,6 @@ def _rebuild_charge_sessions_impl(db, since=None):
             [session_id] + reading_ids
         )
 
-    if _soc_client:
-        _soc_client.close()
 
     # Remove ghost/empty sessions: automatic sessions without any readings (they
     # arise e.g. when a session with a broken/NULL start_time escaped the DELETE

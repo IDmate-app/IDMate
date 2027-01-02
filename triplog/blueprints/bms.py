@@ -108,9 +108,11 @@ def _hourly(device, field="et"):
                     vals[rec.get_time().strftime("%Y-%m-%dT%H")] = rec.get_value()
         except Exception as e:
             log.warning("bms learn: hourly %s failed: %s", field, e)
+            return vals
         finally:
             client.close()
-    _temp_cache[(device, field)] = (time.time(), vals)
+    if vals:
+        _temp_cache[(device, field)] = (time.time(), vals)
     return vals
 
 

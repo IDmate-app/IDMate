@@ -437,6 +437,8 @@ def _fit_form(trips, form, e_start=0.0):
     """→ {"a", "b", "c", "p"} or None when the trips do not carry the form
     (no solution, or a term with the wrong sign). e_start: the energy of a
     start, taken off each trip first (it is not part of driving steadily)."""
+    if not trips:
+        return None
     ys = [t["cons"] - e_start * start_weight(t.get("stood_h")) * 100.0 / t["km"] for t in trips]
     x = _fit_speed([_features(t, form) for t in trips], ys, [t["km"] for t in trips])
     if not x or x[1] <= 0 or x[2] < 0:
