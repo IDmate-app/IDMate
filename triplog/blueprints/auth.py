@@ -21,6 +21,7 @@ import secrets
 import time
 
 import login_state
+from input_checks import integer
 from flask import (Blueprint, abort, jsonify, redirect, render_template,
                    request, session, url_for)
 from flask_login import current_user, login_required, logout_user
@@ -355,7 +356,7 @@ def disable_2fa():
     lang = get_language()
     _t = _translations.get(lang, _translations["DE"])
     try:
-        uid = int(data.get("user_id", current_user.id))
+        uid = integer(data.get("user_id", current_user.id), 1)
     except (TypeError, ValueError):
         return jsonify({"error": _t["err_invalid_value"]}), 400
     # Only admin can disable for others

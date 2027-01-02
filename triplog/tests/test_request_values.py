@@ -224,3 +224,43 @@ def test_invalid_charge_csv_date_is_reported_without_writing(client, db):
     r = client.post("/api/charge/import", base_url=tv.BASE, data={"file": (io.BytesIO(csv), "charge.csv")})
     assert r.status_code == 200 and r.get_json()["errors"] and r.get_json()["imported"] == 0
     assert db.execute("SELECT COUNT(*) FROM charge_readings").fetchone()[0] == count
+
+
+@pytest.mark.parametrize("operation", [
+    "day-compare", "charges-list", "charges-import/start", "import/start",
+])
+@pytest.mark.parametrize("data", [
+    {"car_id": float("inf")}, {"car_id": 1, "plate": {"id": 7}},
+])
+def test_bad_import_arguments(client, monkeypatch, operation, data):
+    from blueprints import admin
+    monkeypatch.setattr(admin.teslamate_import, "is_configured", lambda: True)
+    response = client.post("/api/admin/teslamate/" + operation, base_url=tv.BASE, json=data)
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("path, data", [
+    ("user/2fa/disable", {"user_id": float("inf")}),
+    ("admin/charge-efficiency", {"percent": 10**400}),
+    ("journeys/available-trips?journey=18446744073709551616", None),
+])
+def test_out_of_range_numbers(client, path, data):
+    response = client.open("/api/" + path, method="GET" if data is None else "POST",
+                           base_url=tv.BASE, json=data)
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("lat, lon, expected", [
+    ("NaN", "0", 400), ("0", "inf", 400), ("91", "0", 400),
+    ("0", "-181", 400), ("-90", "180", 200),
+])
+def test_coordinate_limits_before_lookup(client, monkeypatch, lat, lon, expected):
+    from blueprints import admin
+    lookup = Mock(return_value=("Test", "AT"))
+    monkeypatch.setattr(admin.geo, "reverse_geocode", lookup)
+    response = client.get("/api/reverse-geocode", base_url=tv.BASE, query_string={"lat": lat, "lon": lon})
+    assert response.status_code == expected
+    if expected == 200:
+        lookup.assert_called_once_with(float(lat), float(lon))
+    else:
+        lookup.assert_not_called()
