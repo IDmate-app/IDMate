@@ -1,7 +1,7 @@
 import os
 import re
 
-VERSION = "1.2.393"
+VERSION = "1.2.394"
 # Projektseite, steht in den Fusszeilen der Ausdrucke
 REPO_URL = "github.com/IDmate-app/IDMate"
 # Stick firmware (IDTelemetry): the dashboard says when a newer release exists.
