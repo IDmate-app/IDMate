@@ -1,20 +1,40 @@
 #!/bin/sh
-# The app needs no root. Data of earlier versions belongs to root: it is handed over once, then root is dropped.
-# Where that is not possible (read-only or network volumes, missing capabilities) the app starts as before.
-set -e
-DATA=$(dirname "${DB_PATH:-/data/triplog.db}")
+# The app needs no root. The data of earlier versions belongs to root: what the app writes is handed over to the user
+# "app", then root is dropped. That happens only if "app" can really work with it — a file of its own, every file it
+# keeps, the database in write mode. Otherwise (volume without owners, missing capabilities) the app runs as root, as
+# before: a server that starts matters more.
+DB="${DB_PATH:-/data/triplog.db}"
+DATA=$(dirname "$DB")
 
-as_app() {
-    setpriv --reuid=app --regid=app --init-groups "$@"
+# own_files [condition for find]
+own_files() {
+    find "$DATA" "$DB" "$DB-wal" "$DB-shm" "$DB-journal" "$DATA"/ferries.geojson* -maxdepth 0 "$@"
+    find "$DATA/media" "$DATA/diagnose" "$@"
 }
 
-if [ "$(id -u)" = 0 ]; then
+as_app() {
+    HOME=/home/app setpriv --reuid=app --regid=app --init-groups "$@"
+}
+
+works() {
+    as_app sh -c 't=$(mktemp "$1/.write-XXXXXX") && rm "$t"' - "$DATA" || return 1
+    own_files 2>/dev/null | as_app sh -c 'while IFS= read -r f; do [ -w "$f" ] && [ -r "$f" ] || { echo "not writable: $f"; exit 1; }; done' || return 1
+    [ ! -e "$DB" ] || as_app python -c '
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1], timeout=10, isolation_level=None)
+db.execute("PRAGMA journal_mode=WAL")
+db.execute("BEGIN IMMEDIATE")
+db.execute("CREATE TABLE _start_check (x)")
+db.execute("ROLLBACK")' "$DB"
+}
+
+if [ "$(id -u)" = 0 ] && [ "$DATA" != / ]; then
     mkdir -p "$DATA"
-    find "$DATA" ! -user app -exec chown -h app:app {} + 2>/dev/null || true
-    if as_app sh -c 'cd "$1" && t=$(mktemp ./.write-XXXXXX) && rm "$t" && ! find . ! -user app | grep -q .' - "$DATA" 2>/dev/null; then
+    own_files ! -user app -exec chown -h app:app {} + 2>/dev/null
+    if why=$(works 2>&1); then
         export HOME=/home/app
         exec setpriv --reuid=app --regid=app --init-groups "$@"
     fi
-    echo "[start] WARN: $DATA cannot be handed over to the user 'app', running as root" >&2
+    echo "[start] WARN: running as root, the user 'app' cannot work in $DATA: $(echo "$why" | tail -n 1)" >&2
 fi
 exec "$@"

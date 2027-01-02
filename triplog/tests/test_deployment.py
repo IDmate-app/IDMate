@@ -3,6 +3,7 @@ import os
 import pathlib
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 
@@ -94,30 +95,49 @@ def test_broker_does_not_start_with_broken_users(tmp_path, users):
 
 
 def _container(tmp_path, user):
-    """docker-entrypoint.sh with this user in place of 'app'; prints who runs and whether the data is writable."""
-    data = tmp_path / "data"
-    (data / "media").mkdir(parents=True, exist_ok=True)
-    (data / "triplog.db").write_text("x")
-    script = (APP / "docker-entrypoint.sh").read_text().replace("=app", f"={user}").replace("-user app", f"-user {user}").replace("app:app", f"{user}:")
-    script = script.replace("--regid=" + user, "--regid=$(id -g " + user + ")")
-    (tmp_path / "start.sh").write_text(script)
+    """docker-entrypoint.sh with this user in place of 'app', on data of an earlier version: owned by root, readable by
+    nobody else. Prints who runs; the command writes to the database and into a folder."""
+    python = shutil.which("python3", path="/usr/local/bin:/usr/bin")
+    if os.getuid() != 0 or not shutil.which("setpriv") or not python:
+        pytest.skip("needs root, setpriv and a python for everybody")
+    data, tools = tmp_path / "data", tmp_path / "tools"
+    (data / "media").mkdir(parents=True)
+    tools.mkdir()
+    db = sqlite3.connect(data / "triplog.db")
+    db.execute("PRAGMA journal_mode=WAL")
+    db.execute("CREATE TABLE t (x)")
+    db.commit()
+    db.close()
+    (data / "media/old.png").write_text("x")
+    (data / "other.txt").write_text("x")
+    for f in (data / "triplog.db", data / "media/old.png"):
+        f.chmod(0o600)
+    (tools / "python").write_text(f'#!/bin/sh\nexec {python} "$@"\n')
+    (tools / "python").chmod(0o755)
+    script = (APP / "docker-entrypoint.sh").read_text()
+    for old, new in (("=app ", f"={user} "), ("-user app", f"-user {user}"), ("app:app", f"{user}:")):
+        assert old in script
+        script = script.replace(old, new)
+    (tmp_path / "start.sh").write_text(script.replace(f"--regid={user}", f"--regid=$(id -g {user})"))
     for p in (tmp_path, *tmp_path.parents):
-        if p.stat().st_uid == os.getuid() and str(p) not in ("/", "/tmp"):
+        if any(q.name.startswith("pytest-of-") for q in (p, *p.parents)):       # folders of pytest itself
             p.chmod(p.stat().st_mode | 0o055)
-    return subprocess.run(["sh", str(tmp_path / "start.sh"), "sh", "-c", 'id -un; echo y >> "$DB_PATH"; echo ok > "$(dirname "$DB_PATH")/media/new"'],
-                          text=True, capture_output=True, timeout=20, cwd="/", env={"PATH": os.environ["PATH"], "DB_PATH": str(data / "triplog.db")})
+        elif not p.stat().st_mode & 0o001:
+            pytest.skip("temporary folder closed to other users")
+    write = ("import os, sqlite3; d = sqlite3.connect(os.environ['DB_PATH']); d.execute('INSERT INTO t VALUES (1)'); d.commit(); "
+             "open(os.path.dirname(os.environ['DB_PATH']) + '/media/new.png', 'w').close()")
+    return data, subprocess.run(["sh", str(tmp_path / "start.sh"), "sh", "-c", f'id -un; python -c "{write}"'], text=True, capture_output=True,
+                                timeout=30, cwd="/", env={"PATH": f"{tools}:{os.environ['PATH']}", "DB_PATH": str(data / "triplog.db")})
 
 
 def test_container_hands_over_old_data_and_drops_root(tmp_path):
-    if os.getuid() != 0 or not shutil.which("setpriv"):
-        pytest.skip("needs root and setpriv")
-    r = _container(tmp_path, "nobody")
+    data, r = _container(tmp_path, "nobody")
     assert r.returncode == 0 and r.stdout == "nobody\n" and r.stderr == ""
-    assert (tmp_path / "data/triplog.db").read_text() == "xy\n" and (tmp_path / "data/media/new").exists()
+    assert sqlite3.connect(data / "triplog.db").execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
+    assert {(data / f).owner() for f in (".", "triplog.db", "media", "media/old.png", "media/new.png")} == {"nobody"}
+    assert (data / "other.txt").owner() == "root"                # only what the app writes
 
 
 def test_container_starts_as_root_where_the_data_cannot_be_handed_over(tmp_path):
-    if os.getuid() != 0:
-        pytest.skip("needs root")
-    r = _container(tmp_path, "no-such-user")
-    assert r.returncode == 0 and r.stdout == "root\n" and "running as root" in r.stderr
+    data, r = _container(tmp_path, "no-such-user")
+    assert r.returncode == 0 and r.stdout == "root\n" and "running as root" in r.stderr and (data / "media/new.png").exists()
