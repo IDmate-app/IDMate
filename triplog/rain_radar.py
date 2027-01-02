@@ -56,6 +56,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 import config
+from images import open_image
 from functools import lru_cache
 
 log = logging.getLogger("triplog.rain")
@@ -249,8 +250,7 @@ def _get(url, data=None, timeout=30):
 
 
 def _image(blob):
-    from PIL import Image
-    return Image.open(io.BytesIO(blob)).convert("RGBA")
+    return open_image(blob).convert("RGBA")
 
 
 def _dwd_map(bbox, width, height, when=None):

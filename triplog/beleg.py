@@ -14,12 +14,13 @@ speichert nur von selbst, wenn kWh, Start und Ende da sind.
 """
 from __future__ import annotations
 
-import io
 import re
 import shutil
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Callable
+
+from images import open_image
 
 MONATE = {
     "jan": 1, "januar": 1, "january": 1, "feb": 2, "februar": 2, "february": 2,
@@ -29,6 +30,8 @@ MONATE = {
     "okt": 10, "oct": 10, "oktober": 10, "october": 10, "nov": 11, "november": 11,
     "dez": 12, "dec": 12, "dezember": 12, "december": 12,
 }
+MAX_TEXT = 20_000       # Zeichen eines Belegs, mehr wird nicht gelesen
+MAX_HOEHE = 20_000      # Pixel nach dem Vergrößern
 DATUM_RE = re.compile(
     r"(?<!\d)(?P<d1>\d{1,2})\.\s?(?P<m1>\d{1,2})\.\s?(?P<y1>\d{4}|\d{2})(?!\d)"          # 27.09.2026, 27.9.26
     r"|(?<!\d)(?P<y2>\d{4})-(?P<m2>\d{2})-(?P<d2>\d{2})(?!\d)"                          # 2026-09-27
@@ -136,16 +139,14 @@ def text_aus_bild(daten: bytes, breite: int = 1200) -> str:
     ersten Lesung Betrag oder kWh fehlen. Wirft, wenn das Bild nicht lesbar
     oder Tesseract nicht da ist."""
     import pytesseract
-    from PIL import Image
     from PIL import ImageOps, ImageStat
-    bild = Image.open(io.BytesIO(daten))
-    bild = bild.convert("L")
+    bild = open_image(daten).convert("L")
     # Dunkler Modus: helle Schrift auf Schwarz liest sich invertiert sauberer.
     if ImageStat.Stat(bild).mean[0] < 100:
         bild = ImageOps.invert(bild)
     if bild.width != breite:
-        faktor = breite / bild.width
-        bild = bild.resize((int(bild.width * faktor), int(bild.height * faktor)))
+        faktor = min(breite / bild.width, MAX_HOEHE / bild.height)    # ein schmaler Streifen wird nicht riesig
+        bild = bild.resize((max(1, int(bild.width * faktor)), max(1, int(bild.height * faktor))))
     sprachen = "deu+eng" if "deu" in (pytesseract.get_languages(config="") or []) else "eng"
     return pytesseract.image_to_string(bild, lang=sprachen)
 
@@ -564,6 +565,8 @@ def felder_aus_text(text: str, bekannte: list[str] | tuple[str, ...] = (),
     end). `auto` sagt dem Formular, ob es ohne Nachfrage speichern darf: nur
     bei erkanntem Layout."""
     b = {"kwh": "kWh", "start": "Start", "end": "Ende", **(beschriftung or {})}
+    # Ein Beleg hat wenige Tausend Zeichen und keine endlosen Ziffernfolgen; die Suchmuster bräuchten dafür Stunden.
+    text = re.sub(r"\d{40,}", " ", text[:MAX_TEXT])
     text = _reparieren(text.replace("\r", ""))
     schema = schema_erkennen(text)
     roh = schema.lesen(_zeilen(text), text) if schema else _generisch(text, bekannte)

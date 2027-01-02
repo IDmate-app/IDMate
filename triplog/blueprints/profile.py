@@ -7,7 +7,6 @@ Shared helpers are pulled from app at import time, like the other blueprints
 (registration happens at the end of app.py, so the namespace is then complete).
 """
 
-import io
 import os
 
 from flask import Blueprint, jsonify, render_template, request
@@ -15,6 +14,7 @@ from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
 import login_state
+from images import open_image
 from app import (MAP_STYLES, UI_THEMES, _MAX_ICON_BYTES, _USER_AVATAR_DIR,
                  _translations, _validate_password,
                  generate_password_hash, get_db, get_language, log)
@@ -106,8 +106,7 @@ def upload_user_avatar():
         return jsonify({"error": _t["profile_err_file_too_large"]}), 400
     # Normalize to 128x128, transparent-centered, always save as PNG.
     try:
-        img = Image.open(io.BytesIO(data))
-        img = img.convert("RGBA")
+        img = open_image(data).convert("RGBA")
         img.thumbnail((128, 128), Image.Resampling.LANCZOS)
         thumb = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
         thumb.paste(img, ((128 - img.size[0]) // 2, (128 - img.size[1]) // 2), img)

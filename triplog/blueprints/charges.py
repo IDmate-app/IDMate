@@ -1769,7 +1769,7 @@ def charge_external_beleg():
     else:
         bild = None
         data = request.get_json(silent=True) or {}
-        text = str(data.get("text") or request.form.get("text") or "")
+        text = str(data.get("text") or request.form.get("text") or "")[:beleg.MAX_TEXT]
     if not text.strip():
         return jsonify({"error": _t["err_no_file"]}), 400
     db = get_db()
