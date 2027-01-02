@@ -1651,6 +1651,7 @@
   "admin_carrier_stats_title": "Betreiber im Zeitraum",
   "err_no_fields": "Keine Felder",
   "err_not_found": "Nicht gefunden",
+  "err_csv_encoding": "Bitte die CSV-Datei in UTF-8 oder Windows-1252 speichern.",
   "err_invalid_value": "Ungültiger Wert.",
   "err_no_encryption": "Nicht gespeichert: Es gibt keinen Schlüssel zum Verschlüsseln. Bitte SECRET_KEY setzen und neu starten.",
   "err_no_file": "Keine Datei",

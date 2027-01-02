@@ -17,6 +17,7 @@ import diagnose
 import diagnose_anon
 import fahrzeugmodell as fm
 import migrations
+from input_checks import integer, optional_number
 import trip_check
 from app import (ENCRYPTED_SETTINGS, _ALL_FIELDS, _annotate_gaps, _capacity_points,
                  _capacity_trend, _find_odo_gaps, _get_charge_efficiency,
@@ -193,7 +194,7 @@ def diagnostics_trip_save(trip_id):
                     if v is None:
                         raise ValueError(k)
                 else:
-                    v = None if v in ("", None) else float(v)
+                    v = optional_number(v)
                     if v is not None and k.startswith("soc") and not 0 <= v <= 100:
                         raise ValueError(k)
                 new[k] = v
@@ -285,7 +286,7 @@ def diagnostics_ack():
 @admin_required
 def diagnostics_log():
     level = (request.args.get("level") or "WARNING").upper()
-    return jsonify({"lines": diagnose.log_lines(level, limit=int(request.args.get("limit", 300)))})
+    return jsonify({"lines": diagnose.log_lines(level, limit=integer(request.args.get("limit", 300)))})
 
 
 def _buffer(device):

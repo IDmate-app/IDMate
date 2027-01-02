@@ -1651,6 +1651,7 @@
   "admin_carrier_stats_title": "Carriers in the range",
   "err_no_fields": "No fields",
   "err_not_found": "Not found",
+  "err_csv_encoding": "Save the CSV file as UTF-8 or Windows-1252.",
   "err_invalid_value": "Invalid value.",
   "err_no_encryption": "Not saved: there is no key to encrypt with. Please set SECRET_KEY and restart.",
   "err_no_file": "No file",
