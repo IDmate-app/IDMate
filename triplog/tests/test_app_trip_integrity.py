@@ -185,3 +185,50 @@ def test_charge_rebuild_and_map_accept_a_single_zero(admin, db, app_module, lat,
     assert bool(db.execute("SELECT location_name FROM charge_sessions").fetchone()[0]) == valid
     html = admin.get("/charges/1").get_data(as_text=True)
     assert ('id="detailMap"' in html) == valid
+
+
+def test_split_edges_and_deletions_survive_a_rescan(admin, db, monkeypatch):
+    monkeypatch.setattr(detector, "get_influx", lambda *a, **k: None)
+    original = trip(10)
+    insert(db, dict(original, manual_fields="start"))
+    result = admin.post("/api/trips/1/split", json={"at": "2026-07-14T10:15:00"})
+    assert result.status_code == 200
+    parts = result.json["ids"]
+    for _ in range(2):
+        detector.save_trips(db, [dict(original)])
+    rows = db.execute("SELECT distance_km, manual_fields FROM trips ORDER BY start_time").fetchall()
+    assert len(rows) == 2 and sum(r[0] for r in rows) == 20
+    assert rows[0][1] == "end,start" and rows[1][1] == "start"
+    assert admin.post("/api/trips/merge", json={"ids": parts}).status_code == 200
+    merged, = db.execute("SELECT id, manual_fields FROM trips")
+    assert merged["manual_fields"] == "start"
+    assert admin.delete(f"/api/trips/{merged['id']}").status_code == 200
+    detector.save_trips(db, [dict(original)])
+    assert db.execute("SELECT count(*) FROM trips").fetchone()[0] == 0
+    assert detector.save_trips(db, [dict(original)], insert_only=True) == 1
+    assert db.execute("SELECT distance_km FROM trips").fetchone()[0] == 20
+
+
+def test_deleting_trip_of_inactive_vehicle_keeps_the_track(admin, db):
+    db.execute("INSERT INTO vehicles (plate,device) VALUES ('EV2','second')")
+    insert(db, dict(trip(9), device="second", is_gpx=1))
+    db.execute("INSERT INTO gpx_waypoints(trip_id,seq,timestamp,lat,lon) VALUES (1,0,'2026-07-14T08:00:00Z',50,9)")
+    db.commit()
+    assert admin.delete("/api/trips/1").status_code == 404
+    assert db.execute("SELECT count(*) FROM gpx_waypoints WHERE trip_id=1").fetchone()[0] == 1
+
+
+def test_repeated_csv_with_minute_resolution_and_meter_intervals(admin, db, monkeypatch):
+    monkeypatch.setattr(detector, "get_influx", lambda *a, **k: None)
+    monkeypatch.setattr("geocoder.geocode_trips", lambda *a, **k: 0)
+    insert(db, dict(trip(10), start_time="2026-07-14T10:00:27"))
+    trips = ("created,Datum,Uhrzeit Start,Uhrzeit Ende,Start LAT,Start LON,Ende LAT,Ende LON,Start ODO,Ende ODO,Start SOC,Ende SOC,Aussen Temp\n"
+             ",14.07.2026,10:00,10:45,,,,,1000,1020,,,\n")
+    meter = ("Datum,Auto,Zaehlerstand_Anfang,Zaehlerstand_Ende,Verbrauch_kWh,Tibber_Preis_kWh,Tibber_Grundgebuehr_15m,Odometer\n"
+             "2026-10-25T02:00:00,EV1,1,3,2,,,\n2026-10-25T02:00:00,EV1,3,5,2,,,\n"
+             "2026-10-25T03:00:00,EV1,2,4,2,,,\n")
+    for _ in range(2):
+        for url, text in (("/api/import", trips), ("/api/charge/import", meter)):
+            assert admin.post(url, data={"file": (io.BytesIO(text.encode()), "data.csv")}).status_code == 200
+    assert db.execute("SELECT SUM(distance_km) FROM trips").fetchone()[0] == 20
+    assert db.execute("SELECT SUM(kwh) FROM charge_readings").fetchone()[0] == 4

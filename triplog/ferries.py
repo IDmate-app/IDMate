@@ -250,8 +250,8 @@ def _coast_hop(a, b, land_fn):
     Rostock): the ferry is no way to get further, whatever the charge."""
     try:
         prof = wr.route_profile(land_fn(a[0], a[1], b[0], b[1]))
-    except Exception:
-        return False
+    except Exception as error:
+        raise RuntimeError("routing service unavailable") from error
     return bool(prof) and (prof.get("ferry_km") or 0) <= wr.MAX_FERRY_KM and prof["km"] <= ROAD_NEAR_KM
 
 
@@ -261,8 +261,8 @@ def _by_road(lat, lon, b, cruise, points, land_fn):
     clutters the map."""
     try:
         prof = wr.route_profile(land_fn(lat, lon, b[0], b[1]))
-    except Exception:
-        return False
+    except Exception as error:
+        raise RuntimeError("routing service unavailable") from error
     if not prof or (prof.get("ferry_km") or 0) > wr.MAX_FERRY_KM:
         return False
     left = wr.range_along_route(cruise["left"], cruise["model"], cruise.get("temp"),
@@ -390,6 +390,8 @@ def drop_long_ferry_parts(isochrone, lat, lon, kms):
     if short is None or not isochrone:
         return isochrone
     land = _area_on_land(lat, lon, kms)
+    if land is None:
+        raise RuntimeError("land contour unavailable")
     return keep_by_road(isochrone, lat, lon, land, short)
 
 
@@ -461,8 +463,8 @@ def _run(device, lat, lon, cruise, points, route_fn=None, area_fn=None, osm_fn=N
                         via = prof["km"]
                         left = wr.range_along_route(cruise["left"], cruise["model"], cruise.get("temp"),
                                                     prof, points, time.time(), until_km=via)
-                except Exception:
-                    left = None
+                except Exception as error:
+                    raise RuntimeError("terminal route unavailable") from error
                 energy_at[tk] = (left, via)
             left, via = energy_at[tk]
             if left is None or left <= 0:

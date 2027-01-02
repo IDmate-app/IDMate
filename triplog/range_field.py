@@ -77,8 +77,8 @@ def arrival(remaining_kwh, model, temp_now, lat0, lon0, lat1, lon1, points, now,
     route_fn = route_fn or wr._route
     try:
         prof = wr.route_profile(route_fn(lat0, lon0, lat1, lon1))
-    except Exception:
-        prof = None
+    except Exception as error:
+        raise RuntimeError("routing service unavailable") from error
     if not prof or prof["km"] < 1:
         return None
     end, ferry, name = prof["km"], False, ""

@@ -1218,8 +1218,8 @@ def auto_categorize(db):
     result = db.execute(
         """UPDATE trips SET purpose = ?
            WHERE (purpose IS NULL OR purpose = '')
-             AND start_time < datetime('now', '-7 days')""",
-        (priv_name,),
+             AND datetime(start_time) < datetime(?)""",
+        (priv_name, (datetime.now(LOCAL_TZ) - timedelta(days=7)).replace(tzinfo=None).isoformat()),
     )
     if result.rowcount > 0:
         db.commit()

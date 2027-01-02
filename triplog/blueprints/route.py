@@ -50,14 +50,16 @@ DEPART_MAX_S = 14 * 86400
 DB_LINE_POINTS = 1500
 
 _last_search = [0.0]
+_search_lock = threading.Lock()
 
 
 def _turn():
     """The public Nominatim takes at most one request a second (search and reverse share it)."""
-    wait = 1.1 - (time.time() - _last_search[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last_search[0] = time.time()
+    with _search_lock:
+        wait = 1.1 - (time.monotonic() - _last_search[0])
+        if 0 < wait <= 1.1:
+            time.sleep(wait)
+        _last_search[0] = time.monotonic()
 
 
 def _now_iso():

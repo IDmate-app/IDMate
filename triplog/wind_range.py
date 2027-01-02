@@ -394,8 +394,15 @@ def _route(lat0, lon0, lat1, lon1, use_ferry=None):
             "directions_options": {"units": "kilometers"}}
     req = urllib.request.Request(config.VALHALLA_URL + "/route", data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=ROUTE_TIMEOUT_S) as r:
-        return json.loads(r.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=ROUTE_TIMEOUT_S) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except urllib.error.HTTPError as error:
+        # Valhalla returns 400 for unconnected points. Other errors,
+        # e.g. a server outage, cannot be used to infer missing roads.
+        if error.code == 400 and json.loads(error.read()).get("error_code") in (170, 171, 442):
+            return None
+        raise
 
 
 def route_profile(resp):

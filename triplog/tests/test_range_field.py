@@ -138,7 +138,7 @@ def test_long_ferry_ends_the_range_at_the_terminal():
 
 def test_too_few_routes_is_no_rim():
     def none(*a, **k):
-        raise OSError("no route")
+        return None  # the router answered, there is no road here
     assert rf.probe(40.0, MODEL, 15, LAT, LON, [], 0, [190] * N, route_fn=none) is None
 
 
@@ -283,8 +283,7 @@ def test_background_pass_wires_estimate_field_and_render(app_module, db, monkeyp
     cruise = {"left": 40.0, "model": MODEL, "temp": 15, "v_eval": 110, "mode": "model", "km": 190}
 
     def inputs(d, v):
-        inputs.cruise = cruise
-        return (LAT, LON, [190])
+        return (LAT, LON, [190], cruise)
     monkeypatch.setattr(app_module, "_range_inputs", inputs)
     monkeypatch.setattr(wr, "_route", _road(lambda th: 130.0 if th < 180 else 80.0))
     ra._fail_at.clear(); ra._took.clear()
@@ -311,8 +310,7 @@ def test_point_check_answers_for_one_place(app_module, db, monkeypatch):
     cruise = {"left": 40.0, "model": MODEL, "temp": 15, "v_eval": 110, "mode": "model", "km": 190}
 
     def inputs(d, v):
-        inputs.cruise = cruise
-        return (LAT, LON, [190])
+        return (LAT, LON, [190], cruise)
     monkeypatch.setattr(app_module, "_range_inputs", inputs)
     monkeypatch.setattr(wr, "_route", _road())
     db.execute("INSERT INTO vehicles (id, plate, device) VALUES (1, 'EV1', 'devC')")
@@ -467,3 +465,20 @@ def test_vehicle_state_says_which_vehicle_it_is(app_module, db, monkeypatch):
         assert c.get("/api/vehicle-state").get_json() == {"device_seen": "devB", "vehicle_id": 2}
         html = c.get("/").get_data(as_text=True)
         assert "state.vehicle_id !== PAGE_VEHICLE" in html and "const PAGE_VEHICLE = 2;" in html
+
+
+def test_outage_is_distinct_from_no_road(db, monkeypatch):
+    import pytest
+    import range_area as ra
+    import ferries
+
+    def down(*args):
+        raise OSError("offline")
+
+    with pytest.raises(RuntimeError):
+        rf.probe(40, MODEL, 15, LAT, LON, [], 0, [190] * N, route_fn=down)
+    with pytest.raises(RuntimeError):
+        ferries._coast_hop((LAT, LON), (LAT + 1, LON), down)
+    monkeypatch.setattr(ra, "_fail_at", {})
+    assert ra.render_if_due(db, "offline", LAT, LON, [190], field_fn=down) == "failed"
+    assert ra.load_last(db, "offline") is None

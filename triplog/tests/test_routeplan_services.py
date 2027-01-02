@@ -241,3 +241,21 @@ def test_networks_and_the_grid():
     assert idx.near((0.1, 0.1), 100.0, 100) == [a]
     assert idx.near((0.1, 0.1), 5.0, 0) == []
     assert charger_name(a) == "IONITY · 150 kW" and charger_name(b) == "Stadtwerke Irgendwo · 50 kW"
+
+
+def test_alternate_lines_with_the_same_endpoints_keep_separate_heights():
+    from routeplan import heights
+    heights.clear()
+    calls = []
+
+    def terrain(url, body, timeout):
+        points = json.loads(body)["shape"]
+        calls.append(points)
+        return json.dumps({"height": [n + 10 + round(1000 * (p["lat"] - 50)) for n, p in enumerate(points)]})
+
+    north = [(50, 9), (50.2, 9.1), (50, 9.2)]
+    south = [(50, 9), (49.8, 9.1), (50, 9.2)]
+    for line in (north, south, south, north):
+        heights.for_line(terrain, "http://local", line)
+    assert len(calls) == 2
+    heights.clear()

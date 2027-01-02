@@ -1759,7 +1759,7 @@ def range_area_api():
     except (KeyError, ValueError):
         return jsonify({"status": "error", "error": "bad request"}), 400
     if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not 1 <= len(kms) <= 2 \
-            or not all(5 <= k <= 1000 for k in kms):
+            or not all(5 <= k <= range_area.MAX_KM for k in kms):
         return jsonify({"status": "error", "error": "bad request"}), 400
     return jsonify(range_area.area(lat, lon, kms))
 
@@ -1801,10 +1801,10 @@ def range_check():
     try:
         v = db.execute("SELECT * FROM vehicles WHERE device = ?", (active_device(),)).fetchone()
         inp = _range_inputs(db, v) if v and v["device"] else None
-        cruise = getattr(_range_inputs, "cruise", None) if inp else None
+        cruise = inp[3] if inp else None
         if not inp or not cruise or not cruise.get("model"):
             return jsonify({"status": "error", "error": "no_model"})
-        lat0, lon0, kms = inp
+        lat0, lon0, kms, _ = inp
         pts_w = []
         if config.WIND_SOURCE:
             import wind
@@ -1812,8 +1812,11 @@ def range_check():
     finally:
         db.close()
     v_fix = cruise["v_eval"] if cruise.get("mode") == "drive" else None
-    a = range_field.arrival(cruise["left"], cruise["model"], cruise.get("temp"), lat0, lon0, lat1, lon1,
-                            pts_w, time.time(), v_fixed=v_fix)
+    try:
+        a = range_field.arrival(cruise["left"], cruise["model"], cruise.get("temp"), lat0, lon0, lat1, lon1,
+                                pts_w, time.time(), v_fixed=v_fix)
+    except RuntimeError:
+        return jsonify({"status": "error", "error": "routing_unavailable"}), 503
     if a is None:
         return jsonify({"status": "noroute"})
     import ferries
@@ -1883,7 +1886,7 @@ def ferries_start():
     try:
         v = db.execute("SELECT * FROM vehicles WHERE device = ?", (active_device(),)).fetchone()
         inp = _range_inputs(db, v) if v and v["device"] else None
-        cruise = getattr(_range_inputs, "cruise", None) if inp else None
+        cruise = inp[3] if inp else None
         if not inp or not cruise or not cruise.get("model"):
             return jsonify({"status": "error", "error": "no_model"})
         points = []
@@ -1929,11 +1932,11 @@ def _range_inputs(db, v):
         hi = fb if fb and fb > 0 else None
     if lat is None or lon is None or hi is None:
         return None
-    kms = [k for k in ([lo, hi] if lo is not None else [hi]) if 5 <= k <= 1000]
+    import range_area
+    kms = [k for k in ([lo, hi] if lo is not None else [hi]) if 5 <= k <= range_area.MAX_KM]
     if not kms:
         return None
-    _range_inputs.cruise = cruise if (cruise.get("km") or 0) > 0 else None
-    return (lat, lon, kms)
+    return (lat, lon, kms, cruise if (cruise.get("km") or 0) > 0 else None)
 
 
 def _range_area_vehicle(db, v):
@@ -1944,8 +1947,7 @@ def _range_area_vehicle(db, v):
     inp = _range_inputs(db, v)
     if not inp:
         return None
-    lat, lon, kms = inp
-    cruise = getattr(_range_inputs, "cruise", None)
+    lat, lon, kms, cruise = inp
     dirs, pts_w, field_fn = None, [], None
     if config.WIND_SOURCE:
         import wind

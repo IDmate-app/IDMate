@@ -1460,7 +1460,8 @@ def delete_charge_range():
     )
     deleted = cur.rowcount
     db.commit()
-    rebuild_charge_sessions(db, since=since)
+    if deleted:
+        rebuild_charge_sessions(db, since=since)
     db.close()
     return jsonify({"ok": True, "deleted": deleted})
 

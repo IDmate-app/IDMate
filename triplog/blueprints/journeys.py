@@ -318,12 +318,8 @@ def journey_detail(journey_id):
             (veh["plate"], journey["date_from"], journey["date_to"]),
         ).fetchall()
     else:
-        charges = db.execute(
-            """SELECT * FROM charge_sessions
-               WHERE date(start_time) >= date(?) AND date(start_time) <= date(?)
-               ORDER BY start_time""",
-            (journey["date_from"], journey["date_to"]),
-        ).fetchall()
+        # No vehicle to bind the plate to. Never mix in other cars.
+        charges = []
     vehicles = db.execute("SELECT plate, name FROM vehicles").fetchall()
     vehicle_names = {v["plate"]: v["name"] or v["plate"] for v in vehicles}
     op_icon_map = _operator_icon_map(db)
