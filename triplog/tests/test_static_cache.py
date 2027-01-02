@@ -35,3 +35,22 @@ def test_own_assets_carry_a_version_stamp(client):
     for name in ("idmate.css", "idmate.js", "basemap.js", "kartenauto.js", "spline.js"):
         assert f"/static/{name}?v={config.VERSION}" in html, name
     assert f"/static/beleg.js?v={config.VERSION}" in client.get("/charges").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("path", ["/static/idmate.js", "/static/sw.js"])
+@pytest.mark.parametrize("method", ["GET", "HEAD"])
+def test_worker_and_assets_cannot_overwrite_a_concurrent_login(client, path, method):
+    # A worker's user agent may differ from the page. A late asset response
+    # must not replace the browser session that now holds passkey options.
+    with client.session_transaction() as state:
+        state["_fresh"] = True
+        state["_id"] = "page"
+    response = client.open(path, method=method, headers={"User-Agent": "Worker"})
+    assert response.status_code == 200
+    assert response.headers.getlist("Set-Cookie") == []
+    with client.session_transaction() as state:
+        assert state["_fresh"]
+    # Page responses still perform the usual session protection.
+    assert client.get("/profile", headers={"User-Agent": "Worker"}).status_code == 200
+    with client.session_transaction() as state:
+        assert not state["_fresh"]

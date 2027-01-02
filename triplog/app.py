@@ -35,6 +35,7 @@ except ImportError:
     _TOTP_AVAILABLE = False
 
 from flask import Flask, render_template, request, jsonify, Response, redirect, url_for, session, send_from_directory, abort, g
+from flask.sessions import SecureCookieSessionInterface
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from flask_wtf.csrf import CSRFProtect, generate_csrf
 from werkzeug.security import generate_password_hash as _werkzeug_hash, check_password_hash as _werkzeug_check
@@ -228,6 +229,26 @@ def _invoice_safe(value):
     while esc.startswith("<br>"):
         esc = esc[4:]
     return Markup(esc)
+
+
+def _asset_read():
+    return request.method in ("GET", "HEAD") and request.endpoint in ("static", "service_worker")
+
+
+class AssetAwareSessions(SecureCookieSessionInterface):
+    def save_session(self, app, session, response):
+        # Worker requests can have a different User-Agent. Flask-Login then
+        # marks their copy of the session as stale. Sending that cookie back
+        # can erase a passkey registration started in parallel by the page.
+        # Keep the access checks, but only let the page update its session.
+        if _asset_read():
+            if session.accessed:
+                response.vary.add("Cookie")
+            return
+        super().save_session(app, session, response)
+
+
+app.session_interface = AssetAwareSessions()
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["SESSION_COOKIE_SECURE"] = True
@@ -301,7 +322,7 @@ def set_security_headers(response):
     )
     # CSRF: refresh cookie + inject fetch-wrapper into HTML responses.
     # direct_passthrough = files (send_from_directory) — must not touch body.
-    if not response.direct_passthrough:
+    if not response.direct_passthrough and not _asset_read():
         response.set_cookie(
             "csrf_token", generate_csrf(),
             secure=True, httponly=False, samesite="Strict",
