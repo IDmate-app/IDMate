@@ -52,6 +52,7 @@ This guide covers four topics:
 In [.env](../.env):
 
 ```env
+MQTT_BIND=127.0.0.1
 MQTT_PORT=3005
 MQTT_DATA_TOPIC=tele/+/data
 # AES-256 key (32 bytes hex). Generate with: openssl rand -hex 32
@@ -71,7 +72,7 @@ openssl rand -hex 32
 > With multiple sticks they must **all use the same AES key** — the vehicles are
 > distinguished by their **topic** (see [section 3](#3-add-a-vehicle-and-map-mqtt-data)).
 
-Start the stack and, if you like, give the broker a sign-in with `MQTT_USERS` — details in
+For a stick, configure the LAN or VPN address in `MQTT_BIND` and the app and device accounts in `MQTT_USERS` before starting. See
 [mosquitto/README.md](../mosquitto/README.md).
 
 ### 1.2 Stick side: configure via Web UI
@@ -83,7 +84,7 @@ On first boot the stick opens a **WiFi access point**. Open the config page ther
 |---------------|-------------------------|-------------------------------------------------------|
 | Host          | `192.168.x.y`          | LAN IP of the IDmate server (or DDNS, see section 2)  |
 | Port          | `3005`                  | = `MQTT_PORT` from `.env`                              |
-| Username/Pass | (optional)              | needed once `MQTT_USERS` is set in `.env`              |
+| Username/Pass | `vw_id` and password    | use the device account matching the topic              |
 | Topic prefix  | `tele/vw_id`           | determines the **device name** (see section 3)         |
 | AES-256 key   | `<the same 64 hex>`     | = `MQTT_AES_KEY` from `.env`                            |
 
@@ -95,31 +96,11 @@ derived automatically from the last topic segment (`tele/vw_id` → `vw_id`).
 > runs as plain MQTT — confidentiality comes from the AES-256-CBC encryption **in the
 > payload**, not from transport encryption. `MQTT_TLS` therefore stays `0`.
 
-### 1.3 Router port forwarding (external access only)
+### 1.3 Remote access
 
-**Inside the same LAN NO port forwarding is needed** — the stick talks to the LAN IP directly.
-
-You only need port forwarding if the stick should reach the server **over LTE / on the road**
-(SIM variant) or if an external service needs access. In that case forward in the router:
-
-| External port | → Target (LAN IP : port) | Service             |
-|---------------|--------------------------|---------------------|
-| `3005`        | `192.168.x.y:3005`      | MQTT (telemetry)    |
-| `3004`        | `192.168.x.y:3004`      | Triplog (webhook)   |
-
-**Fritz!Box:** Internet → Permit Access → Port Sharing → "Add Device for Sharing"
-→ pick the device → new sharing (TCP, port 3005 → 3005). Same for 3004.
-
-**Synology router (SRM):** Network Center → Port Forwarding → Create → TCP, external/internal port.
-
-**Generic:** In the router under "Port Forwarding / Virtual Server" add a TCP rule
-*external 3005 → LAN-IP:3005*.
-
-> **Security:** As delivered, the broker lets **everyone** in who reaches the port. Before you
-> forward port 3005, enter a user and password in every stick and set `MQTT_USERS` in `.env`
-> (see [mosquitto/README.md](../mosquitto/README.md)). The telemetry itself is AES-encrypted, but
-> without a sign-in anyone can send to your server and watch when which vehicle sends.
-> Never forward the InfluxDB port (3001).
+Use a private network or VPN for the broker. Plain MQTT sends the credentials
+in clear text. Do not forward ports 3005 or 3001 to the public internet.
+For webhooks, configure a trusted HTTPS reverse proxy.
 
 ---
 
@@ -140,10 +121,8 @@ or Home Assistant can reliably find the server from outside, you need a **DDNS n
      ```bash
      */5 * * * * curl -s "https://www.duckdns.org/update?domains=myidmate&token=<TOKEN>&ip="
      ```
-3. **Router port forwarding** as in [section 1.3](#13-router-port-forwarding-external-access-only)
-   (3005 for MQTT, 3004 for the webhook).
-4. On the stick set the MQTT host to `myidmate.duckdns.org`, port `3005`.
-   In Home Assistant set the webhook URL to `http://myidmate.duckdns.org:3004/api/charge/reading`.
+3. Configure an HTTPS proxy and set TRUST_PROXY=1 behind that proxy.
+   Use the HTTPS URL for the webhook and a private connection for MQTT.
 
 ### 2.2 Option B: Synology DDNS + reverse proxy
 
@@ -158,13 +137,8 @@ or Home Assistant can reliably find the server from outside, you need a **DDNS n
    Synology certificate. The charge webhook is then
    `https://idmate.xxx.synology.me/api/charge/reading`.
 3. **MQTT (port 3005, TCP — not HTTP):** MQTT does **not** run through the HTTP reverse proxy.
-   For external MQTT access either
-   - router port forwarding `3005 → 3005` (see 1.3), **or**
-   - a VPN to the home network, or a TCP proxy with TLS in front of the broker
-     (see [mosquitto/README.md](../mosquitto/README.md); not for the LTE stick, its modem has no MQTT-TLS).
-
-> **Rule of thumb:** A reverse proxy is ideal for **HTTP(S)** (Triplog/webhook). **MQTT** is
-> its own TCP protocol → use direct port forwarding with a broker sign-in or a VPN, not the HTTP proxy.
+   Use a private connection or a VPN. See [mosquitto/README.md](../mosquitto/README.md).
+   The LTE modem lacks MQTT-TLS.
 
 ---
 
@@ -350,7 +324,7 @@ curl -X POST "http://192.168.x.y:3004/api/charge/reading" \
 - [ ] `MQTT_AES_KEY` generated with `openssl rand -hex 32` — identical in `.env` **and** the stick
 - [ ] Stack started, Triplog reachable on `:3004`, `/setup` wizard completed
 - [ ] Stick Web UI: MQTT host/port/topic-prefix/AES key set
-- [ ] (External) router port forwarding 3005/3004 **or** DDNS + reverse proxy configured; before forwarding 3005: `MQTT_USERS` set
+- [ ] (External) private MQTT connection, device credentials and HTTPS reverse proxy configured
 - [ ] Without a reverse proxy in front of `:3004`: `TRUST_PROXY=0`
 - [ ] Vehicle added under **Admin → Vehicles**, `device` = topic-prefix suffix
 - [ ] `mosquitto_sub` shows incoming telegrams, UI shows live values

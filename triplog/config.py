@@ -1,4 +1,5 @@
 import os
+import re
 
 VERSION = "1.2.393"
 # Projektseite, steht in den Fusszeilen der Ausdrucke
@@ -134,7 +135,7 @@ def learn_influx_type_conflict(err_text):
 # Auth
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
 # Is a reverse proxy in front? Then its X-Forwarded-* headers name the visitor.
-TRUST_PROXY = os.environ.get("TRUST_PROXY", "1").strip().lower() not in ("0", "false", "no", "off")
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "0").strip().lower() in ("1", "true", "yes", "on")
 
 # SQLite
 DB_PATH = os.environ.get("DB_PATH", "/data/triplog.db")
@@ -218,9 +219,13 @@ elif INFLUX_TOKEN.startswith("change-me"):
 if MQTT_TOPIC and not MQTT_AES_KEY:
     _warn("MQTT_TOPIC subscribed but MQTT_AES_KEY empty — incoming AES-CBC payloads "
           "cannot be decrypted.")
-elif MQTT_AES_KEY and not MQTT_AES_KEY.strip("0"):
+elif MQTT_AES_KEY and not "".join(MQTT_AES_KEY.split()).strip("0"):
+    MQTT_AES_KEY = ""
     _warn("MQTT_AES_KEY is the public example key (all zeros) — anyone who reaches the broker can read and "
           "send telemetry. Generate one (openssl rand -hex 32) and enter it in .env and in every stick.")
+elif MQTT_AES_KEY and not re.fullmatch(r"[a-fA-F0-9]{64}", MQTT_AES_KEY):
+    MQTT_AES_KEY = ""
+    _warn("MQTT_AES_KEY must be 32 bytes encoded as hex. Telemetry disabled.")
 if CHARGE_WEBHOOK_TOKEN == "":
     _warn("CHARGE_WEBHOOK_TOKEN empty — /api/charge/reading webhook will refuse "
           "all requests (returns 503).")

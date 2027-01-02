@@ -44,14 +44,14 @@ def test_broker_user_of_the_app(tmp_path):
     assert _python(code, tmp_path).stdout == " \n"
 
 
-@pytest.mark.parametrize("value,proxy", [("", True), ("1", True), ("0", False), ("off", False)])
+@pytest.mark.parametrize("value,proxy", [("", False), ("1", True), ("0", False), ("off", False)])
 def test_forwarded_headers_count_only_behind_a_proxy(tmp_path, value, proxy):
     code = ("import app; print(type(app.app.wsgi_app).__name__ == 'ProxyFix', "
             "app.SERVE_OPTIONS['clear_untrusted_proxy_headers'])")
     assert _python(code, tmp_path, TRUST_PROXY=value).stdout.split("\n")[-2] == f"{proxy} {not proxy}"
 
 
-def _broker(tmp_path, users):
+def _broker(tmp_path, users, bind="127.0.0.1"):
     """entrypoint.sh in a folder of its own, with stand-ins for the broker programs."""
     root, tools = tmp_path / "root", tmp_path / "tools"
     for d in (root / "mosquitto/config", root / "mosquitto/data", root / "tmp", tools):
@@ -65,7 +65,7 @@ def _broker(tmp_path, users):
     script = re.sub(r'"/(mosquitto|tmp)/', rf'"{root}/\1/', script)
     (tmp_path / "entrypoint.sh").write_text(script)
     r = subprocess.run(["sh", str(tmp_path / "entrypoint.sh")], text=True, capture_output=True, timeout=20,
-                       env={"PATH": f"{tools}:{os.environ['PATH']}", "MQTT_USERS": users})
+                       env={"PATH": f"{tools}:{os.environ['PATH']}", "MQTT_USERS": users, "MQTT_BIND": bind})
     return r, (root / "mosquitto/config/mosquitto.conf"), root / "mosquitto/passwd", root / "tmp/health.args"
 
 
@@ -138,6 +138,33 @@ def test_container_hands_over_old_data_and_drops_root(tmp_path):
     assert (data / "other.txt").owner() == "root"                # only what the app writes
 
 
-def test_container_starts_as_root_where_the_data_cannot_be_handed_over(tmp_path):
+def test_container_refuses_to_start_as_root_where_the_data_cannot_be_handed_over(tmp_path):
     data, r = _container(tmp_path, "no-such-user")
-    assert r.returncode == 0 and r.stdout == "root\n" and "running as root" in r.stderr and (data / "media/new.png").exists()
+    assert r.returncode != 0 and not r.stdout and "refusing to run as root" in r.stderr
+    assert not (data / "media/new.png").exists()
+    assert sqlite3.connect(data / "triplog.db").execute("SELECT COUNT(*) FROM t").fetchone() == (0,)
+
+
+def test_remote_broker_is_opt_in_and_requires_separate_accounts(tmp_path):
+    compose = (REPO / "docker-compose.yml").read_text()
+    assert '"${MQTT_BIND:-127.0.0.1}:${MQTT_PORT:-3005}:1883"' in compose
+    assert 'MQTT_BIND=${MQTT_BIND:-127.0.0.1}' in compose
+    for accounts in ("", "driver:abc", "app:abc,app:c", "app:abc,healthcheck:c", "app:a,+:c", "app:a,"):
+        result, *_ = _broker(tmp_path, accounts, "0.0.0.0")
+        assert result.returncode != 0 and "started" not in result.stdout
+    result, conf, *_ = _broker(tmp_path, "app:a,car1:x,car2:y", "192.0.2.1")
+    assert result.returncode == 0, result.stderr
+    acl = conf.parents[1] / "acl"
+    assert "allow_anonymous false" in conf.read_text() and f"acl_file {acl}" in conf.read_text()
+    assert acl.read_text().splitlines() == [
+        "user app", "topic read #", "topic write tele/+/cfg",
+        "user car1", "topic write tele/car1/data", "topic read tele/car1/cfg",
+        "user car2", "topic write tele/car2/data", "topic read tele/car2/cfg",
+        "user healthcheck", "topic read $SYS/broker/uptime"]
+
+
+def test_invalid_stick_keys_disable_telemetry(tmp_path):
+    for key in ("0000", "00 " * 32, "0" * 64, "ab", "z" * 64, "01" * 33):
+        r = _python("import config; print(bool(config.MQTT_AES_KEY))", tmp_path, MQTT_AES_KEY=key)
+        assert r.stdout.strip() == "False" and "MQTT_AES_KEY" in r.stderr
+    assert _python("import config; print(bool(config.MQTT_AES_KEY))", tmp_path, MQTT_AES_KEY="ab"*32).stdout.strip() == "True"

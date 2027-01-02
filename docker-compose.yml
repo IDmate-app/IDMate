@@ -29,7 +29,7 @@ services:
     image: eclipse-mosquitto:2
     restart: unless-stopped
     ports:
-      - "${MQTT_PORT:-3005}:1883"
+      - "${MQTT_BIND:-127.0.0.1}:${MQTT_PORT:-3005}:1883"
     volumes:
       - ./mosquitto:/mosquitto/config
       - mosquitto-data:/mosquitto/data
@@ -37,6 +37,7 @@ services:
     # Synology (docker-compose.local.yml) uses absolute paths:
     # /volume1/docker/idmate/mosquitto/{config,data,certs}
     environment:
+      - MQTT_BIND=${MQTT_BIND:-127.0.0.1}
       - MQTT_DOMAIN=${MQTT_DOMAIN:-localhost}
       # name:password,name:password – set: every client has to sign in (mosquitto/README.md)
       - MQTT_USERS=${MQTT_USERS:-}
@@ -71,7 +72,7 @@ services:
       - DB_PATH=/data/triplog.db
       - SECRET_KEY=${SECRET_KEY:-}
       # 1: a reverse proxy is in front, its X-Forwarded-* headers count. 0: none is.
-      - TRUST_PROXY=${TRUST_PROXY:-1}
+      - TRUST_PROXY=${TRUST_PROXY:-0}
       - LANGUAGE=${LANGUAGE:-DE}
       - TZ=${TZ:-Europe/Berlin}
       - CHARGE_WEBHOOK_TOKEN=${CHARGE_WEBHOOK_TOKEN:-}

@@ -29,7 +29,9 @@ def _entries(html):
 def test_profile_menu_has_only_profile_administration_and_logout(get):
     html = get(1, "/trips")
     menu = html[html.index('class="profile-dropdown"'):]
-    assert re.findall(r'<a href="(/[^"]*)" class="profile-opt', menu) == ["/profile", "/admin", "/logout"]
+    assert re.findall(r'<a href="(/[^"]*)" class="profile-opt', menu) == ["/profile", "/admin"]
+    assert '<form method="post" action="/logout">' in menu and 'name="csrf_token"' in menu
+    assert 'type="submit" class="profile-opt btn-opt logout divider"' in menu
 
 
 def test_every_analysis_page_shows_the_same_tabs(get):

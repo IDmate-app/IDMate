@@ -55,7 +55,7 @@ def test_session_ends_on_the_server(mod, cookie, by):
     copy = _copy(mod, c, cookie)
     assert _status(copy) == 200
     if by == "sign-out":
-        c.get("/logout", base_url=BASE)
+        c.post("/logout", base_url=BASE)
     elif by == "own password":
         assert c.post("/api/change-password", json={"old_password": WORD, "new_password": NEW}, base_url=BASE).status_code == 200
     elif by == "password set by the admin":
@@ -73,7 +73,7 @@ def test_a_new_password_ends_the_other_devices(mod):
 
 def test_sign_out_keeps_the_other_devices(mod):
     here, there = _login(mod, "driver"), _login(mod, "driver")
-    assert here.get("/logout", base_url=BASE).headers["Clear-Site-Data"] == '"cache"'
+    assert here.post("/logout", base_url=BASE).headers["Clear-Site-Data"] == '"cache"'
     assert _status(here) == 401 and _status(there) == 200
 
 
@@ -238,3 +238,16 @@ def test_migration_runs_twice(app_module, db):
     for _ in range(2):
         migrations.m095_user_sessions(db, logging.getLogger("test"))
     assert db.execute("SELECT value FROM settings WHERE key = 'old_sessions_until'").fetchone()[0] == "5"
+
+
+def test_logout_needs_a_form_token_and_pages_are_not_cached(mod, monkeypatch):
+    c = _login(mod, "driver")
+    monkeypatch.setitem(mod.app.config, "WTF_CSRF_ENABLED", True)
+    assert c.get("/logout", base_url=BASE).status_code == 405
+    assert c.post("/logout", base_url=BASE).status_code == 400
+    for path in ("/profile", "/api/passkeys"):
+        r = c.get(path, base_url=BASE)
+        assert r.status_code == 200 and r.cache_control.no_store and r.cache_control.private
+    r = c.post("/logout", base_url=BASE, headers={"Referer": BASE + "/profile"},
+               data={"csrf_token": c.get_cookie("csrf_token").value})
+    assert r.headers["Clear-Site-Data"] == '"cache"' and _status(c) == 401

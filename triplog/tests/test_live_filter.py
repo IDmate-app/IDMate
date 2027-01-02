@@ -89,3 +89,23 @@ def test_the_example_key_is_reported(tmp_path):
     from test_deployment import _python
     assert "example key" in _python("import config", tmp_path, MQTT_AES_KEY="0" * 64).stderr
     assert "example key" not in _python("import config", tmp_path, MQTT_AES_KEY=KEY.hex()).stderr
+
+
+def test_mqtt_tls_verifies_the_broker(app_module, monkeypatch):
+    import config
+    import paho.mqtt.client as mqtt
+    import ssl
+
+    monkeypatch.setattr(config, "MQTT_TLS", True)
+    monkeypatch.setattr(config, "INFLUX_TOKEN", "")
+    monkeypatch.setattr("stick_cfg.set_client", lambda client: None)
+
+    def verify(client, *args):
+        assert client._ssl_context
+        assert client._ssl_context.verify_mode == ssl.CERT_REQUIRED
+        assert client._ssl_context.check_hostname and not client._tls_insecure
+        raise SystemExit
+
+    monkeypatch.setattr(mqtt.Client, "connect", verify)
+    with pytest.raises(SystemExit):
+        app_module.background_mqtt()

@@ -39,9 +39,10 @@ INFLUX_TOKEN=<random value>
 INFLUX_DEVICE=id7
 TRIPLOG_PORT=3004
 SECRET_KEY=
-TRUST_PROXY=1
+TRUST_PROXY=0
 LANGUAGE=EN
 TZ=Europe/Berlin
+MQTT_BIND=127.0.0.1
 MQTT_PORT=3005
 MQTT_DATA_TOPIC=tele/+/data
 MQTT_DOMAIN=localhost
@@ -80,12 +81,13 @@ openssl rand -base64 32     # INFLUX_TOKEN, CHARGE_WEBHOOK_TOKEN
 | `INFLUX_DEVICE` | Default device tag | id7 |
 | `TRIPLOG_PORT` | Web app port | 3004 |
 | `SECRET_KEY` | Session secret, also encrypts invoice texts and tokens in the database. Set it and keep a copy: without it those settings have to be entered again. Empty = generated and stored in the database, next to what it protects | — |
-| `TRUST_PROXY` | `1`: a reverse proxy is in front, the visitor's address and the protocol are taken from its `X-Forwarded-*` headers. `0`: the port is used directly and these headers are ignored, otherwise every visitor could claim any address and get around the sign-in lock per address | 1 |
+| `TRUST_PROXY` | `1`: a reverse proxy is in front, the visitor's address and the protocol are taken from its `X-Forwarded-*` headers. `0`: the port is used directly and these headers are ignored, otherwise every visitor could claim any address and get around the sign-in lock per address | 0 |
 | `LANGUAGE` | Server default `DE` / `EN` | DE |
 | `TZ` | Time zone of trips and charges (IANA, e.g. `Europe/Helsinki`) | Europe/Berlin |
+| `MQTT_BIND` | Local by default. For LAN or VPN use the private interface IP and configure MQTT_USERS first | 127.0.0.1 |
 | `MQTT_PORT` | Mosquitto port | 3005 |
 | `MQTT_DATA_TOPIC` | Telemetry topic | `tele/+/data` |
-| `MQTT_USERS` | Sign-in at the broker, `name:password,name:password`; empty = open to everyone who reaches the port ([details](../mosquitto/README.md)) | empty |
+| `MQTT_USERS` | Sign-in at the broker, `app:password,device:password`. Required for an external stick ([details](../mosquitto/README.md)) | empty |
 | `MQTT_AES_KEY` | 32-byte hex key, same as the stick | — |
 | `MQTT_TLS` / `MQTT_DOMAIN` | TLS to the broker / cert host name | 0 / localhost |
 | `CHARGE_WEBHOOK_TOKEN` | Token for the Home Assistant webhook | empty = no auth |
@@ -106,7 +108,7 @@ openssl rand -base64 32     # INFLUX_TOKEN, CHARGE_WEBHOOK_TOKEN
 docker compose pull && docker compose up -d
 ```
 
-The container starts as root once to hand its data over to an unprivileged user and then runs as that user; where a volume does not allow it, the log says so and it runs as root as before.
+The container starts as root once to hand its data over to an unprivileged user and then runs as that user; if ownership or write access fails, startup stops. Fix permissions on the data volume and restart. Set TRUST_PROXY=1 only behind a trusted reverse proxy that replaces forwarded headers and blocks direct access to the app port. Before upgrading with an external stick, configure [MQTT accounts and the private interface](../mosquitto/README.md).
 
 Database migrations run by themselves on start. Images: `linux/amd64`, `linux/arm64`.
 

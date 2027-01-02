@@ -166,7 +166,7 @@ def login():
                            username=request.form.get("username", "") if request.method == "POST" else "")
 
 
-@auth_bp.route("/logout")
+@auth_bp.post("/logout")
 @login_required
 def logout():
     db = get_db()

@@ -278,6 +278,11 @@ def _inject_csp_nonce():
 
 @app.after_request
 def set_security_headers(response):
+    if request.endpoint != "static" and (
+        response.mimetype in ("text/html", "application/json", "text/event-stream")
+        or "Content-Disposition" in response.headers and "attachment" in response.headers["Content-Disposition"]
+    ):
+        response.headers["Cache-Control"] = "private, no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -5039,7 +5044,11 @@ def background_mqtt():
         # Decrypt telemetry data and forward to InfluxDB
         if msg.topic.endswith("/data"):
             parts = msg.topic.split("/")
-            data = _decrypt_payload(raw, parts[1] if len(parts) >= 3 else None)
+            if len(parts) != 3 or not parts[1] or not aes_key:
+                entry["written"] = "bad_topic" if aes_key else "missing_key"
+                _mqtt_messages.appendleft(entry)
+                return
+            data = _decrypt_payload(raw, parts[1])
             if raw and raw[0] == telegram.INFO:
                 entry["decoded"] = stick_info(parts[1]) if len(parts) >= 3 else None
                 entry["info"] = True
@@ -5072,9 +5081,7 @@ def background_mqtt():
     if config.MQTT_USER:
         client.username_pw_set(config.MQTT_USER, config.MQTT_PASS)
     if config.MQTT_TLS:
-        import ssl
-        client.tls_set(cert_reqs=ssl.CERT_NONE)
-        client.tls_insecure_set(True)
+        client.tls_set()  # verify the broker's certificate and hostname
     client.on_connect = on_connect
     client.on_disconnect = on_disconnect
     client.on_message = on_message

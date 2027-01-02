@@ -31,6 +31,10 @@ def _served(app_module, monkeypatch, lines):
         start_response("200 OK", [("Content-Type", "text/plain"), ("Content-Length", "2")])
         return [b"ok"]
 
+    # Exercise a deployment with an explicitly trusted proxy even when the default is direct.
+    if not isinstance(app_module.app.wsgi_app, app_module.ProxyFix):
+        monkeypatch.setattr(app_module.app, "wsgi_app", app_module.ProxyFix(app_module.app.wsgi_app, x_for=1, x_proto=1, x_host=1))
+        monkeypatch.setitem(app_module.SERVE_OPTIONS, "clear_untrusted_proxy_headers", False)
     monkeypatch.setattr(app_module.app.wsgi_app, "app", probe)
     options = {k: v for k, v in app_module.SERVE_OPTIONS.items() if k != "_quiet"}
     server = create_server(app_module.app.wsgi_app, host="127.0.0.1", port=0, **options)
