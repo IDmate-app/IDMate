@@ -138,11 +138,22 @@ def test_container_hands_over_old_data_and_drops_root(tmp_path):
     assert (data / "other.txt").owner() == "root"                # only what the app writes
 
 
-def test_container_refuses_to_start_as_root_where_the_data_cannot_be_handed_over(tmp_path):
+def test_container_starts_as_root_with_a_warning_where_the_data_cannot_be_handed_over(tmp_path):
     data, r = _container(tmp_path, "no-such-user")
-    assert r.returncode != 0 and not r.stdout and "refusing to run as root" in r.stderr
-    assert not (data / "media/new.png").exists()
-    assert sqlite3.connect(data / "triplog.db").execute("SELECT COUNT(*) FROM t").fetchone() == (0,)
+    assert r.returncode == 0 and r.stdout == "root\n" and "WARN: running as root" in r.stderr
+    assert (data / "media/new.png").exists()
+    assert sqlite3.connect(data / "triplog.db").execute("SELECT COUNT(*) FROM t").fetchone() == (1,)
+
+
+@pytest.mark.parametrize("path", ["/triplog.db", "/./triplog.db"])
+def test_container_never_hands_over_the_root_folder(path):
+    if os.getuid() != 0:
+        pytest.skip("needs root")
+    owner = os.stat("/").st_uid
+    r = subprocess.run(["sh", str(APP / "docker-entrypoint.sh"), "echo", "started"], text=True, capture_output=True,
+                       timeout=30, env={**os.environ, "DB_PATH": path})
+    assert r.returncode == 0 and r.stdout == "started\n" and "WARN: running as root" in r.stderr
+    assert os.stat("/").st_uid == owner
 
 
 def test_remote_broker_is_opt_in_and_requires_separate_accounts(tmp_path):

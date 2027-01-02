@@ -1,7 +1,8 @@
 #!/bin/sh
 # The app needs no root. The data of earlier versions belongs to root: what the app writes is handed over to the user
 # "app", then root is dropped. That happens only if "app" can really work with it — a file of its own, every file it
-# keeps, the database in write mode. Stop on failure so a broken volume never leaves the server running as root.
+# keeps, the database in write mode. Otherwise (volume without owners, missing capabilities) the app runs as root, with a warning:
+# a server that starts matters more.
 DB="${DB_PATH:-/data/triplog.db}"
 DATA=$(dirname "$DB")
 
@@ -28,9 +29,9 @@ db.execute("ROLLBACK")' "$DB"
 }
 
 if [ "$(id -u)" = 0 ]; then
-    if [ "$(realpath -m "$DATA")" = / ]; then
-        echo "[start] DB_PATH needs a dedicated data directory" >&2
-        exit 1
+    if [ "$(realpath -m "$DATA")" = / ]; then        # never hand over the root folder
+        echo "[start] WARN: running as root, DB_PATH needs a data directory of its own" >&2
+        exec "$@"
     fi
     mkdir -p "$DATA"
     own_files ! -user app -exec chown -h app:app {} + 2>/dev/null
@@ -38,7 +39,6 @@ if [ "$(id -u)" = 0 ]; then
         export HOME=/home/app
         exec setpriv --reuid=app --regid=app --init-groups "$@"
     fi
-    echo "[start] refusing to run as root, the user 'app' cannot work in $DATA: $(echo "$why" | tail -n 1)" >&2
-    exit 1
+    echo "[start] WARN: running as root, the user 'app' cannot work in $DATA: $(echo "$why" | tail -n 1)" >&2
 fi
 exec "$@"

@@ -108,7 +108,7 @@ openssl rand -base64 32     # INFLUX_TOKEN, CHARGE_WEBHOOK_TOKEN
 docker compose pull && docker compose up -d
 ```
 
-The container starts as root once to hand its data over to an unprivileged user and then runs as that user; if ownership or write access fails, startup stops. Fix permissions on the data volume and restart. Set TRUST_PROXY=1 only behind a trusted reverse proxy that replaces forwarded headers and blocks direct access to the app port. Before upgrading with an external stick, configure [MQTT accounts and the private interface](../mosquitto/README.md).
+The container starts as root once to hand its data over to an unprivileged user and then runs as that user; where a volume does not allow it, the log says so (`running as root`) and it runs as root. Set TRUST_PROXY=1 only behind a trusted reverse proxy that replaces forwarded headers and blocks direct access to the app port. Before upgrading with an external stick, configure [MQTT accounts and the private interface](../mosquitto/README.md).
 
 Database migrations run by themselves on start. Images: `linux/amd64`, `linux/arm64`.
 
