@@ -1055,6 +1055,7 @@
       <input type="checkbox" id="readApiEnabled" data-onchange="saveReadApi"> <b>{{ t.read_api_enable }}</b>
       <span id="readApiMsg" style="font-size:0.8rem;margin-left:0.5rem"></span>
     </label>
+    <div id="readApiState"></div>
     <div id="readApiBody" style="display:none">
       <h3 class="h-sec" style="margin-top:1rem">{{ t.read_api_url_label }}</h3>
       <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
@@ -1156,11 +1157,11 @@
       const sel = document.getElementById('mdlVehicle');
       if (sel.options.length) { loadModelView(); return; }
       try {
-        const vs = await (await fetch('/api/admin/consumption-model')).json();
+        const vs = await listJson('/api/admin/consumption-model', 120000);
         sel.innerHTML = vs.map(v => `<option value="${v.id}">${escH(v.name || v.plate)}</option>`).join('');
         if (!vs.length) { document.getElementById('mdlBody').textContent = MDL_T.no_vehicle; return; }
         loadModelView();
-      } catch (e) {}
+      } catch (e) { document.getElementById('mdlBody').textContent = MDL_T.error; }
     }
     function prog(have, need, unit) {
       const p = Math.min(100, Math.round(have / need * 100));
@@ -1173,7 +1174,7 @@
       document.getElementById('mdlExport').href = '/exports?vehicle=' + id + '#models';
       body.textContent = MDL_T.loading;
       let d;
-      try { d = await (await fetch('/api/admin/consumption-model/' + id)).json(); } catch (e) { body.textContent = MDL_T.error; return; }
+      try { d = await listJson('/api/admin/consumption-model/' + id, 120000); } catch (e) { body.textContent = MDL_T.error; return; }
       const m = d.model, h = d.have, n = d.need, s = d.says;
       // 1. how far
       let st = `<table>
@@ -1233,10 +1234,10 @@
     }
 
     // ── outside services ──
-    async function loadApiUsage() {
+    function loadApiUsage() {
+      return fillList(['apiuList'], async () => {
       const box = document.getElementById('apiuList');
-      let list;
-      try { list = await (await fetch('/api/admin/api-usage')).json(); } catch (e) { return; }
+      const list = await listJson('/api/admin/api-usage');
       box.innerHTML = list.map(p => {
         const u = p.provider === 'open-meteo';
         const day = u ? p.units_day : p.requests_day, mon = u ? p.units_month : p.requests_month;
@@ -1258,6 +1259,7 @@
             + `<p>${MDL_T.chart_days}</p>`;
         } catch (e) { el.querySelector('.apiu-chart').textContent = MDL_T.error; }
       }));
+      });
     }
     </script>
   </div>
@@ -1424,6 +1426,7 @@
   </div>
 
 {% include "_map_scripts.html" %}
+  <script src="{{ url_for('static', filename='adminlist.js') }}?v={{ app_version }}"></script>
   <script src="{{ url_for('static', filename='vendor/chart.js') }}"></script>
   <script src="{{ url_for('static', filename='vendor/chartjs-adapter-date-fns.js') }}"></script>
   <script nonce="{{ csp_nonce }}">
@@ -1454,6 +1457,11 @@
   function backdropCapDetail(ev){ backdropClick(ev, closeCapDetail, this); }
 
     const T = {
+      list_loading: {{ t.admin_list_loading | tojson }},
+      list_failed: {{ t.admin_list_failed | tojson }},
+      list_failed_settings: {{ t.admin_settings_failed | tojson }},
+      list_retry: {{ t.common_retry | tojson }},
+      uveh_failed: {{ t.admin_uveh_failed | tojson }},
       admin_map_satellite: {{ t.admin_map_satellite | tojson }},
       cgaps_none: {{ t.admin_cgaps_none | tojson }},
       cgaps_whole: {{ t.admin_cgaps_whole | tojson }},
@@ -1863,11 +1871,9 @@
 
     // ── Home Assistant export ──────────────────────────────
     let haExportData = null;
-    async function loadHaExport() {
-      try {
-        const res = await fetch('/api/admin/ha-export');
-        haExportData = await res.json();
-      } catch (e) { return; }
+    function loadHaExport() {
+      return fillList(['haExportVehicles'], async () => {
+      haExportData = await listJson('/api/admin/ha-export');
       document.getElementById('haExportUrl').value = haExportData.url || '';
       const tokEl = document.getElementById('haExportToken');
       tokEl.textContent = haExportData.token || '{{ t.ha_export_none }}';
@@ -1893,6 +1899,7 @@
       if (!(haExportData.vehicles || []).length) {
         box.innerHTML = '<span style="font-size:0.8rem;color:var(--text-2)">—</span>';
       }
+      });
     }
 
     function _haDevices(direction) {
@@ -1934,10 +1941,9 @@
       return iso ? new Date(iso).toLocaleString() : '{{ t.read_api_never }}';
     }
     async function loadReadApi() {
-      try {
-        const res = await fetch('/api/admin/read-api');
-        readApiData = await res.json();
-      } catch (e) { return; }
+      return fillList(['readApiState'], async () => {
+      readApiData = await listJson('/api/admin/read-api');
+      document.getElementById('readApiState').replaceChildren();
       document.getElementById('readApiEnabled').checked = !!readApiData.enabled;
       document.getElementById('readApiBody').style.display = readApiData.enabled ? '' : 'none';
       // The field holds what somebody entered only; the address in use without
@@ -1982,6 +1988,7 @@
         box.appendChild(row);
       });
       if (!(readApiData.vehicles || []).length) box.textContent = '—';
+      });
     }
 
     async function readApiLogbookEdit(v, cb) {
@@ -2062,25 +2069,23 @@
     }
 
     // ── Load data ──
-    async function load() {
-      const [res, vehRes] = await Promise.all([
-        fetch('/api/admin/values'),
-        fetch('/api/vehicles')
-      ]);
-      data = await res.json();
+    function load() {
+      return fillList(['purposeList', 'destList', 'reasonList', 'tagFenceList', 'locList'], async () => {
+      data = await listJson('/api/admin/values');
       renderPurposes();
       renderDestinations();
       renderReasons();
       renderTagGeofences();
       renderLocations();
       // GPX vehicle dropdown
-      const vehicles = await vehRes.json();
       const gpxSel = document.getElementById('gpxVehicle');
       if (gpxSel) {
+        const vehicles = await listJson('/api/vehicles').catch(() => []);
         gpxSel.innerHTML = vehicles.map(v =>
           `<option value="${esc(v.plate)}">${esc(v.name || v.plate)}</option>`
         ).join('');
       }
+      });
     }
 
     function renderList(items, container, field, allValues, extra) {
@@ -3494,15 +3499,13 @@
       }
     }
 
-    async function loadVehicles() {
-      const [vehRes, filterRes, estRes] = await Promise.all([
-        fetch('/api/vehicles'),
-        fetch('/api/vehicles/available-filters'),
-        fetch('/api/vehicles/capacity-estimates')
+    function loadVehicles() {
+      return fillList(['vehicleList'], async () => {
+      const [vehicles, filters, estimates] = await Promise.all([
+        listJson('/api/vehicles'),
+        listJson('/api/vehicles/available-filters').catch(() => ({})),      // the list works without these two
+        listJson('/api/vehicles/capacity-estimates').catch(() => ({}))
       ]);
-      const vehicles = await vehRes.json();
-      const filters = await filterRes.json();
-      const estimates = estRes.ok ? await estRes.json() : {};
       window._capEstimates = estimates;
       availDevices = filters.devices || [];
       availPlates = filters.plates || [];
@@ -3576,6 +3579,7 @@
       const sel = document.getElementById('defaultVehicle');
       sel.innerHTML = '<option value="">' + T.no_default_vehicle + '</option>' +
         vehicles.map(v => `<option value="${v.id}" ${v.id === CURRENT_VEH_ID ? 'selected' : ''}>${esc(v.name || v.plate)}</option>`).join('');
+      });
     }
 
     async function createVehicle() {
@@ -3666,23 +3670,27 @@
     }
 
     // ── User management ──
-    async function loadUsers() {
-      const [res, vehRes] = await Promise.all([
-        fetch('/api/admin/users'),
-        fetch('/api/vehicles')
-      ]);
-      if (res.status === 403) {
-        document.getElementById('userList').innerHTML = '<p style="color:var(--danger);font-size:0.85rem">' + T.admin_only + '</p>';
-        return;
-      }
-      const users = await res.json();
-      const vehicles = await vehRes.json().catch(() => []);
+    // The accounts show at once; the choice of vehicles follows and may fail on its own.
+    function loadUsers() {
+      return fillList(['userList'], async () => {
+      const users = await listJson('/api/admin/users');
+      showUsers(users, null);
+      const vehicles = await listJson('/api/vehicles').catch(e => { console.warn(e); return undefined; });
+      showUsers(users, vehicles);
+      });
+    }
+
+    // vehicles: the list, null while it is loading, undefined if that failed
+    function showUsers(users, vehicles) {
       const el = document.getElementById('userList');
       // Per-user vehicle visibility: <details> as dropdown, either "all vehicles"
       // or exactly the ticked ones. Admins see everything anyway -> control only
       // for non-admins and only when there are any vehicles at all.
       const vehControl = (u) => {
-        if (u.is_admin || !vehicles.length) return '';
+        if (u.is_admin) return '';
+        if (!vehicles) return `<p class="uveh-note" style="font-size:0.8rem;color:var(${vehicles === null ? '--text-2' : '--danger'})">${vehicles === null ? T.list_loading
+          : `${T.uveh_failed} <button type="button" class="btn-sm" data-onclick="loadUsers">${T.list_retry}</button>`}</p>`;
+        if (!vehicles.length) return '';
         const sel = new Set(u.vehicle_ids || []);
         const none = !u.all_vehicles && !sel.size;
         const summary = uvehSummary(u.all_vehicles, sel.size);
@@ -3930,11 +3938,9 @@
     // ── Routen-Regeln ──
     let routeRules = [];
 
-    async function loadRules() {
-      const [rulesRes, locsRes] = await Promise.all([
-        fetch('/api/route-rules').then(r => r.json()),
-        fetch('/api/locations').then(r => r.json())
-      ]);
+    function loadRules() {
+      return fillList(['ruleList'], async () => {
+      const [rulesRes, locsRes] = await Promise.all([listJson('/api/route-rules'), listJson('/api/locations')]);
       routeRules = rulesRes;
       // Legacy: per-geofence destination/purpose/reason replaced route rules.
       // The tab stays reachable only while rules still exist.
@@ -3970,6 +3976,7 @@
           </div>
         </div>
       `).join('');
+      });
     }
 
     async function createRule() {
@@ -4036,8 +4043,8 @@
     });
 
     async function loadSettings() {
-      const res = await fetch('/api/settings');
-      const s = await res.json();
+      const s = await listJson('/api/settings').catch(() => null);
+      if (!s) return toast(T.list_failed_settings, 'error');
       if (s.language) document.getElementById('setLanguage').value = s.language;
       if (s.map_style) document.getElementById('setMapStyle').value = s.map_style;
     }
@@ -4139,7 +4146,7 @@
       const sel = document.getElementById('calibPlate');
       if (!sel) return;
       try {
-        const vehicles = await (await fetch('/api/vehicles')).json();
+        const vehicles = await listJson('/api/vehicles');
         sel.innerHTML = vehicles
           .filter(v => v.plate && v.battery_capacity_kwh)
           .map(v => `<option value="${esc(v.plate)}">${esc(v.name || v.plate)} (${esc(v.battery_capacity_kwh)} kWh)</option>`).join('');
@@ -4479,14 +4486,11 @@
       const to = document.getElementById('rdTo').value;
       const qs = (from?'from='+from+'&':'') + (to?'to='+to:'');
       try {
-        const [res, vRes, uRes] = await Promise.all([
-          fetch('/api/charge/sessions/list?' + qs),
-          fetch('/api/vehicles'),
-          fetch('/api/charge/readings/unassigned?' + qs),
+        const [sessions, vehicles, unassigned] = await Promise.all([
+          listJson('/api/charge/sessions/list?' + qs, 120000),
+          listJson('/api/vehicles'),
+          listJson('/api/charge/readings/unassigned?' + qs),
         ]);
-        const sessions = await res.json();
-        const vehicles = await vRes.json();
-        const unassigned = await uRes.json();
         const vMap = {}; vehicles.forEach(v => vMap[v.plate] = v.name || v.plate);
         const tbody = document.getElementById('rdSessionBody');
         let html = '';
@@ -4526,8 +4530,7 @@
       const to = document.getElementById('rdTo').value;
       const qs = (from?'from='+from+'&':'') + (to?'to='+to:'');
       try {
-        const res = await fetch('/api/charge/readings/unassigned?' + qs);
-        const readings = await res.json();
+        const readings = await listJson('/api/charge/readings/unassigned?' + qs);
         const tbody = document.getElementById('rdBody');
         tbody.innerHTML = readings.map(r => rdRowHtml(r)).join('');
         document.getElementById('rdDetail').style.display = 'block';
@@ -4588,8 +4591,7 @@
       rdEdits = {}; rdDeletes = []; rdInserts = []; rdNewCounter = 0;
       document.getElementById('rdDetailTitle').textContent = 'Session #' + label;
       try {
-        const res = await fetch('/api/charge/sessions/' + sessionId + '/readings');
-        const readings = await res.json();
+        const readings = await listJson('/api/charge/sessions/' + sessionId + '/readings');
         const tbody = document.getElementById('rdBody');
         tbody.innerHTML = readings.map(r => rdRowHtml(r)).join('');
         document.getElementById('rdDetail').style.display = 'block';
@@ -4836,12 +4838,12 @@
     let chargeLocData = [];
     let operatorData = [];
 
-    async function loadChargeLocs() {
-      const [res, resOp] = await Promise.all([fetch('/api/charge/locations'), fetch('/api/operators')]);
-      chargeLocData = await res.json();
-      operatorData = await resOp.json();
+    function loadChargeLocs() {
+      return fillList(['chargeLocList', 'operatorList'], async () => {
+      [chargeLocData, operatorData] = await Promise.all([listJson('/api/charge/locations'), listJson('/api/operators')]);
       renderChargeLocs();
       return chargeLocData;
+      });
     }
 
     function renderChargeLocs() {
@@ -5579,8 +5581,7 @@
       tiles.innerHTML = '<span class="txt-hint">' + esc(CT.loading) + '</span>';
       let d;
       try {
-        const res = await fetch('/api/admin/stats/carrier-history?' + carrierRange());
-        d = await res.json();
+        d = await listJson('/api/admin/stats/carrier-history?' + carrierRange(), 120000);
       } catch (e) {
         tiles.innerHTML = '<span class="c-danger">' + esc(String(e)) + '</span>';
         return;
@@ -5866,8 +5867,7 @@
       const box = document.getElementById('dgChecks'), btn = document.getElementById('dgRunBtn');
       btn.disabled = true; btn.textContent = DG.running;
       try {
-        const r = await fetch('/api/admin/diagnostics/checks');
-        const d = await r.json();
+        const d = await listJson('/api/admin/diagnostics/checks', 120000);
         const e = d.env || {};
         document.getElementById('dgEnv').textContent = DG.env.replace('{0}', e.version).replace('{1}', e.migration)
           .replace('{2}', e.migration_latest).replace('{3}', e.python).replace('{4}', e.uptime_h);
@@ -6084,10 +6084,11 @@
     // ── Gaps tab (manual mileage backfill) ───────────────
     let _gapsVehicles = [];
     let _gapsCurrent = null;  // currently edited gap
-    async function initGapsTab() {
-      if (!_gapsVehicles.length) {
-        const r = await fetch('/api/vehicles');
-        _gapsVehicles = (await r.json()).filter(v => v.plate);
+    function initGapsTab() {
+      if (_gapsVehicles.length) return loadGaps();
+      return fillList(['gapsList'], async () => {
+        _gapsVehicles = (await listJson('/api/vehicles')).filter(v => v.plate);
+        document.getElementById('gapsList').replaceChildren();
         const sel = document.getElementById('gapsVehicleSel');
         sel.innerHTML = _gapsVehicles.map(v =>
           `<option value="${esc(v.plate)}">${esc(v.name || v.plate)} (${esc(v.plate)})</option>`
@@ -6095,8 +6096,8 @@
         // Preselect active vehicle if present
         const active = {{ (active_vehicle.plate if active_vehicle else "")|tojson }};
         if (active) sel.value = active;
-      }
-      loadGaps();
+        await loadGaps();
+      });
     }
     async function loadGaps() {
       loadChargeGaps();   // cross-vehicle — runs independently of the vehicle selector
@@ -6109,8 +6110,9 @@
       if (from) params.set('from', from);
       if (to) params.set('to', to);
       if (minKm) params.set('min_km', minKm);
-      const r = await fetch('/api/admin/gaps?' + params.toString());
-      const d = await r.json();
+      await fillList(['gapsList'], async () => showGaps(await listJson('/api/admin/gaps?' + params.toString(), 120000)));
+    }
+    function showGaps(d) {
       const list = document.getElementById('gapsList');
       const gaps = d.gaps || [];
       if (!gaps.length) {
@@ -6166,7 +6168,7 @@
       if (to) params.set('to', to);
       if (minKwh) params.set('min_kwh', minKwh);
       let d;
-      try { d = await (await fetch('/api/charge/gaps?' + params.toString())).json(); }
+      try { d = await listJson('/api/charge/gaps?' + params.toString(), 120000); }
       catch (e) { msg.textContent = (T.error || 'Error'); msg.style.color = TC.danger; return; }
       _chargeGaps = d.gaps || [];
       _cgBilledUntil = d.billed_until || '';
