@@ -7,7 +7,7 @@ connection for charge data.
 
 This guide covers four topics:
 
-1. [MQTT connection: stick to server (incl. router port forwarding)](#1-mqtt-connection-stick-to-server)
+1. [MQTT connection: stick to server](#1-mqtt-connection-stick-to-server)
 2. [Remote access via DuckDNS or Synology (DDNS + reverse proxy)](#2-remote-access-via-duckdns-or-synology)
 3. [Add a vehicle and map MQTT data](#3-add-a-vehicle-and-map-mqtt-data)
 4. [Home Assistant integration: charge data + external vehicle data](#4-home-assistant-integration)
@@ -77,24 +77,24 @@ For a stick, configure the LAN or VPN address in `MQTT_BIND` and the app and dev
 
 ### 1.2 Stick side: configure via Web UI
 
-On first boot the stick opens a **WiFi access point**. Open the config page there
-([data/config.html](../../IDTelemetry/data/config.html)) and fill in the **MQTT** section:
+Use the matching receipt-capable IDTelemetry firmware. The 1.7.12 release
+does not send credentials. Check the [migration steps](../mosquitto/README.md)
+before changing an existing installation. Connect to the stick access point,
+open Config and fill in the **MQTT** section.
 
 | Field         | Value (example)         | Note                                                  |
 |---------------|-------------------------|-------------------------------------------------------|
-| Host          | `192.168.x.y`          | LAN IP of the IDmate server (or DDNS, see section 2)  |
+| Host          | `192.168.x.y`          | Private address reachable from the stick  |
 | Port          | `3005`                  | = `MQTT_PORT` from `.env`                              |
 | Username/Pass | `vw_id` and password    | use the device account matching the topic              |
 | Topic prefix  | `tele/vw_id`           | determines the **device name** (see section 3)         |
 | AES-256 key   | `<the same 64 hex>`     | = `MQTT_AES_KEY` from `.env`                            |
 
-The stick then publishes to **`<topic-prefix>/data`**, e.g. `tele/vw_id/data`
-([IDTelemetry/src/mod_mqtt.cpp](../../IDTelemetry/src/mod_mqtt.cpp)). The MQTT client ID is
-derived automatically from the last topic segment (`tele/vw_id` → `vw_id`).
-
-> **No TLS over LTE:** The SIM7080G firmware cannot do MQTT-TLS, so the LTE transfer
-> runs as plain MQTT — confidentiality comes from the AES-256-CBC encryption **in the
-> payload**, not from transport encryption. `MQTT_TLS` therefore stays `0`.
+Confirm the private network in the stick UI. Copy the MQTT URL to each
+configured WLAN slot. Save and restart. For `tele/vw_id` the broker receives
+values on `tele/vw_id/data`, the stick receives receipts on `tele/vw_id/ack`
+and retained corrections on `tele/vw_id/cfg`. The IDMate mapping uses the
+topic even when the WiFi and LTE client IDs differ.
 
 ### 1.3 Remote access
 
@@ -106,9 +106,9 @@ For webhooks, configure a trusted HTTPS reverse proxy.
 
 ## 2. Remote access via DuckDNS or Synology
 
-Home internet connections usually have a **changing public IP**. So that the stick (LTE)
-or Home Assistant can reliably find the server from outside, you need a **DDNS name**
-(fixed hostname → current IP).
+Dynamic DNS can help a webhook client locate your HTTPS endpoint after
+a public address change. MQTT still requires a private route from the
+device. An LTE stick needs its own protected path such as a private APN.
 
 ### 2.1 Option A: DuckDNS (free)
 
@@ -194,13 +194,11 @@ to a plate in the UI.
 
 ### 3.4 Test the connection
 
-```bash
-# Read raw telegrams at the broker (shows only THAT data arrives — payload is AES):
-mosquitto_sub -h 192.168.x.y -p 3005 -t 'tele/+/data' -v
-```
-
-Then check in the Triplog UI whether current values (SoC, km, position) show up under the
-vehicle. More test commands in [mosquitto/README.md](../mosquitto/README.md).
+After a restart, run the WLAN test for each MQTT slot and wait for its
+result. Check a current reading in the vehicle view and the pending row
+count on the device. Retry with WiFi disconnected to verify LTE separately
+on a protected cellular connection. See [storage receipts](../mosquitto/README.md#storage-receipts)
+if rows stay pending.
 
 ---
 
@@ -327,5 +325,5 @@ curl -X POST "http://192.168.x.y:3004/api/charge/reading" \
 - [ ] (External) private MQTT connection, device credentials and HTTPS reverse proxy configured
 - [ ] Without a reverse proxy in front of `:3004`: `TRUST_PROXY=0`
 - [ ] Vehicle added under **Admin → Vehicles**, `device` = topic-prefix suffix
-- [ ] `mosquitto_sub` shows incoming telegrams, UI shows live values
+- [ ] New readings appear in the UI and the stick clears their pending rows
 - [ ] `CHARGE_WEBHOOK_TOKEN` set, HA `rest_command` + automation active, `curl` test = `{"ok": true}`

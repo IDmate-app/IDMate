@@ -41,9 +41,9 @@ if [ -n "${MQTT_USERS:-}" ]; then
     esac
     if "$REMOTE"; then
       if [ "$names" = "," ]; then
-        printf 'user %s\ntopic read #\ntopic write tele/+/cfg\n' "$name" > "$ACL_FILE"
+        printf 'user %s\ntopic read #\ntopic write tele/+/cfg\ntopic write tele/+/ack\n' "$name" > "$ACL_FILE"
       else
-        printf 'user %s\ntopic write tele/%s/data\ntopic read tele/%s/cfg\n' "$name" "$name" "$name" >> "$ACL_FILE"
+        printf 'user %s\ntopic write tele/%s/data\ntopic read tele/%s/cfg\ntopic read tele/%s/ack\n' "$name" "$name" "$name" "$name" >> "$ACL_FILE"
       fi
     fi
     names="$names$name,"

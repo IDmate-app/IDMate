@@ -157,9 +157,9 @@ def test_remote_broker_is_opt_in_and_requires_separate_accounts(tmp_path):
     acl = conf.parents[1] / "acl"
     assert "allow_anonymous false" in conf.read_text() and f"acl_file {acl}" in conf.read_text()
     assert acl.read_text().splitlines() == [
-        "user app", "topic read #", "topic write tele/+/cfg",
-        "user car1", "topic write tele/car1/data", "topic read tele/car1/cfg",
-        "user car2", "topic write tele/car2/data", "topic read tele/car2/cfg",
+        "user app", "topic read #", "topic write tele/+/cfg", "topic write tele/+/ack",
+        "user car1", "topic write tele/car1/data", "topic read tele/car1/cfg", "topic read tele/car1/ack",
+        "user car2", "topic write tele/car2/data", "topic read tele/car2/cfg", "topic read tele/car2/ack",
         "user healthcheck", "topic read $SYS/broker/uptime"]
 
 

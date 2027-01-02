@@ -56,7 +56,7 @@ Open `http://your-host:3004/setup` to create the admin account.
 | | |
 |---|---|
 | [Installation](docs/installation.md) | Docker / Portainer, environment variables, updates, backup |
-| [Setup guide](docs/HOW-TO-SETUP.md) | MQTT, port forwarding, remote access, first vehicle |
+| [Setup guide](docs/HOW-TO-SETUP.md) | MQTT, private network, remote access, first vehicle |
 | [User manual](docs/manual.md) | Every page and what it does |
 | [Home Assistant](docs/home-assistant.md) | Wallbox readings via webhook |
 | [Read API](docs/read-api.md) | Vehicle data for display devices (opt-in), set up by QR code |

@@ -1,4 +1,5 @@
 """Telegrams of the stick: everything is stored, only what is from now becomes the live state, and only for vehicles."""
+import hashlib
 import struct
 import time
 import types
@@ -21,11 +22,15 @@ def stick(app_module, db, monkeypatch):
     import paho.mqtt.client as mqtt
     tv.offline(monkeypatch)
     tv.fill(db)
-    made, stored, timers = [], [], []
+    made, stored, timers, receipts = [], [], [], []
 
     class Client:
         def __init__(self, *a, **k):
             made.append(self)
+
+        def publish(self, topic, payload, qos, retain):
+            receipts.append((topic, payload, qos, retain, len(stored)))
+            return types.SimpleNamespace(rc=0)
 
         def connect(self, *a):
             raise SystemExit                        # leave the endless loop
@@ -43,7 +48,10 @@ def stick(app_module, db, monkeypatch):
         raw = _telegram(ts, **values)
         made[0].on_message(None, None, types.SimpleNamespace(payload=raw, topic=f"tele/{device}/data", qos=0))
         return app_module._state_cache.get(device, {}).get("lat")
-    yield types.SimpleNamespace(send=send, stored=stored, timers=timers, state=app_module._state_cache)
+    def deliver(raw, topic=f"tele/{tv.DEV1}/data"):
+        made[0].on_message(made[0], None, types.SimpleNamespace(payload=raw, topic=topic, qos=1))
+    yield types.SimpleNamespace(send=send, stored=stored, timers=timers, state=app_module._state_cache,
+                                deliver=deliver, receipts=receipts)
     app_module._state_cache.clear()
 
 
@@ -109,3 +117,22 @@ def test_mqtt_tls_verifies_the_broker(app_module, monkeypatch):
     monkeypatch.setattr(mqtt.Client, "connect", verify)
     with pytest.raises(SystemExit):
         app_module.background_mqtt()
+
+
+def test_receipt_only_after_storage_and_for_this_attempt(stick, app_module, monkeypatch):
+    import telegram
+    ts = int(time.time())
+    raw = _telegram(ts)
+    with monkeypatch.context() as m:
+        m.setattr(app_module, "influx_write_v", lambda *args: IOError("offline"))
+        stick.deliver(raw)
+    for invalid in (b"", b"bad", _telegram(1), telegram.encode(2, struct.pack("<II", 0, ts), KEY, bytes(16)),
+                    telegram.encode(16, b'{"fw":"1.0"}', KEY, bytes(16))):
+        stick.deliver(invalid)
+    assert stick.receipts == []
+    retry = telegram.encode(2, telegram.decrypt(raw, KEY), KEY, bytes(range(16)))
+    for frame in (raw, retry):
+        stick.deliver(frame)
+    assert stick.stored == [(tv.DEV1, ts)] * 2
+    assert stick.receipts == [(f"tele/{tv.DEV1}/ack", hashlib.sha256(frame).hexdigest(), 1, False, i)
+                              for i, frame in enumerate((raw, retry), 1)]

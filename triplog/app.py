@@ -4960,6 +4960,7 @@ def background_mqtt():
 
     from influxdb_client import InfluxDBClient, WritePrecision
     from influxdb_client.client.write_api import SYNCHRONOUS
+    import hashlib
     import telegram
     import teslamate_mqtt
 
@@ -4998,7 +4999,7 @@ def background_mqtt():
         global _mqtt_connected
         _mqtt_connected = True
         client.subscribe(config.MQTT_TOPIC)
-        client.subscribe(config.MQTT_DATA_TOPIC)
+        client.subscribe(config.MQTT_DATA_TOPIC, qos=1)
         log.info("MQTT connected, subscribed to %s + %s",
                  config.MQTT_TOPIC, config.MQTT_DATA_TOPIC)
         # Learned corrections for the sticks (retained, at most weekly, see
@@ -5092,6 +5093,17 @@ def background_mqtt():
                 entry["ts"] = data.get("ts")
                 write_ok = _write_to_influx(msg.topic, data)
                 entry["written"] = write_ok
+                # A PUBACK alone says nothing about Influx. Only acknowledge
+                # a completed synchronous write. A lost receipt causes a retry
+                # at the same measurement, device and timestamp (Influx upsert).
+                if write_ok == "ok" and msg.qos >= 1 and parts[0] == "tele":
+                    try:
+                        result = client.publish(f"tele/{parts[1]}/ack", hashlib.sha256(raw).hexdigest(),
+                                                qos=1, retain=False)
+                        if result.rc != mqtt.MQTT_ERR_SUCCESS:
+                            log.warning("MQTT: receipt for %s not queued (rc=%s)", parts[1], result.rc)
+                    except Exception:
+                        log.exception("MQTT: receipt for %s failed", parts[1])
                 parts = msg.topic.split("/")
                 if len(parts) >= 3:
                     device = parts[1]

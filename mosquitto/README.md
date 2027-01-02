@@ -9,6 +9,20 @@ the internal Compose network can connect without credentials if MQTT_USERS
 is empty. An external stick needs an explicit configuration, including
 when upgrading a previous installation.
 
+### Upgrading IDTelemetry devices
+
+Use the IDMate receiver and broker with storage receipts first. The IDTelemetry
+1.7.12 release saved credentials without sending them. Check for the private
+route checkbox and receipt support in the new firmware. Old firmware cannot
+sign in to this broker remotely. New firmware keeps rows pending on an old
+receiver. Plan both updates together and test one device before migrating
+the rest. Keep a backup of the current settings and any pending readings.
+
+Plain MQTT carries the password in clear text. Use a protected route all
+the way from the stick, for example an isolated LAN or a private APN with
+routing to your VPN. A VPN on the server alone does not connect an LTE stick.
+Leave LTE disabled if only the WiFi path is protected. Keep public ports closed.
+
 1. Choose a private interface on the server and set MQTT_BIND to its IP address.
 2. Reserve the first account for IDmate. Use a separate account for each
    stick, with the device name from its topic as username. For example,
@@ -20,19 +34,43 @@ when upgrading a previous installation.
    MQTT_USERS=app:<app-password>,vw_id:<first-password>,ev2:<second-password>
    ```
 
-3. Enter only the corresponding device credentials in each stick. Restart the
-   stack with the updated environment. Keep the port on a trusted network
-   or VPN. Check for new readings and the broker health indicator.
+3. Apply the server configuration. Confirm the broker is healthy. Give each
+   device its own username, password and matching prefix (for example
+   `vw_id` and `tele/vw_id`). Device names allow 1–53 ASCII letters, digits,
+   underscores, dots or hyphens. Use a random device password up to 63
+   printable ASCII characters without spaces, comma, double quote or backslash.
+4. Configure the identical AES key on both sides. Confirm the private network
+   in the stick UI, copy the broker destination to each MQTT WiFi slot, save
+   and restart the stick. Test the connection and subscriptions. Verify a new
+   measurement in IDMate and a falling pending count on the stick. Check
+   WiFi and LTE separately when using both.
 
 On a non-loopback bind the broker refuses to start without both kinds of
-accounts. IDmate reads the telemetry and writes device configurations.
-Each stick may write only tele/<device>/data and read tele/<device>/cfg.
+accounts. IDmate reads the telemetry and writes device configurations and receipts.
+Each stick may write only tele/<device>/data and read tele/<device>/cfg and tele/<device>/ack.
 The healthcheck account is reserved. Names can contain letters, digits,
 underscores, dots and hyphens. Passwords cannot contain commas. Use single
 quotes in .env to protect special characters. On loopback, configured users
 retain the previous access to all topics. To disable authentication return
 to MQTT_BIND=127.0.0.1 first. Do not expose a loopback listener via another
 port mapping or proxy.
+
+## Storage receipts
+
+The receiver subscribes to `tele/+/data` at QoS 1. After a successful
+synchronous InfluxDB write, IDMate publishes the lowercase SHA-256 hex
+digest of the exact encrypted frame to `tele/<device>/ack` at QoS 1
+without retention. The digest correlates the response to one attempt.
+Only the application account may publish it on the private listener.
+The retained `cfg` topic is independent.
+
+A timeout causes a retry from the stick. The random IV changes, but
+measurement `v`, device tag `d` and timestamp stay the same. InfluxDB
+updates that point on retry. Only QoS 1 or higher value messages get
+receipts. Info, undecodable data, rejected timestamps, ignored secondary
+sources and failed writes get none. If the oldest row remains pending,
+check the AES key, device mapping, clock, active data source, bucket and
+broker permissions before trying again. Monitor free buffer space.
 
 ## TLS
 
