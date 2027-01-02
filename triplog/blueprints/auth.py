@@ -231,11 +231,12 @@ def _pending_username():
 
 @auth_bp.route("/setup", methods=["GET", "POST"])
 def setup():
+    # Closed for every method once an account exists, not only for GET.
+    if not is_setup_required():
+        if not current_user.is_authenticated:
+            return redirect(url_for("auth.login"))
+        return abort(404)
     if request.method == "GET":
-        if not is_setup_required():
-            if not current_user.is_authenticated:
-                return redirect(url_for("auth.login"))
-            return abort(404)
         return render_template("setup.html", error=None)
 
     # POST
@@ -258,10 +259,18 @@ def setup():
         language = "DE"
 
     db = get_db()
-    db.execute(
-        "INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, 1)",
+    # The database decides, not the flag alone: two setup requests at the same
+    # moment must not both create an admin.
+    created = db.execute(
+        "INSERT INTO users (username, password_hash, is_admin) "
+        "SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM users)",
         (username, generate_password_hash(password)),
-    )
+    ).rowcount
+    if not created:
+        db.rollback()
+        db.close()
+        clear_setup_required()
+        return redirect(url_for("auth.login"))
     db.execute(
         "INSERT INTO settings (key, value) VALUES ('language', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
         (language,),
