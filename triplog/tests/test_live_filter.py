@@ -1,0 +1,91 @@
+"""Telegrams of the stick: everything is stored, only what is from now becomes the live state, and only for vehicles."""
+import struct
+import time
+import types
+
+import pytest
+import two_vehicles as tv
+
+KEY = bytes(range(32))
+
+
+def _telegram(ts, lat=48.1, soc=555):
+    import telegram
+    mask = (1 << 0) | (1 << 1) | (1 << 3)
+    return telegram.encode(0x02, struct.pack("<IIiiH", mask, int(ts), int(lat * 1e6), int(11.1 * 1e6), soc), KEY, bytes(16))
+
+
+@pytest.fixture
+def stick(app_module, db, monkeypatch):
+    import config
+    import paho.mqtt.client as mqtt
+    tv.offline(monkeypatch)
+    tv.fill(db)
+    made, stored, timers = [], [], []
+
+    class Client:
+        def __init__(self, *a, **k):
+            made.append(self)
+
+        def connect(self, *a):
+            raise SystemExit                        # leave the endless loop
+
+    monkeypatch.setattr(mqtt, "Client", Client)
+    monkeypatch.setattr(config, "MQTT_AES_KEY", KEY.hex())
+    monkeypatch.setattr(config, "INFLUX_TOKEN", "x")
+    monkeypatch.setattr(app_module, "influx_write_v", lambda w, device, values, ts: stored.append((device, ts)))
+    monkeypatch.setattr(app_module, "reset_device_timer", timers.append)
+    app_module._state_cache.clear()
+    with pytest.raises(SystemExit):
+        app_module.background_mqtt()
+
+    def send(ts, device=tv.DEV1, **values):
+        raw = _telegram(ts, **values)
+        made[0].on_message(None, None, types.SimpleNamespace(payload=raw, topic=f"tele/{device}/data", qos=0))
+        return app_module._state_cache.get(device, {}).get("lat")
+    yield types.SimpleNamespace(send=send, stored=stored, timers=timers, state=app_module._state_cache)
+    app_module._state_cache.clear()
+
+
+def test_values_kept_during_a_radio_gap_are_stored_but_not_live(stick):
+    now = int(time.time())
+    assert stick.send(now, lat=48.1) == pytest.approx(48.1)
+    for age in (3 * 86400, 3600, 60):
+        assert stick.send(now - age, lat=50.5) == pytest.approx(48.1)
+    assert stick.stored == [(tv.DEV1, now), (tv.DEV1, now - 3 * 86400), (tv.DEV1, now - 3600), (tv.DEV1, now - 60)]
+    assert len(stick.timers) == 4                   # a trip can come out of them: the search runs as always
+
+
+def test_old_values_first_then_the_new_one(stick):
+    now = int(time.time())
+    assert stick.send(now - 7200, lat=50.5) is None
+    assert stick.send(now - 5, lat=48.2) == pytest.approx(48.2)
+    assert stick.send(now - 5, lat=48.2, soc=560) == pytest.approx(48.2)
+
+
+def test_a_time_far_ahead_is_not_the_current_state(stick):
+    now = int(time.time())
+    assert stick.send(now + 6 * 3600, lat=50.5) is None and len(stick.stored) == 1
+    assert stick.send(now + 120, lat=48.3) == pytest.approx(48.3)           # a clock that is a little fast
+    assert stick.send(now + 1, lat=48.4) == pytest.approx(48.4)             # does not lock out the right one
+
+
+def test_devices_without_a_vehicle_are_only_stored(stick):
+    now = int(time.time())
+    for i in range(20):
+        assert stick.send(now, device=f"unknown-{i}") is None
+    assert len(stick.stored) == 20 and not stick.timers and not stick.state
+
+
+def test_without_any_vehicle_the_configured_device_is_live(app_module, db):
+    import config
+    from live_filter import LiveFilter
+    live = LiveFilter(app_module.get_db)
+    assert live.known(config.INFLUX_DEVICE) and not live.known("other")
+    assert LiveFilter(lambda: 1 / 0).known("other")                          # database not readable: nothing gets lost
+
+
+def test_the_example_key_is_reported(tmp_path):
+    from test_deployment import _python
+    assert "example key" in _python("import config", tmp_path, MQTT_AES_KEY="0" * 64).stderr
+    assert "example key" not in _python("import config", tmp_path, MQTT_AES_KEY=KEY.hex()).stderr

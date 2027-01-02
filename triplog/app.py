@@ -58,6 +58,7 @@ import charge_parts
 import vehicle_trash
 from access import NO_DEVICE, allowed_vehicle_ids
 from input_checks import BadValue, day, device_tag, flux_str, hex_color, latitude, longitude, radius
+from live_filter import LiveFilter
 from plmn import PLMN_INFO, plmn_info, plmn_color
 from settings_crypto import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, NoEncryption, _decrypt_setting,
                              _encrypt_setting, _settings_fernet, encrypt_stored)
@@ -4932,6 +4933,7 @@ def background_mqtt():
     import teslamate_mqtt
 
     aes_key = bytes.fromhex(config.MQTT_AES_KEY)
+    live = LiveFilter(get_db)
 
     def _decrypt_payload(raw, device=None):
         """Decrypt a value telegram (v1 or v2) → dict with fields + ts, or
@@ -5058,9 +5060,11 @@ def background_mqtt():
                 parts = msg.topic.split("/")
                 if len(parts) >= 3:
                     device = parts[1]
-                    reset_device_timer(device)
-                    # SSE: real-time push to connected dashboard clients
-                    sse_publish(device, dict(data))
+                    if live.known(device):
+                        reset_device_timer(device)
+                        # SSE: real-time push to connected dashboard clients
+                        if live.current(device, entry["ts"]):
+                            sse_publish(device, dict(data))
         _mqtt_messages.appendleft(entry)
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="triplog-monitor")
