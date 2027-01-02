@@ -84,20 +84,25 @@ def main():
             page.click('button[type="submit"]')
             page.wait_for_load_state()
 
+            def profile(expected_status):
+                # Await the real response before tapping, including on slow workers.
+                with page.expect_response(f"{BASE}/api/passkeys/register/begin") as options:
+                    page.goto(f"{BASE}/profile")
+                options.value.finished()
+                check(options.value.status == expected_status, f"registration options: {options.value.status}")
+
             # 1. fresh sign-in: one tap adds the passkey
-            page.goto(f"{BASE}/profile")
-            page.wait_for_timeout(700)            # the options are fetched ahead
+            profile(200)
             page.fill("#pkLabel", "Phone")
             page.tap("#pkAddBtn")
-            page.wait_for_timeout(1200)
+            page.locator("#pkList .pk-item").first.wait_for(timeout=15000)
             check(keys() == 1, f"fresh sign-in: passkey added ({keys()})")
             check(page.input_value("#pkLabel") == "", "name field cleared")
 
             # 2. the sign-in is old: the tap shows the password field
             cdp.send("WebAuthn.clearCredentials", {"authenticatorId": auth})   # as if on another device
             time.sleep(FRESH + 1)
-            page.goto(f"{BASE}/profile")
-            page.wait_for_timeout(700)
+            profile(403)
             page.fill("#pkLabel", "Second")
             page.tap("#pkAddBtn")
             page.wait_for_timeout(1500)           # smooth scrolling
@@ -114,13 +119,14 @@ def main():
             check(page.inner_text("#pkMsg") != "", "empty field: " + page.inner_text("#pkMsg"))
             page.fill("#pkReauthInput", "wrong")
             page.tap("#pkReauthBtn")
-            page.wait_for_timeout(800)
+            page.locator("#pkReauthBtn:enabled").wait_for(timeout=15000)
+            page.locator("#pkMsg:not(:empty)").wait_for(timeout=15000)
             check(page.inner_text("#pkMsg") != "" and keys() == 1, "wrong password: " + page.inner_text("#pkMsg"))
 
             # 4. the right password adds the passkey
             page.fill("#pkReauthInput", PW)
             page.tap("#pkReauthBtn")
-            page.wait_for_timeout(1500)
+            page.locator("#pkList .pk-item").nth(1).wait_for(timeout=15000)
             check(keys() == 2, f"right password: passkey added ({keys()})")
             check(not page.evaluate("document.getElementById('pkReauth').classList.contains('open')"),
                   "password field closed again")
