@@ -31,10 +31,10 @@ from input_checks import flux_str
 from flask import (Blueprint, jsonify, redirect, render_template, request,
                    url_for)
 
-from app import (_LOCAL_TZ, _fetch_influx_state, _state_cache, _state_lock,
+from app import (_fetch_influx_state, _state_cache, _state_lock,
                  _translations, get_db, get_map_tile_url, kartenauto_fuer, log,
                  roundtrip_tile_relay)
-from blueprints.journeys import (_datum_text, _journey_segments, journey_ende_utc,
+from blueprints.journeys import (_datum_text, _journey_segments, _utc, journey_beginn_utc, journey_ende_utc,
                                  journey_stand)
 
 share_bp = Blueprint("share", __name__)
@@ -317,12 +317,12 @@ def gast_code(key):
                         samesite="Lax", secure=request.is_secure, path=f"/s/{key}")
         return resp
     _ip_merken(ip)
-    fehl = (row["failed_attempts"] or 0) + 1
+    # Counted in one statement: several guesses at once must not share a number.
+    db.execute("UPDATE journey_shares SET failed_attempts = COALESCE(failed_attempts, 0) + 1 WHERE id = ?", (row["id"],))
+    fehl = db.execute("SELECT failed_attempts FROM journey_shares WHERE id = ?", (row["id"],)).fetchone()[0]
     if fehl >= CODE_FEHLVERSUCHE:
         db.execute("UPDATE journey_shares SET failed_attempts = 0, locked_until = ? WHERE id = ?",
                    (_iso(_jetzt() + timedelta(minutes=SPERRE_MIN)), row["id"]))
-    else:
-        db.execute("UPDATE journey_shares SET failed_attempts = ? WHERE id = ?", (fehl, row["id"]))
     db.commit()
     db.close()
     if fehl >= CODE_FEHLVERSUCHE:
@@ -370,20 +370,33 @@ def live_daten(row, stich, stand_alt=None, since=None):
     # The live trail: what the car drove after its last finished trip (the
     # trips themselves are in the segments), at most SPUR_STUNDEN back, and
     # on a repeat poll only what is new since the last one.
-    von = stich - timedelta(hours=SPUR_STUNDEN)
+    beginn = journey_beginn_utc(row["date_from"])
+    von = max(stich - timedelta(hours=SPUR_STUNDEN), beginn)
     if letztes_ende:
         von = max(von, _parse(letztes_ende))
-    else:
-        start = datetime.fromisoformat(str(row["date_from"])[:10]).replace(tzinfo=_LOCAL_TZ)
-        von = max(von, start.astimezone(timezone.utc))
+    # A trip taken out of the journey stays out of the live trail too.
+    privat_bis, gerade_privat = _herausgenommen(row["journey_id"], stich)
+    if privat_bis:
+        von = max(von, privat_bis)
     if since and not neu:
         try:
             von = max(von, _parse(since))
         except ValueError:
             pass
     out["trail"] = _spur(row["device"], von, stich) if von < stich else []
-    out["pos"] = _position(row["device"], stich, row["delay_min"] or 0)
+    # Before the departure day the guest sees no position at all.
+    out["pos"] = _position(row["device"], stich, row["delay_min"] or 0) if stich >= beginn and not gerade_privat else None
     return out
+
+
+def _herausgenommen(journey_id, stich):
+    """(end of the last trip taken out of the journey and started before ``stich``, is that trip running at ``stich``)."""
+    db = get_db()
+    rows = db.execute("SELECT t.start_time, t.end_time FROM journey_trip_excluded x JOIN trips t ON t.id = x.trip_id "
+                      "WHERE x.journey_id = ?", (journey_id,)).fetchall()
+    db.close()
+    enden = [_utc(r["end_time"] or r["start_time"]) for r in rows if r["start_time"] and _utc(r["start_time"]) < stich]
+    return (max(enden), max(enden) > stich) if enden else (None, False)
 
 
 def _spur(device, von, bis):

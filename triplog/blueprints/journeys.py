@@ -86,6 +86,12 @@ def journey_ende_utc(date_to):
     return ende.astimezone(timezone.utc)
 
 
+def journey_beginn_utc(date_from):
+    """The start of the departure day as aware UTC: trips of that day belong to the journey whatever the clock time
+    (journey_sync.IN_RANGE)."""
+    return datetime.fromisoformat(str(date_from)[:10]).replace(tzinfo=_LOCAL_TZ).astimezone(timezone.utc)
+
+
 def _thumb_key(row):
     """Cache key of a journey's mini map: changes whenever its trips change
     (count, newest trip, total km), so the browser keeps the old image until

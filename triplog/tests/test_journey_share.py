@@ -322,3 +322,46 @@ def test_family_link_lists_devices_and_blocks_one(owner, db, app_module):
     # the owner page renders the device list
     html = owner.get(f"/journeys/{jid}").get_data(as_text=True)
     assert 'id="shareDevices"' in html and "blockDevice" in html
+
+
+@pytest.fixture
+def influx(app_module, monkeypatch):
+    import two_vehicles
+    fake = two_vehicles.offline(monkeypatch)
+    with app_module._state_lock:
+        app_module._state_cache["dev1"] = {"lat": 48.5, "lon": 11.5, "time": "2026-07-01T00:00:00Z"}
+    yield fake
+    app_module._state_cache.pop("dev1", None)
+
+
+def _guest_data(guest, share):
+    guest.post(f"/s/{share['key']}", data={"code": share["code"], "name": "Gast"})
+    return guest.get(f"/s/{share['key']}/data").get_json()
+
+
+@pytest.mark.parametrize("delay", [0, 60])
+def test_no_position_before_the_departure_day(owner, guest, db, influx, delay):
+    jid = owner.post("/api/journeys", json={"title": "Ostsee", "date_from": _local(7 * 24)[:16], "date_to": _local(14 * 24)[:16],
+                                            "excluded_ids": []}).get_json()["id"]
+    influx.queries.clear()
+    d = _guest_data(guest, _share(owner, jid, delay_min=delay))
+    assert d["pos"] is None and d["trail"] == [] and not influx.queries
+
+
+def test_position_during_the_journey(owner, guest, db, influx):
+    assert _guest_data(guest, _share(owner, _journey(owner, db)))["pos"]["lat"] == 48.5
+
+
+def test_trip_taken_out_stays_out_of_the_live_trail(owner, guest, db, influx):
+    jid, end = _journey(owner, db), _local(-2)
+    tid = _trip(db, _local(-3), end, 53.0, 12.0, 54.0, 10.0)
+    assert owner.delete(f"/api/journeys/{jid}/trips/{tid}").status_code == 200
+    influx.queries.clear()
+    d = _guest_data(guest, _share(owner, jid))
+    from app import _to_rfc3339
+    assert d["pos"] and [q for q in influx.queries if f"range(start: {_to_rfc3339(end)}," in q]
+    # with a delay that looks into that trip: neither trail nor position
+    running = _trip(db, _local(-1.5), _local(-0.5), 54.0, 10.0, 55.0, 9.0)
+    owner.delete(f"/api/journeys/{jid}/trips/{running}")
+    d = _guest_data(guest, _share(owner, jid, delay_min=60))
+    assert d["pos"] is None and d["trail"] == []
