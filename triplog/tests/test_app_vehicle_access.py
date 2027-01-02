@@ -1,6 +1,6 @@
 """Per-user vehicle visibility (admin Users tab): which vehicles a user
-sees. No assignment = all (backward compat); assignment = exactly those;
-admins always all. Setting a disallowed vehicle active -> 403."""
+sees. "All vehicles" is a mark of its own; otherwise exactly the assigned
+ones, none without assignment; admins always all. Setting a disallowed vehicle active -> 403."""
 import pytest
 
 
@@ -22,7 +22,9 @@ def _setup(app_module, db):
 
 def test_vehicle_access_restriction(app_module, db):
     adm, bob, vids, bob_id = _setup(app_module, db)
-    # without assignment bob sees all 3
+    # without assignment bob sees none, marked "all vehicles" all 3
+    assert bob.get("/api/vehicles").get_json() == []
+    adm.post(f"/api/admin/users/{bob_id}/vehicles", json={"vehicle_ids": [], "all_vehicles": True})
     assert len(bob.get("/api/vehicles").get_json()) == 3
     # admin restricts to Auto1+Auto2
     r = adm.post(f"/api/admin/users/{bob_id}/vehicles", json={"vehicle_ids": [vids[0], vids[1]]})
@@ -35,9 +37,9 @@ def test_vehicle_access_restriction(app_module, db):
     # list_users shows the assignment
     u = [u for u in adm.get("/api/admin/users").get_json() if u["username"] == "bob"][0]
     assert sorted(u["vehicle_ids"]) == sorted([vids[0], vids[1]])
-    # empty list = all (reset)
+    # empty list = none
     adm.post(f"/api/admin/users/{bob_id}/vehicles", json={"vehicle_ids": []})
-    assert len(bob.get("/api/vehicles").get_json()) == 3
+    assert bob.get("/api/vehicles").get_json() == []
 
 
 def test_admin_sees_all_vehicles(app_module, db):

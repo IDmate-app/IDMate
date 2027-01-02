@@ -95,12 +95,16 @@ def _no_network(*a, **k):
 
 
 def offline(monkeypatch):
-    """No InfluxDB, no network -> the Influx stand-in."""
+    """No InfluxDB, no network, pictures into a temporary folder -> the Influx stand-in."""
+    import tempfile
     import urllib.request
+    import blueprints.journeys
     import detector
     import geocoder
     monkeypatch.setattr(urllib.request, "urlopen", _no_network)
     monkeypatch.setattr(geocoder, "run_once", lambda: None)
+    folder = tempfile.mkdtemp()
+    monkeypatch.setattr(blueprints.journeys, "_thumb_dir", lambda: folder)
     fake = Influx()
     monkeypatch.setattr(detector, "get_influx", lambda *a, **k: fake)
     return fake

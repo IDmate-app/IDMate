@@ -26,6 +26,7 @@ from flask import (Blueprint, Response, jsonify, redirect, render_template,
                    request, url_for)
 from flask_login import login_required
 
+from access import NO_DEVICE
 from app import (MEDIA_DIR, _LOCAL_TZ, _operator_icon_map, _to_rfc3339, _to_rfc3339_padded,
                  _translations, active_device, get_db, get_language, log)
 from app import app as flask_app
@@ -422,6 +423,8 @@ def create_journey():
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"error": _t["journeys_required_fields"]}), 400
     device = active_device()
+    if device == NO_DEVICE:
+        return jsonify({"error": _translations.get(get_language(), _translations["DE"])["err_no_vehicle_access"]}), 403
     db = get_db()
     cur = db.execute(
         "INSERT INTO journeys (device, title, date_from, date_to, notes) VALUES (?,?,?,?,?)",

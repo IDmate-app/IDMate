@@ -11,6 +11,12 @@
 
 {% block extra_style %}
 <style>
+{% if not sees_all %}
+/* Places are shared by all vehicles: this user may add, not change or delete (access.py). */
+[data-onclick="deleteGeofence"], [data-onclick="deleteAliasGeofence"], [data-onclick="openDeleteStop"], [data-onclick="saveLocation"],
+[data-onclick="applyAllGeofenceTags"], [data-onclick="focusTagGeofenceName"], [data-onclick="unlinkDirEv"], [data-onchange="linkPlaceEv"],
+[data-onclick="deleteChargeLocStop"], [data-onclick="deleteOperatorStop"], [data-onclick="uploadOpIcon"], [data-onclick="removeOpIcon"] { display: none !important; }
+{% endif %}
   /* Telemetry: carriers over a range */
   .cs-tiles{display:flex;gap:0.5rem;flex-wrap:wrap}
   .cs-tile{background:var(--bg);border:1px solid var(--border-soft);border-radius:6px;padding:0.4rem 0.7rem;font-size:0.72rem;color:var(--text-2)}
@@ -738,6 +744,7 @@
       <div class="sub-tab" data-onclick="switchSubTab" data-args='["geo-operators"]' id="subtab-geo-operators" style="padding:0.4rem 1rem;font-size:0.8rem;cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;color:var(--text-2)">{{ t.admin_subtab_operators }}</div>
     </div>
 
+    {% if not sees_all %}<p class="txt-hint" style="margin-bottom:0.6rem">{{ t.err_all_vehicles_required }}</p>{% endif %}
     <div id="geo-trips">
       <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;margin-bottom:0.6rem">
         <button class="btn-sm" style="font-size:0.8rem;padding:0.3rem 0.8rem;background:var(--success-btn);border-color:var(--success-btn);color:#fff" data-onclick="newLocation">{{ t.admin_new_location }}</button>
@@ -1677,6 +1684,8 @@
       uveh_label: {{ t.admin_user_vehicles | tojson }},
       uveh_all: {{ t.admin_user_vehicles_all | tojson }},
       uveh_selected: {{ t.admin_user_vehicles_selected | tojson }},
+      uveh_none: {{ t.admin_user_vehicles_none | tojson }},
+      uveh_new_user: {{ t.admin_user_vehicles_new | tojson }},
       uveh_hint: {{ t.admin_user_vehicles_hint | tojson }},
       two_fa_active: {{ t.admin_2fa_active | tojson }},
       two_fa_inactive: {{ t.admin_2fa_inactive | tojson }},
@@ -2046,6 +2055,12 @@
       if (id === 'imp-teslamate') { loadTeslamateInfo(); refreshTmJobStatus(); refreshTmChgJobStatus(); }
     }
 
+    // What the server says about a refused request, else the general text.
+    async function failText(res) {
+      const d = await res.json().catch(() => ({}));
+      return d.error || T.error;
+    }
+
     // ── Load data ──
     async function load() {
       const [res, vehRes] = await Promise.all([
@@ -2115,7 +2130,7 @@
             <input type="checkbox" ${m.is_private ? 'checked' : ''}
                    data-onchange="purposePrivateEv" data-args='[${esc(JSON.stringify(m.name))}, ${esc(JSON.stringify(m.color))}, ${m.is_main}]'> ${T.private}
           </label>
-          <label class="chk-lbl">
+          <label class="chk-lbl"{% if not current_user.is_admin %} hidden{% endif %}>
             <input type="radio" name="mainPurpose" ${m.is_main ? 'checked' : ''}
                    data-onchange="updatePurposeMeta" data-args='[${esc(JSON.stringify(m.name))}, ${esc(JSON.stringify(m.color))}, ${m.is_private}, 1]'> Main
           </label>
@@ -2180,7 +2195,7 @@
       const cur = loc && tagValue(loc, field) === name ? tagDirs(loc, field) : 0;
       fetch(`/api/locations/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ [TAG_COL[field]]: name, [DIR_COL[field]]: cur | dir }) })
-        .then(r => { if (!r.ok) toast(T.error, 'error'); load(); });
+        .then(async r => { if (!r.ok) toast(await failText(r), 'error'); load(); });
     }
     // Remove a geofence from ONE column: clear the direction bit; with no
     // direction left the explicit tag value goes too (an implicit place-name
@@ -2193,7 +2208,7 @@
       const body = { [DIR_COL[field]]: next };
       if (next === 0 && loc[TAG_COL[field]]) body[TAG_COL[field]] = '';
       fetch(`/api/locations/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-        .then(r => { if (!r.ok) toast(T.error, 'error'); load(); });
+        .then(async r => { if (!r.ok) toast(await failText(r), 'error'); load(); });
     }
     // The other geofences on an editor map — real circles/polygons, tooltip
     // with the name, toggle button to hide them while drawing a new one, and
@@ -2241,7 +2256,7 @@
         const cur = tagValue(l, field) === name ? tagDirs(l, field) : 0;
         const res = await fetch(`/api/locations/${l.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ [TAG_COL[field]]: name, [DIR_COL[field]]: cur | dir }) });
-        if (!res.ok) { toast(T.error, 'error'); return; }
+        if (!res.ok) { toast(await failText(res), 'error'); return; }
         closeLocDetail();
         load();
         return;
@@ -2732,7 +2747,7 @@
     async function deleteGeofence(id) {
       if (!await confirmModal(T.confirm_delete_geofence)) return;
       const res = await fetch(`/api/locations/${id}`, { method: 'DELETE' });
-      if (!res.ok) { toast(T.error, 'error'); return; }
+      if (!res.ok) { toast(await failText(res), 'error'); return; }
       closeLocDetail();
       load();
     }
@@ -2801,7 +2816,7 @@
       if (!name) { toast(T.tf_name_required, 'error'); inp.value = inp.dataset.old; return; }
       if (name === inp.dataset.old) return;
       fetch(`/api/locations/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) })
-        .then(r => { if (!r.ok) { toast(T.error, 'error'); inp.value = inp.dataset.old; return; } toast(T.saved, 'success'); load(); });
+        .then(async r => { if (!r.ok) { toast(await failText(r), 'error'); inp.value = inp.dataset.old; return; } toast(T.saved, 'success'); load(); });
     }
     function addAliasGeofence(parentId) {
       const p = data.locations.find(l => l.id === parentId);
@@ -2812,7 +2827,7 @@
     async function deleteAliasGeofence(id, parentId) {
       if (!await confirmModal(T.alias_confirm_delete)) return;
       const res = await fetch(`/api/locations/${id}`, { method: 'DELETE' });
-      if (!res.ok) { toast(T.error, 'error'); return; }
+      if (!res.ok) { toast(await failText(res), 'error'); return; }
       await load();
       showLocation(parentId);
     }
@@ -3134,7 +3149,7 @@
         }
         closeLocDetail();
         load();
-      }
+      } else toast(await failText(res), 'error');
     }
 
     // ── Add purpose ──
@@ -3143,22 +3158,24 @@
       if (!name) return;
       const color = document.getElementById('addPurposeColor').value;
       const is_private = document.getElementById('addPurposePrivat').checked ? 1 : 0;
-      await fetch('/api/purpose-meta', {
+      const res = await fetch('/api/purpose-meta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, color, is_private })
       });
+      if (!res.ok) toast(await failText(res), 'error');
       document.getElementById('addPurpose').value = '';
       document.getElementById('addPurposePrivat').checked = false;
       load();
     }
 
     async function updatePurposeMeta(name, color, is_private, is_main) {
-      await fetch('/api/purpose-meta', {
+      const res = await fetch('/api/purpose-meta', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, color, is_private, is_main: is_main || 0 })
       });
+      if (!res.ok) toast(await failText(res), 'error');
       load();
     }
 
@@ -3187,11 +3204,12 @@
     async function confirmRename() {
       const newName = document.getElementById('renameInput').value.trim();
       if (!newName) return;
-      await fetch('/api/admin/rename', {
+      const res = await fetch('/api/admin/rename', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ field: pendingAction.field, old_name: pendingAction.name, new_name: newName })
       });
+      if (!res.ok) toast(await failText(res), 'error');
       closeModal('renameModal');
       load();
     }
@@ -3213,11 +3231,12 @@
     }
 
     async function confirmDelete() {
-      await fetch('/api/admin/delete-value', {
+      const res = await fetch('/api/admin/delete-value', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ field: pendingAction.field, name: pendingAction.name, confirm: pendingAction.name })
       });
+      if (!res.ok) toast(await failText(res), 'error');
       closeModal('deleteModal');
       load();
     }
@@ -3664,23 +3683,27 @@
       const users = await res.json();
       const vehicles = await vehRes.json().catch(() => []);
       const el = document.getElementById('userList');
-      // FIXES — per-user vehicle visibility: <details> as dropdown; empty
-      // selection = all vehicles. Admins see everything anyway -> control only for
-      // non-admins and only when there are any vehicles at all.
+      // Per-user vehicle visibility: <details> as dropdown, either "all vehicles"
+      // or exactly the ticked ones. Admins see everything anyway -> control only
+      // for non-admins and only when there are any vehicles at all.
       const vehControl = (u) => {
         if (u.is_admin || !vehicles.length) return '';
         const sel = new Set(u.vehicle_ids || []);
-        const summary = sel.size ? `${sel.size} ${T.uveh_selected}` : T.uveh_all;
+        const none = !u.all_vehicles && !sel.size;
+        const summary = uvehSummary(u.all_vehicles, sel.size);
         const opts = vehicles.map(v => `
           <label style="display:flex;align-items:center;gap:0.4rem;padding:0.2rem 0;font-size:0.8rem;cursor:pointer">
-            <input type="checkbox" class="uveh" value="${v.id}" ${sel.has(v.id) ? 'checked' : ''}
+            <input type="checkbox" class="uveh" value="${v.id}" ${sel.has(v.id) ? 'checked' : ''} ${u.all_vehicles ? 'disabled' : ''}
                    data-onchange="saveUserVehicles" data-args='[${u.id}]'>
             ${esc(v.name || v.plate || ('#' + v.id))}${v.plate ? ` <span style="color:var(--text-2)">(${esc(v.plate)})</span>` : ''}
           </label>`).join('');
         return `
-          <details class="uveh-group" data-uid="${u.id}" style="margin-top:0.4rem">
-            <summary style="font-size:0.8rem;cursor:pointer;color:var(--text-2)">${T.uveh_label}: <span class="uveh-sum" style="color:var(--text-1)">${summary}</span></summary>
-            <div style="padding:0.4rem 0 0.2rem 0.6rem">${opts}
+          <details class="uveh-group" data-uid="${u.id}" style="margin-top:0.4rem" ${none ? 'open' : ''}>
+            <summary style="font-size:0.8rem;cursor:pointer;color:var(--text-2)">${T.uveh_label}: <span class="uveh-sum" style="color:var(${none ? '--danger' : '--text-1'})">${summary}</span></summary>
+            <div style="padding:0.4rem 0 0.2rem 0.6rem">
+          <label style="display:flex;align-items:center;gap:0.4rem;padding:0.2rem 0;font-size:0.8rem;cursor:pointer;font-weight:500">
+            <input type="checkbox" class="uveh-all" ${u.all_vehicles ? 'checked' : ''} data-onchange="saveUserVehicles" data-args='[${u.id}]'> ${T.uveh_all}
+          </label>${opts}
               <p class="txt-hint" style="margin-top:0.3rem">${T.uveh_hint}</p>
             </div>
           </details>`;
@@ -3700,17 +3723,25 @@
       `).join('');
     }
 
+    function uvehSummary(all, count) { return all ? T.uveh_all : count ? `${count} ${T.uveh_selected}` : T.uveh_none; }
+
     async function saveUserVehicles(uid) {
       const group = this.closest('.uveh-group');
-      const ids = [...group.querySelectorAll('input.uveh:checked')].map(c => parseInt(c.value, 10));
+      const all = group.querySelector('.uveh-all').checked;
+      const boxes = [...group.querySelectorAll('input.uveh')];
+      boxes.forEach(c => { c.disabled = all; });
+      const ids = all ? [] : boxes.filter(c => c.checked).map(c => parseInt(c.value, 10));
       const r = await fetch(`/api/admin/users/${uid}/vehicles`, {
         method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ vehicle_ids: ids })
+        body: JSON.stringify({ vehicle_ids: ids, all_vehicles: all })
       });
       const d = await r.json().catch(() => ({}));
       if (r.ok && d.ok) {
         const sum = group.querySelector('.uveh-sum');
-        if (sum) sum.textContent = ids.length ? `${ids.length} ${T.uveh_selected}` : T.uveh_all;
+        if (sum) {
+          sum.textContent = uvehSummary(all, ids.length);
+          sum.style.color = all || ids.length ? 'var(--text-1)' : 'var(--danger)';
+        }
         toast(T.saved, 'success');
       } else {
         toast(d.error || T.error || 'Error', 'error');
@@ -3735,6 +3766,7 @@
       document.getElementById('newUser').value = '';
       document.getElementById('newPass').value = '';
       document.getElementById('newAdmin').checked = false;
+      if (!is_admin) toast(T.uveh_new_user, 'success');
       loadUsers();
     }
 
@@ -5180,7 +5212,8 @@
 
     async function deleteChargeLoc(id) {
       if (!await confirmModal(T.confirm_delete_chargeloc)) return;
-      await fetch('/api/charge/locations/' + id, { method: 'DELETE' });
+      const res = await fetch('/api/charge/locations/' + id, { method: 'DELETE' });
+      if (!res.ok) toast(await failText(res), 'error');
       loadChargeLocs();
     }
 
@@ -5284,7 +5317,8 @@
 
     async function deleteOperator(id) {
       if (!await confirmModal(T.confirm_delete_operator)) return;
-      await fetch(`/api/operators/${id}`, { method: 'DELETE' });
+      const res = await fetch(`/api/operators/${id}`, { method: 'DELETE' });
+      if (!res.ok) toast(await failText(res), 'error');
       await loadChargeLocs();
       renderOperators();
     }
@@ -5309,7 +5343,8 @@
     }
 
     async function removeOpIcon(id) {
-      await fetch(`/api/operators/${id}/icon`, { method: 'DELETE' });
+      const res = await fetch(`/api/operators/${id}/icon`, { method: 'DELETE' });
+      if (!res.ok) toast(await failText(res), 'error');
       await loadChargeLocs();
       editOperator(id);
     }

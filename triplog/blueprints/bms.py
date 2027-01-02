@@ -559,6 +559,7 @@ def _admin_only(f):
         if not current_user.is_authenticated or not current_user.is_admin:
             return jsonify({"error": _t()["err_admin_required"]}), 403
         return f(*a, **k)
+    wrapped.admin_only = True
     return wrapped
 
 

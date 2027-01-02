@@ -79,6 +79,7 @@
     {% include "_profile_picker.html" %}
   </div>
 
+  {% if no_vehicle %}<p role="status" style="margin:0.8rem 1rem;color:var(--warn)">{{ t.no_vehicle_assigned }}</p>{% endif %}
   {% block content %}{% endblock %}
 
   {% include "_tab_bar.html" %}

@@ -14,6 +14,7 @@ import secrets
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
+import access
 import config
 import fahrzeugmodell as fm
 import detector
@@ -31,6 +32,7 @@ from app import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, _decrypt_setting, _encrypt
                  get_purpose_meta, haversine_m, import_job, log,
                  purpose_groups_follow, rebuild_charge_sessions)
 from journey_sync import sync_journey_trips
+import tag_rights
 import trip_check
 
 admin_bp = Blueprint("admin", __name__)
@@ -43,7 +45,8 @@ def admin_page():
     prefill_tab = request.args.get("tab", "")
     prefill_name = request.args.get("name", "")
     db = get_db()
-    vehicles = db.execute("SELECT * FROM vehicles ORDER BY id").fetchall()
+    allowed = access.allowed_vehicle_ids(db, current_user)
+    vehicles = [v for v in db.execute("SELECT * FROM vehicles ORDER BY id") if allowed is None or v["id"] in allowed]
     tariffs = db.execute("SELECT * FROM charge_tariffs ORDER BY valid_from DESC").fetchall()
     start_row = db.execute("SELECT value FROM settings WHERE key = 'charge_session_start'").fetchone()
     session_start = int(start_row['value']) if start_row else 1
@@ -62,6 +65,7 @@ def admin_page():
                            has_routes=has_routes,
                            prefill_name=prefill_name,
                            vehicles=vehicles,
+                           sees_all=allowed is None,
                            tariffs=tariffs,
                            session_start=session_start,
                            billed_until=billed_until,
@@ -75,26 +79,21 @@ def admin_page():
 
 @admin_bp.route("/api/admin/values")
 def admin_values():
-    """All used values with counts for purposes, destinations, reasons."""
+    """All used values with counts for purposes, destinations, reasons; for a
+    user with assigned vehicles only what belongs to these."""
     db = get_db()
+    own, params = access.where_in("device", access.allowed_devices(db))
+    offered = tag_rights.offered(db, current_user)
 
-    purposes = db.execute(
-        """SELECT purpose AS name, COUNT(*) AS count FROM trips
-           WHERE purpose IS NOT NULL AND purpose != ''
-           GROUP BY purpose ORDER BY purpose COLLATE NOCASE"""
-    ).fetchall()
+    def used(field):
+        return db.execute(
+            f"""SELECT {field} AS name, COUNT(*) AS count FROM trips
+                WHERE {field} IS NOT NULL AND {field} != '' AND {own}
+                GROUP BY {field} ORDER BY {field} COLLATE NOCASE""", params).fetchall()
 
-    destinations = db.execute(
-        """SELECT destination AS name, COUNT(*) AS count FROM trips
-           WHERE destination IS NOT NULL AND destination != ''
-           GROUP BY destination ORDER BY destination COLLATE NOCASE"""
-    ).fetchall()
-
-    reasons = db.execute(
-        """SELECT visit_reason AS name, COUNT(*) AS count FROM trips
-           WHERE visit_reason IS NOT NULL AND visit_reason != ''
-           GROUP BY visit_reason ORDER BY visit_reason COLLATE NOCASE"""
-    ).fetchall()
+    purposes = used("purpose")
+    destinations = used("destination")
+    reasons = used("visit_reason")
 
     locations = db.execute(
         "SELECT * FROM locations ORDER BY name COLLATE NOCASE"
@@ -135,6 +134,10 @@ def admin_values():
         "SELECT value AS name FROM preset_values WHERE field = 'visit_reason' ORDER BY value COLLATE NOCASE"
     ).fetchall()
 
+    if offered is not None:
+        presets_dest = [p for p in presets_dest if p["name"] in offered["destination"]]
+        presets_reason = [p for p in presets_reason if p["name"] in offered["visit_reason"]]
+
     # Merge presets into used values (deduplicated). After append, re-sort
     # because appending breaks the original alphabetic order — a brand-new
     # preset "Apotheke" would otherwise land at the end behind "Zoo".
@@ -150,7 +153,7 @@ def admin_values():
             reasons.append({"name": p["name"], "count": 0})
     reasons = sorted(reasons, key=lambda x: (x["name"] or "").lower())
 
-    pmeta = get_purpose_meta(db)
+    pmeta = [p for p in get_purpose_meta(db) if offered is None or p["name"] in offered["purpose"]]
     db.close()
     return jsonify({
         "purposes": [dict(r) if isinstance(r, sqlite3.Row) else r for r in purposes],
@@ -166,14 +169,15 @@ def admin_values():
 @admin_bp.route("/api/settings")
 def get_settings():
     """All settings as key-value object (sensitive fields decrypted), without
-    keys and tokens (SECRET_SETTINGS)."""
+    keys and tokens (SECRET_SETTINGS). Everybody but the administrator gets
+    the two values of the display only."""
     db = get_db()
     rows = db.execute("SELECT key, value FROM settings").fetchall()
     db.close()
     f = _settings_fernet()
     result = {}
     for r in rows:
-        if r["key"] in SECRET_SETTINGS:
+        if r["key"] in SECRET_SETTINGS or not (current_user.is_admin or r["key"] in ("language", "map_style")):
             continue
         v = r["value"]
         if r["key"] in ENCRYPTED_SETTINGS:
@@ -341,6 +345,7 @@ def clear_trip_address(trip_id):
 
 
 @admin_bp.route("/api/geocode-missing", methods=["POST"])
+@admin_required
 def geocode_missing():
     """Geocode missing addresses in the background.
     Activates the geocoder backfill window (slower rate) so we don't burn
@@ -355,6 +360,7 @@ def geocode_missing():
 
 
 @admin_bp.route("/api/geocode-status")
+@admin_required
 def geocode_status():
     """Return current geocoder rate-limit state for the admin UI."""
     active = geo.is_backfill_active()
@@ -391,7 +397,8 @@ def api_reverse_geocode():
 
 @admin_bp.route("/api/purpose-meta", methods=["POST"])
 def update_purpose_meta():
-    """Create or update trip purpose (color, is_private)."""
+    """Create a trip purpose, or update color and is_private of an own one (administrators: of any). The default
+    purpose (is_main) is set by administrators."""
     data = request.get_json()
     name = data.get("name", "").strip()
     if not name:
@@ -400,19 +407,34 @@ def update_purpose_meta():
         return jsonify({"error": _t["admin_js_name_required_short"]}), 400
 
     db = get_db()
-    is_main = int(data.get("is_main", 0))
+    before = db.execute("SELECT is_main FROM purpose_meta WHERE name = ?", (name,)).fetchone()
+    if before and tag_rights.refusal(db, current_user, "purpose", name):
+        # Somebody else's purpose stays as it is; asking for it puts it on the own list.
+        added = db.execute("INSERT OR IGNORE INTO purpose_visibility (name, user_id) VALUES (?, ?)",
+                           (name, current_user.id)).rowcount
+        db.commit()
+        db.close()
+        if added:
+            return jsonify({"ok": True})
+        _t = _translations.get(get_language(), _translations["DE"])
+        return jsonify({"error": _t["admin_err_only_own_tags"]}), 403
+    if current_user.is_admin:
+        is_main = int(data.get("is_main", 0))
+    else:
+        is_main = before["is_main"] if before else 0
     if is_main:
         db.execute("UPDATE purpose_meta SET is_main = 0")
     # FIXES 15.2: if the purpose is new, record the creator + grant them
     # visibility so it shows up in the dropdown immediately (even before it
     # appears on any trip).
-    is_new = db.execute("SELECT 1 FROM purpose_meta WHERE name = ?", (name,)).fetchone() is None
+    is_new = before is None
     uid = current_user.id if current_user.is_authenticated else None
+    creator = uid if current_user.is_admin or not tag_rights.in_use(db, "purpose", name) else None
     db.execute(
         """INSERT INTO purpose_meta (name, color, is_private, is_main, sort_order, created_by)
            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM purpose_meta), ?)
            ON CONFLICT(name) DO UPDATE SET color = ?, is_private = ?, is_main = ?""",
-        (name, data.get("color", "#8b949e"), int(data.get("is_private", 0)), is_main, uid,
+        (name, data.get("color", "#8b949e"), int(data.get("is_private", 0)), is_main, creator,
          data.get("color", "#8b949e"), int(data.get("is_private", 0)), is_main),
     )
     if is_new and uid is not None:
@@ -437,9 +459,11 @@ def add_preset_value():
 
     db = get_db()
     uid = current_user.id if current_user.is_authenticated else None
-    cur = db.execute(
+    # A value that trips or places already use belongs to nobody in particular.
+    creator = uid if current_user.is_admin or not tag_rights.in_use(db, field, value) else None
+    db.execute(
         "INSERT OR IGNORE INTO preset_values (field, value, created_by) VALUES (?, ?, ?)",
-        (field, value, uid),
+        (field, value, creator),
     )
     # fetch the id of the (possibly already existing) entry, then visibility for the user
     row = db.execute("SELECT id FROM preset_values WHERE field = ? AND value = ?", (field, value)).fetchone()
@@ -449,23 +473,6 @@ def add_preset_value():
     db.commit()
     db.close()
     return jsonify({"ok": True})
-
-
-def _may_manage_value(db, field, name):
-    """FIXES 15.6: who may rename/merge/delete a tag value? Admins always;
-    regular users only their own entries (created_by). Legacy (created_by NULL)
-    and foreign ones -> admin only. Values that only appear in trips (no catalog
-    entry) can likewise only be touched by the admin (created_by unknown)."""
-    if current_user.is_authenticated and current_user.is_admin:
-        return True
-    if not current_user.is_authenticated:
-        return False
-    if field == "purpose":
-        row = db.execute("SELECT created_by FROM purpose_meta WHERE name = ?", (name,)).fetchone()
-    else:
-        row = db.execute("SELECT created_by FROM preset_values WHERE field = ? AND value = ?",
-                         (field, name)).fetchone()
-    return bool(row) and row["created_by"] == current_user.id
 
 
 @admin_bp.route("/api/admin/rename", methods=["POST"])
@@ -485,9 +492,10 @@ def admin_rename():
         return jsonify({"error": _t["admin_err_name_not_empty"]}), 400
 
     db = get_db()
-    if not _may_manage_value(db, field, old_name):
+    refusal = tag_rights.refusal(db, current_user, field, old_name)
+    if refusal:
         db.close()
-        return jsonify({"error": _t["admin_err_only_own_tags"]}), 403
+        return jsonify({"error": _t[refusal]}), 403
     # purpose_visibility has an FK on purpose_meta.name without ON UPDATE
     # CASCADE — defer FK checks for this transaction so parent + child can be
     # renamed consistently (otherwise an FK error on rename).
@@ -534,9 +542,10 @@ def admin_merge():
         return jsonify({"error": _t["admin_err_both_names_required"]}), 400
 
     db = get_db()
-    if not _may_manage_value(db, field, source):
+    refusal = tag_rights.refusal(db, current_user, field, source)
+    if refusal:
         db.close()
-        return jsonify({"error": _t["admin_err_only_own_tags"]}), 403
+        return jsonify({"error": _t[refusal]}), 403
     cur = db.execute(
         f"UPDATE trips SET {field} = ? WHERE {field} = ?",
         (target, source)
@@ -579,9 +588,10 @@ def admin_delete_value():
         return jsonify({"error": _t["admin_err_confirm_mismatch"]}), 400
 
     db = get_db()
-    if not _may_manage_value(db, field, name):
+    refusal = tag_rights.refusal(db, current_user, field, name)
+    if refusal:
         db.close()
-        return jsonify({"error": _t["admin_err_only_own_tags"]}), 403
+        return jsonify({"error": _t[refusal]}), 403
     cur = db.execute(
         f"UPDATE trips SET {field} = '' WHERE {field} = ?",
         (name,)
@@ -1848,8 +1858,8 @@ def admin_rescan():
 @admin_required
 def list_users():
     db = get_db()
-    rows = db.execute("SELECT id, username, is_admin, created_at, totp_enabled FROM users ORDER BY id").fetchall()
-    # Per-user vehicle visibility: empty list = all vehicles (no restriction).
+    rows = db.execute("SELECT id, username, is_admin, created_at, totp_enabled, all_vehicles FROM users ORDER BY id").fetchall()
+    # Per-user vehicle visibility: all_vehicles, else exactly vehicle_ids (none = no vehicle).
     access = {}
     for r in db.execute("SELECT user_id, vehicle_id FROM user_vehicle_access").fetchall():
         access.setdefault(r["user_id"], []).append(r["vehicle_id"])
@@ -1865,9 +1875,10 @@ def list_users():
 @admin_bp.route("/api/admin/users/<int:user_id>/vehicles", methods=["POST"])
 @admin_required
 def set_user_vehicles(user_id):
-    """Which vehicles the user may see. Empty list = all (no restriction),
-    non-empty list = exactly these (rows replaced)."""
+    """Which vehicles the user may see: all_vehicles = every one, also those added
+    later, else exactly vehicle_ids (rows replaced; an empty list = none)."""
     data = request.get_json(silent=True) or {}
+    see_all = data.get("all_vehicles") is True
     raw = data.get("vehicle_ids") or []
     try:
         ids = [int(v) for v in raw]
@@ -1879,12 +1890,13 @@ def set_user_vehicles(user_id):
     valid = {r["id"] for r in db.execute("SELECT id FROM vehicles").fetchall()}
     ids = [v for v in ids if v in valid]
     with db:
+        db.execute("UPDATE users SET all_vehicles = ? WHERE id = ?", (1 if see_all else 0, user_id))
         db.execute("DELETE FROM user_vehicle_access WHERE user_id = ?", (user_id,))
         for v in ids:
             db.execute("INSERT OR IGNORE INTO user_vehicle_access (user_id, vehicle_id) VALUES (?, ?)",
                        (user_id, v))
     db.close()
-    return jsonify({"ok": True, "vehicle_ids": sorted(ids)})
+    return jsonify({"ok": True, "vehicle_ids": sorted(ids), "all_vehicles": see_all})
 
 
 @admin_bp.route("/api/admin/users", methods=["POST"])

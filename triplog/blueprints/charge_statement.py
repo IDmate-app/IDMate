@@ -16,6 +16,7 @@ from datetime import datetime
 from flask import Blueprint, g, render_template, request
 from flask_login import login_required
 
+import access
 import charge_parts
 import fahrzeugmodell as fm
 import ladekosten
@@ -186,6 +187,8 @@ def _collect(db, year, month, stats=False, readings=False):
     vehicle (the pick in the header). year 'YYYY' and month '1'…'12', or ''."""
     v = active_vehicle()
     plate = v["plate"] if v else ""
+    plates = access.allowed_plates(db)          # None: all
+    own = plate or ("" if plates is None else access.NO_DEVICE)     # "": every vehicle
     vehicle = db.execute("SELECT * FROM vehicles WHERE plate = ?", (plate,)).fetchone() if plate else None
 
     # ALL sessions in the month (all vehicles) for excluded hint
@@ -197,9 +200,9 @@ def _collect(db, year, month, stats=False, readings=False):
         query += " AND strftime('%m', start_time) = ?"
         params.append(month.zfill(2))
     all_sessions = db.execute(query + " ORDER BY datetime(start_time)", params).fetchall()
-    sessions = [s for s in all_sessions if s["vehicle_plate"] == plate] if plate else all_sessions
-    excluded = [s["session_number"] or str(s["id"]) for s in all_sessions
-                if plate and s["vehicle_plate"] != plate and not s["is_external"]]
+    sessions = [s for s in all_sessions if s["vehicle_plate"] == own] if own else all_sessions
+    others = [s for s in all_sessions if own and s["vehicle_plate"] != own and not s["is_external"]]
+    excluded = [s["session_number"] or str(s["id"]) for s in others if plates is None or s["vehicle_plate"] in plates]
 
     # Totals for own HOME sessions — including the ones reconstructed from
     # trips/SoC at the home location, which carry no meter span but did consume
@@ -208,7 +211,7 @@ def _collect(db, year, month, stats=False, readings=False):
     own_sessions = [dict(s) for s in sessions if s["is_home_charge"]]
     # the numbers of the statement's table, also used by its other pages
     labels = {s["id"]: str(s["session_number"] or i) for i, s in enumerate(sessions, 1)}
-    billing, pauschale_kwh = _billing(db, year, month, plate, own_sessions, labels)
+    billing, pauschale_kwh = _billing(db, year, month, own, own_sessions, labels)
     own_total_kwh = sum(s["total_kwh"] or 0 for s in own_sessions)
 
     # Month/year display
@@ -233,6 +236,10 @@ def _collect(db, year, month, stats=False, readings=False):
         "{pauschale}": _number(billing["price"], 4) if billing["method"] == ladekosten.ACTUAL else _number(pauschale_kwh),
     }
 
+    recon = _reconcile(db, all_sessions)
+    if plates is not None:          # no numbers and no plate of a vehicle the user may not see
+        recon["overlaps"] = sorted({o if o[2] in plates else (None, None, None) for o in recon["overlaps"]}, key=str)
+    visible, params = access.where_in("vehicle_plate", plates)
     sessions_fmt = [_with_times(s) for s in sessions]
     return {
         "sessions": sessions_fmt,
@@ -242,7 +249,7 @@ def _collect(db, year, month, stats=False, readings=False):
         "month": month,
         "year": year_str,
         "years": [r["y"] for r in db.execute(
-            "SELECT DISTINCT strftime('%Y', start_time) AS y FROM charge_sessions ORDER BY y DESC")],
+            f"SELECT DISTINCT strftime('%Y', start_time) AS y FROM charge_sessions WHERE {visible} ORDER BY y DESC", params)],
         "month_name": names[month_int],
         "month_names": names,
         "month_num": f"{month_int:02d}",
@@ -252,6 +259,7 @@ def _collect(db, year, month, stats=False, readings=False):
         "own_total_kwh": own_total_kwh,
         "own_total_cost": billing["total"],
         "excluded_sessions": excluded,
+        "excluded_other": len(excluded) < len(others),
         "texts": texts,
         "variables": variables,
         # Annex with the 15-minute values: only on demand, the statement does not need it
@@ -259,7 +267,7 @@ def _collect(db, year, month, stats=False, readings=False):
         "stats_data": statement_stats.collect(db, vehicle, active_device(), year_str, month, pauschale_kwh,
                                               billing["price"], billing["total"])
                       if stats and vehicle and year and month else {},
-        "recon": _reconcile(db, all_sessions),
+        "recon": recon,
         "now": datetime.now().strftime("%d.%m.%Y"),
     }
 
@@ -314,7 +322,7 @@ def charges_print():
         for name, val in c["variables"].items() if k in FILLED_TEXTS else ():
             c["texts"][k] = c["texts"][k].replace(name, val)
     if request.args.get("excluded") == "0":
-        c["excluded_sessions"] = []
+        c["excluded_sessions"], c["excluded_other"] = [], False
     g.frame_self = True                 # the editor loads it in a frame
     return render_template("charge_print.html", num=_number, ct=_ct, price_shown=_price_shown, heat=_heat, show_infos=on("infos"), show_basis=request.args.get("basis") != "0",
                            show_stats=on("stats"), show_ext_stats=on("ext_stats"), **c)

@@ -1239,6 +1239,17 @@ def m093_route_prefs(db, log):
         log.info("Migration: route_prefs added")
 
 
+def m094_users_all_vehicles(db, log):
+    """Seeing all vehicles becomes a mark of its own instead of "no row in user_vehicle_access": deleting the last
+    assigned vehicle no longer opens all others. Everybody without a row keeps seeing all."""
+    if "all_vehicles" not in _cols(db, "users"):
+        if not db.in_transaction:
+            db.execute("BEGIN")     # column and marks together or not at all
+        db.execute("ALTER TABLE users ADD COLUMN all_vehicles INTEGER NOT NULL DEFAULT 0")
+        db.execute("UPDATE users SET all_vehicles = 1 WHERE id NOT IN (SELECT user_id FROM user_vehicle_access)")
+        log.info("Migration: users.all_vehicles added")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1333,6 +1344,7 @@ MIGRATIONS = [
     (91, "charge_splits",          m091_charge_splits),
     (92, "power_stats",            m092_power_stats),
     (93, "route_prefs",            m093_route_prefs),
+    (94, "users_all_vehicles",     m094_users_all_vehicles),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

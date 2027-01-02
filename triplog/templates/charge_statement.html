@@ -96,7 +96,7 @@
   {% if not recon.ok or recon.overlaps %}
   <div class="st-warn" role="alert">
     {% if not recon.ok %}{{ t.print_recon_warn_tip }}<br><b>{{ t.print_recon_warn }}{% if recon.over_kwh %} +{{ num(recon.over_kwh) }}{% endif %}{% if recon.gap_kwh %} −{{ num(recon.gap_kwh) }}{% endif %} kWh</b><br>{% endif %}
-    {% for a, b, plate in recon.overlaps %}<b>{{ t.charges_overlap }} {{ a }} / {{ b }} ({{ plate }})</b><br>{% endfor %}
+    {% for a, b, plate in recon.overlaps %}<b>{{ t.charges_overlap }} {% if plate %}{{ a }} / {{ b }} ({{ plate }}){% else %}({{ t.charges_other_vehicle }}){% endif %}</b><br>{% endfor %}
   </div>
   {% endif %}
   {% if billing.missing_bill %}<div class="st-warn" role="alert">{{ t.bill_missing|replace('{0}', period) }}</div>{% endif %}
@@ -224,7 +224,7 @@
                                     ('infos', t.print_data_info_title, t.st_p_infos, false)) %}
       <label class="st-part"><input type="checkbox" name="{{ id }}" {{ 'checked' if on }}><span>{{ name }}<small>{{ hint }}</small></span></label>
       {% endfor %}
-      {% if excluded_sessions %}<label class="st-part"><input type="checkbox" name="excluded" checked><span>{{ t.st_p_excluded }}<small>{{ t.print_excluded|replace('{0}', excluded_sessions|join(', ')) }}</small></span></label>{% endif %}
+      {% if excluded_sessions or excluded_other %}<label class="st-part"><input type="checkbox" name="excluded" checked><span>{{ t.st_p_excluded }}<small>{% if excluded_sessions %}{{ t.print_excluded|replace('{0}', excluded_sessions|join(', ')) }} {% endif %}{% if excluded_other %}{{ t.print_excluded_other }}{% endif %}</small></span></label>{% endif %}
     </section>
 
     <section class="st-card o6" id="stTexts">

@@ -55,6 +55,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import config
 import detector
+import access
 import journey_sync
 import teslamate_import
 import import_job
@@ -62,6 +63,7 @@ import geocoder as geo
 import fahrzeugmodell as fm
 import charge_parts
 import vehicle_trash
+from access import NO_DEVICE, allowed_vehicle_ids
 from plmn import PLMN_INFO, plmn_info, plmn_color
 
 # ── Password hashing: argon2 (new) with werkzeug/pbkdf2 fallback (migration) ──
@@ -657,6 +659,7 @@ def admin_required(f):
             _t = _translations.get(get_language(), _translations["DE"])
             return jsonify({"error": _t["err_admin_required"]}), 403
         return f(*args, **kwargs)
+    decorated.admin_only = True     # read by tests/test_access_routes.py
     return decorated
 
 
@@ -790,6 +793,7 @@ def require_login():
             _t = _translations.get(get_language(), _translations["DE"])
             return jsonify({"error": _t["err_not_logged_in"]}), 401
         return redirect(url_for("auth.login", next=request.path))
+    return access.check_request()
 
 
 # ── Global date range selection ──────────────────────────────
@@ -985,22 +989,6 @@ def get_db():
 
 # ── Vehicle selection (active vehicle) ───────────────────────────
 
-def allowed_vehicle_ids(db, user):
-    """FIXES — per-user vehicle visibility: the set of vehicle IDs *user* is
-    allowed to see. None = no restriction (all). Admins always see all; users
-    without assignment rows also see all (backward compatibility)."""
-    if user is None or not getattr(user, "is_authenticated", False):
-        return None
-    if getattr(user, "display_vehicle_id", None) is not None:
-        return {user.display_vehicle_id}       # display session: exactly its vehicle
-    if getattr(user, "is_admin", False):
-        return None
-    rows = db.execute("SELECT vehicle_id FROM user_vehicle_access WHERE user_id = ?", (user.id,)).fetchall()
-    if not rows:
-        return None
-    return {r[0] for r in rows}
-
-
 def active_vehicle(db=None):
     """Active vehicle: last header pick > user default > first vehicle.
     Respects per-user vehicle visibility (allowed_vehicle_ids): a disallowed
@@ -1048,11 +1036,16 @@ def active_vehicle(db=None):
 
 
 def active_device():
-    """InfluxDB device tag of the active vehicle."""
-    v = active_vehicle()
-    if v and v.get("device"):
-        return v["device"]
-    return config.INFLUX_DEVICE
+    """InfluxDB device tag of the active vehicle. Without one: the configured
+    default for users who see all vehicles, no device for everybody else."""
+    db = get_db()
+    try:
+        v = active_vehicle(db)
+        if v and v.get("device"):
+            return v["device"]
+        return config.INFLUX_DEVICE if access.sees_all(db) else NO_DEVICE
+    finally:
+        db.close()
 
 
 def resolve_vehicle_plate(db, text):
@@ -1125,8 +1118,10 @@ def inject_device_info():
     if not current_user.is_authenticated:
         return {}
     v = active_vehicle()
+    device = v["device"] if v else active_device()
     return {
-        "active_device": v["device"] if v else config.INFLUX_DEVICE,
+        "active_device": device,
+        "no_vehicle": not v and device == NO_DEVICE,        # user without an assigned vehicle
         "active_vehicle": v,
         "vehicle_name": v["name"] or v["plate"] if v else "",
     }
@@ -1481,6 +1476,8 @@ def range_is_current(t_range, t_soc):
 
 def _fetch_influx_state(device: str) -> dict:
     """Get the last known state of a device from InfluxDB."""
+    if device == NO_DEVICE:
+        return {}
     client = detector.get_influx()
     if not client:
         return {}
@@ -2103,7 +2100,7 @@ def vehicle_state():
     dashboard: the page compares and reloads instead of showing one car
     under the other's name."""
     v = active_vehicle()
-    state = _vehicle_state(v["device"] if v and v.get("device") else config.INFLUX_DEVICE)
+    state = _vehicle_state(active_device())
     state["vehicle_id"] = v["id"] if v else None
     return jsonify(state)
 
@@ -2576,6 +2573,10 @@ def charge_stats():
         where += (" AND cs.vehicle_plate = ?"
                   " AND UPPER(COALESCE(cs.vehicle_plate,'')) NOT IN ('OFF','UNKNOWN')")
         params.append(av["plate"])
+    else:
+        own, plates = access.where_in("cs.vehicle_plate", access.allowed_plates(db))
+        where += f" AND {own}"
+        params += plates
     if date_from and date_to:
         where += " AND cs.start_time >= ? AND cs.start_time <= ?"
         params += [date_from, date_to + "T23:59:59"]
@@ -3255,7 +3256,7 @@ def list_locations():
     are invisible by default — they only tag trips and would clutter every
     map; ``?all=1`` returns them too (admin pickers)."""
     db = get_db()
-    where = "" if request.args.get("all") == "1" else " WHERE keep_address = 0"
+    where = "" if request.args.get("all") == "1" and not is_display_session() else " WHERE keep_address = 0"
     rows = db.execute(f"SELECT * FROM locations{where} ORDER BY name COLLATE NOCASE").fetchall()
     db.close()
     return jsonify([dict(r) for r in rows])
@@ -3871,6 +3872,7 @@ def restore_location_suggestion():
 # ── Route rules ──────────────────────────────────────────────
 
 @app.route("/api/route-rules")
+@admin_required
 def list_route_rules():
     db = get_db()
     rows = db.execute(
@@ -6216,6 +6218,7 @@ def _capacity_trend(db, plate, ttl=120):
 
 
 @app.route("/api/vehicles/capacity-estimates")
+@admin_required
 def vehicles_capacity_estimates():
     """Return the current trend-based capacity estimate per vehicle for the
     admin badge (today's value on the degradation line + sample count)."""
@@ -6503,6 +6506,7 @@ def _recompute_all_consumption(db, device=None):
 
 
 @app.route("/api/vehicles", methods=["POST"])
+@admin_required
 def create_vehicle():
     data = request.get_json()
     plate = data.get("plate", "").strip()
@@ -6556,6 +6560,7 @@ def kartenauto_fuer(vehicle):
 
 
 @app.route("/api/vehicles/<int:vehicle_id>", methods=["POST"])
+@admin_required
 def update_vehicle(vehicle_id):
     data = request.get_json()
     db = get_db()
@@ -6592,6 +6597,7 @@ def update_vehicle(vehicle_id):
 
 
 @app.route("/api/vehicles/<int:vehicle_id>/delete-preview")
+@admin_required
 def vehicle_delete_preview(vehicle_id):
     """Exactly which vehicle a delete hits and how many trips/charges belong
     to it, plus the ready confirm text."""
@@ -6605,6 +6611,7 @@ def vehicle_delete_preview(vehicle_id):
 
 
 @app.route("/api/vehicles/<int:vehicle_id>", methods=["DELETE"])
+@admin_required
 def delete_vehicle(vehicle_id):
     """Moves the vehicle to the trash (14 days undo). Trips and charges stay."""
     db = get_db()
@@ -6618,6 +6625,7 @@ def delete_vehicle(vehicle_id):
 
 
 @app.route("/api/vehicles/trash")
+@admin_required
 def vehicle_trash_list():
     db = get_db()
     with db:
@@ -6627,6 +6635,7 @@ def vehicle_trash_list():
 
 
 @app.route("/api/vehicles/trash/<int:trash_id>/restore", methods=["POST"])
+@admin_required
 def vehicle_trash_restore(trash_id):
     db = get_db()
     with db:
@@ -6640,7 +6649,7 @@ def vehicle_trash_restore(trash_id):
 
 
 @app.route("/api/vehicles/available-filters")
-@login_required
+@admin_required
 def vehicle_available_filters():
     """Available device tags (InfluxDB + vehicles) and plates (charges) for dropdowns."""
     db = get_db()
@@ -6843,9 +6852,10 @@ def list_charge_locations():
         LEFT JOIN operators op ON cl.operator_id = op.id
         ORDER BY cl.name COLLATE NOCASE
     """).fetchall()
+    own, params = access.where_in("vehicle_plate", access.allowed_plates(db))
     counts = {r['location_name']: r['cnt'] for r in db.execute(
-        "SELECT location_name, COUNT(*) as cnt FROM charge_sessions WHERE location_name IS NOT NULL GROUP BY location_name"
-    ).fetchall()}
+        f"SELECT location_name, COUNT(*) as cnt FROM charge_sessions WHERE location_name IS NOT NULL AND {own} GROUP BY location_name",
+        params).fetchall()}
     db.close()
     result = []
     for r in rows:

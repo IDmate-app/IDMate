@@ -77,6 +77,7 @@
   </table>
   {% if any_end_next_day %}<div class="note" style="padding-left:12px">{{ t.print_note_end_next_day }}</div>{% endif %}
   {% if excluded_sessions %}<div class="note" style="padding-left:12px">{{ t.print_excluded|replace('{0}', excluded_sessions|join(', ')) }}</div>{% endif %}
+  {% if excluded_other %}<div class="note" style="padding-left:12px">{{ t.print_excluded_other }}</div>{% endif %}
 
   <div class="cols facts">
     <div><span class="label">{{ t.print_vehicle }}</span>{% if vehicle and vehicle.model %}{{ vehicle.model }}<br>{% endif %}{{ plate }}{% if vehicle and vehicle.vin %}<br>{{ t.print_vin }} {{ vehicle.vin }}{% endif %}</div>

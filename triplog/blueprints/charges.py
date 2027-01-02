@@ -12,6 +12,7 @@ import csv
 import hmac
 import io
 
+import access
 import beleg
 import charge_parts
 import fahrzeugmodell as fm
@@ -258,6 +259,12 @@ def _overview_filters(stamp=True):
     """Vehicle and date range of the charge overview — shared by the list and
     its CSV export so both see the same rows."""
     filter_vehicle = request.args.get("vehicle", "")
+    if filter_vehicle:
+        db = get_db()
+        plates = access.allowed_plates(db)
+        db.close()
+        if plates is not None and filter_vehicle not in plates:
+            filter_vehicle = ""
     # Unified global range (shared with Trips/Analysis), stored via /api/daterange.
     # Explicit URL params override and re-stamp the session; otherwise the range
     # defaults to the last 30 days and auto-reverts after 60 min (perf: never
@@ -281,10 +288,15 @@ def _overview_filters(stamp=True):
     return filter_vehicle, date_from, date_to
 
 
+def _visible_vehicles(db):
+    allowed = access.allowed_vehicle_ids(db, current_user)
+    return [v for v in db.execute("SELECT * FROM vehicles ORDER BY plate") if allowed is None or v["id"] in allowed]
+
+
 def _overview_sessions(db, filter_vehicle, date_from, date_to):
-    """The rows of the charge overview, newest first."""
-    query = "1=1"
-    params = []
+    """The rows of the charge overview, newest first. A user with assigned
+    vehicles gets the charges of these only, no unidentified ones."""
+    query, params = access.where_in("vehicle_plate", access.allowed_plates(db))
 
     if filter_vehicle:
         # Always surface unidentified charges (OFF/unknown) alongside the
@@ -329,7 +341,7 @@ def charges_list():
     db = get_db()
     sessions = _overview_sessions(db, filter_vehicle, date_from, date_to)
 
-    vehicles = db.execute("SELECT * FROM vehicles ORDER BY plate").fetchall()
+    vehicles = _visible_vehicles(db)
     tariffs = db.execute("SELECT * FROM charge_tariffs ORDER BY valid_from DESC").fetchall()
 
     vehicle_names = {}
@@ -486,7 +498,7 @@ def charge_detail(session_id):
         (session_id,)
     ).fetchall())
 
-    vehicles = db.execute("SELECT * FROM vehicles ORDER BY plate").fetchall()
+    vehicles = _visible_vehicles(db)
 
     vehicle_name = sess['vehicle_plate']
     for v in vehicles:
@@ -519,11 +531,12 @@ def charge_detail(session_id):
         )
 
     # All known operators for datalist
+    own, params = access.where_in("vehicle_plate", access.allowed_plates(db))
     all_operators = db.execute(
-        """SELECT DISTINCT operator FROM charge_locations WHERE operator IS NOT NULL AND operator != ''
+        f"""SELECT DISTINCT operator FROM charge_locations WHERE operator IS NOT NULL AND operator != ''
            UNION
-           SELECT DISTINCT operator FROM charge_sessions WHERE operator IS NOT NULL AND operator != ''
-           ORDER BY operator"""
+           SELECT DISTINCT operator FROM charge_sessions WHERE operator IS NOT NULL AND operator != '' AND {own}
+           ORDER BY operator""", params
     ).fetchall()
 
     op_icon_map = _operator_icon_map(db)
@@ -691,6 +704,7 @@ def charge_power_profile():
 # ── Edit charge readings ─────────────────────────────────────
 
 @charges_bp.route("/api/charge/readings", methods=["PUT"])
+@admin_required
 def insert_charge_reading():
     """Manually insert a single reading (fill data gaps)."""
     data = request.get_json()
@@ -859,6 +873,7 @@ def _reading_rebuild_response(db, since):
 
 
 @charges_bp.route("/api/charge/readings/<int:reading_id>", methods=["DELETE"])
+@admin_required
 def delete_charge_reading(reading_id):
     """Delete a single reading."""
     db = get_db()
@@ -878,6 +893,7 @@ def delete_charge_reading(reading_id):
 
 
 @charges_bp.route("/api/charge/readings/<int:reading_id>", methods=["POST"])
+@admin_required
 def update_charge_reading(reading_id):
     data = request.get_json()
     db = get_db()
@@ -1193,7 +1209,7 @@ def unmerge_charge_session(session_id):
 
 
 @charges_bp.route("/api/charge/sessions/list")
-@login_required
+@admin_required
 def list_charge_sessions():
     """List charge sessions with optional date filter for admin reassignment."""
     date_from = request.args.get("from", "")
@@ -1230,7 +1246,7 @@ def _with_meters(db, sessions):
 
 
 @charges_bp.route("/api/charge/meter-gaps")
-@login_required
+@admin_required
 def charge_meter_gaps():
     """Quantify lost energy from the cleanup_db data-loss bug: the wallbox
     meter is cumulative, so any positive jump from one session's last
@@ -1291,7 +1307,7 @@ def charge_raw():
 
 
 @charges_bp.route("/api/charge/gaps")
-@login_required
+@admin_required
 def charge_gaps():
     """Real charge gaps for the gaps tab — a WHOLE missing charge.
 
@@ -1398,7 +1414,7 @@ def charge_gaps():
 
 
 @charges_bp.route("/api/charge/readings/unassigned")
-@login_required
+@admin_required
 def list_unassigned_readings():
     """Readings in the date range whose session_id is NULL — orphans that no
     session points at. Lets the admin see whether a missing reading (e.g. an
@@ -1421,7 +1437,7 @@ def list_unassigned_readings():
 
 
 @charges_bp.route("/api/charge/sessions/batch-vehicle", methods=["POST"])
-@login_required
+@admin_required
 def batch_update_charge_session_vehicle():
     """Reassign vehicle_plate for multiple charge sessions."""
     data = request.get_json()
@@ -1469,7 +1485,7 @@ def delete_charge_session(session_id):
 # ── Recalculate sessions ─────────────────────────────────────
 
 @charges_bp.route("/api/charge/session-start", methods=["POST"])
-@login_required
+@admin_required
 def charge_session_start():
     data = request.get_json()
     val = int(data.get("value", 1))
@@ -1482,7 +1498,7 @@ def charge_session_start():
 
 
 @charges_bp.route("/api/charge/billed-until", methods=["POST"])
-@login_required
+@admin_required
 def charge_billed_until():
     """Set (or clear) the 'billed until' cutoff date. Sessions on/before this
     date are frozen and never rebuilt. Strictly manual — never auto-set."""
@@ -1528,7 +1544,7 @@ def charge_rebuild():
 
 
 @charges_bp.route("/api/charge/recalc", methods=["POST"])
-@login_required
+@admin_required
 def charge_recalc():
     """Recalculate session numbers and distances without full rebuild.
 
@@ -1590,7 +1606,7 @@ def charge_recalc():
 # ── CSV import for charge data ───────────────────────────────
 
 @charges_bp.route("/api/charge/import", methods=["POST"])
-@login_required
+@admin_required
 def charge_import():
     """Import charge readings from CSV (German number format).
 
@@ -2056,7 +2072,7 @@ def detect_external_from_trips(db):
 
 
 @charges_bp.route("/api/charge/detect-external", methods=["POST"])
-@login_required
+@admin_required
 def api_detect_external():
     """Detect external charges from SoC changes between trips."""
     db = get_db()
