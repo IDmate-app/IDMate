@@ -9,7 +9,7 @@
   <title>{{ t.print_title }}{% if month_name and year %} {{ year }} {{ month_num }}-{{ month_name }}{% endif %}{% if plate %} {{ plate }}{% endif %}</title>
 {% include "charge_print_style.html" %}
   <script defer src="/static/idmate.js"></script>
-  <script defer src="/static/vendor/html2pdf.bundle.min.js"></script>
+{% include "_pdf_local.html" %}
 </head>
 {# The document only. It is set up in the editor (charge_statement.html), which makes the PDF from #printRoot:
    every .sheet begins a page, statement-doc.js continues a sheet that is too long on the next one. #}

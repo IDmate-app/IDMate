@@ -276,7 +276,7 @@
   </div>
 
 {% include "_map_scripts.html" %}
-  <script src="{{ url_for('static', filename='vendor/html2pdf.bundle.min.js') }}"></script>
+{% include "_pdf_local.html" %}
   <script src="{{ url_for('static', filename='vendor/leaflet-heat.js') }}"></script>
   <script src="{{ url_for('static', filename='vendor/topojson-client.js') }}"></script>
   <script src="{{ url_for('static', filename='vendor/chart.js') }}"></script>
