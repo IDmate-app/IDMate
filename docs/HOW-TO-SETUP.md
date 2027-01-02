@@ -36,7 +36,7 @@ This guide covers four topics:
 | Service      | Host port (`.env`)      | Container port | Purpose                                |
 |--------------|-------------------------|----------------|----------------------------------------|
 | Triplog Web  | `TRIPLOG_PORT=3004`     | `5000`         | Web UI + charge webhook                |
-| InfluxDB     | `INFLUX_PORT=3001`      | `8086`         | Time-series database                   |
+| InfluxDB     | `INFLUX_PORT=3001`      | `8086`         | Time-series database, server only (`INFLUX_BIND`) |
 | Mosquitto    | `MQTT_PORT=3005`        | `1883`         | MQTT broker (telemetry from the stick) |
 
 > **Important:** The stick connects to the **host port** (`3005`), not `1883`.
@@ -71,7 +71,7 @@ openssl rand -hex 32
 > With multiple sticks they must **all use the same AES key** — the vehicles are
 > distinguished by their **topic** (see [section 3](#3-add-a-vehicle-and-map-mqtt-data)).
 
-Start the stack and create a Mosquitto user (optional) — details in
+Start the stack and, if you like, give the broker a sign-in with `MQTT_USERS` — details in
 [mosquitto/README.md](../mosquitto/README.md).
 
 ### 1.2 Stick side: configure via Web UI
@@ -83,7 +83,7 @@ On first boot the stick opens a **WiFi access point**. Open the config page ther
 |---------------|-------------------------|-------------------------------------------------------|
 | Host          | `192.168.x.y`          | LAN IP of the IDmate server (or DDNS, see section 2)  |
 | Port          | `3005`                  | = `MQTT_PORT` from `.env`                              |
-| Username/Pass | (optional)              | only if Mosquitto auth is enabled                      |
+| Username/Pass | (optional)              | needed once `MQTT_USERS` is set in `.env`              |
 | Topic prefix  | `tele/vw_id`           | determines the **device name** (see section 3)         |
 | AES-256 key   | `<the same 64 hex>`     | = `MQTT_AES_KEY` from `.env`                            |
 
@@ -115,9 +115,11 @@ You only need port forwarding if the stick should reach the server **over LTE / 
 **Generic:** In the router under "Port Forwarding / Virtual Server" add a TCP rule
 *external 3005 → LAN-IP:3005*.
 
-> **Security:** Before exposing MQTT externally, be sure to enable Mosquitto authentication
-> (user/password) and ideally TLS on the broker (see [mosquitto/README.md](../mosquitto/README.md)).
-> Telemetry payloads are AES-encrypted, but an open broker without auth is still attackable.
+> **Security:** As delivered, the broker lets **everyone** in who reaches the port. Before you
+> forward port 3005, enter a user and password in every stick and set `MQTT_USERS` in `.env`
+> (see [mosquitto/README.md](../mosquitto/README.md)). The telemetry itself is AES-encrypted, but
+> without a sign-in anyone can send to your server and watch when which vehicle sends.
+> Never forward the InfluxDB port (3001).
 
 ---
 
@@ -158,11 +160,11 @@ or Home Assistant can reliably find the server from outside, you need a **DDNS n
 3. **MQTT (port 3005, TCP — not HTTP):** MQTT does **not** run through the HTTP reverse proxy.
    For external MQTT access either
    - router port forwarding `3005 → 3005` (see 1.3), **or**
-   - enable TLS on the broker and mount the **Synology certificate** into the Mosquitto
-     container (step by step in [mosquitto/README.md](../mosquitto/README.md), "Option B: Use Synology Certificate").
+   - a VPN to the home network, or a TCP proxy with TLS in front of the broker
+     (see [mosquitto/README.md](../mosquitto/README.md); not for the LTE stick, its modem has no MQTT-TLS).
 
 > **Rule of thumb:** A reverse proxy is ideal for **HTTP(S)** (Triplog/webhook). **MQTT** is
-> its own TCP protocol → use either direct port forwarding or broker TLS, not the HTTP proxy.
+> its own TCP protocol → use direct port forwarding with a broker sign-in or a VPN, not the HTTP proxy.
 
 ---
 
@@ -348,7 +350,8 @@ curl -X POST "http://192.168.x.y:3004/api/charge/reading" \
 - [ ] `MQTT_AES_KEY` generated with `openssl rand -hex 32` — identical in `.env` **and** the stick
 - [ ] Stack started, Triplog reachable on `:3004`, `/setup` wizard completed
 - [ ] Stick Web UI: MQTT host/port/topic-prefix/AES key set
-- [ ] (External) router port forwarding 3005/3004 **or** DDNS + reverse proxy configured
+- [ ] (External) router port forwarding 3005/3004 **or** DDNS + reverse proxy configured; before forwarding 3005: `MQTT_USERS` set
+- [ ] Without a reverse proxy in front of `:3004`: `TRUST_PROXY=0`
 - [ ] Vehicle added under **Admin → Vehicles**, `device` = topic-prefix suffix
 - [ ] `mosquitto_sub` shows incoming telegrams, UI shows live values
 - [ ] `CHARGE_WEBHOOK_TOKEN` set, HA `rest_command` + automation active, `curl` test = `{"ok": true}`

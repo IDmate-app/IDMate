@@ -121,15 +121,17 @@ app = Flask(__name__)
 # (Nginx/Caddy/Traefik in front of the container). Without this wrapper Flask
 # sees only the proxy IP as the client IP -- login rate limits, CSRF origin
 # checks and audit logs become worthless. x_for=1 trusts one proxy hop depth;
-# raise it accordingly for multi-stage proxies.
-app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+# raise it accordingly for multi-stage proxies. TRUST_PROXY=0: no proxy in
+# front, a client could write these headers itself -- they are ignored.
+if config.TRUST_PROXY:
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
 # What the production server (waitress) is started with. Waitress 3 drops every
 # X-Forwarded-* header on its own unless a trusted proxy is named
 # (clear_untrusted_proxy_headers defaults to True) -- before ProxyFix above gets
 # to read them. Behind a reverse proxy the app then saw http and passkeys failed
-# on the origin check. ProxyFix alone decides what of these headers counts.
-SERVE_OPTIONS = {"threads": 16, "_quiet": True, "clear_untrusted_proxy_headers": False}
+# on the origin check. With TRUST_PROXY ProxyFix alone decides what of these headers counts.
+SERVE_OPTIONS = {"threads": 16, "_quiet": True, "clear_untrusted_proxy_headers": not config.TRUST_PROXY}
 
 _LOCAL_TZ = detector.LOCAL_TZ
 

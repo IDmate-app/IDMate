@@ -1,0 +1,123 @@
+"""What is delivered around the app: compose file, container start, broker sign-in, switches from the environment."""
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+APP = pathlib.Path(__file__).resolve().parents[1]
+REPO = APP.parent
+pytestmark = pytest.mark.skipif(not (REPO / "docker-compose.yml").exists(), reason="only in the full repository")
+
+
+def _python(code, tmp_path, **env):
+    base = {k: v for k, v in os.environ.items() if not k.startswith(("MQTT_", "TRUST_", "INFLUX_"))}
+    r = subprocess.run([sys.executable, "-c", code], cwd=APP, text=True, capture_output=True, timeout=60,
+                       env={**base, "DB_PATH": str(tmp_path / "t.db"), "PYTHONDONTWRITEBYTECODE": "1", **env})
+    assert r.returncode == 0, r.stderr
+    return r
+
+
+def test_database_port_is_local_and_the_template_has_no_known_passwords():
+    compose = (REPO / "docker-compose.yml").read_text()
+    assert '"${INFLUX_BIND:-127.0.0.1}:${INFLUX_PORT:-3001}:8086"' in compose
+    assert "${INFLUX_TOKEN:?" in compose
+    example = (REPO / ".env.example").read_text()
+    for name in ("INFLUX_PASS", "INFLUX_TOKEN", "MQTT_AES_KEY", "SECRET_KEY", "MQTT_USERS"):
+        assert re.search(rf"^{name}=$", example, re.M), name
+
+
+def test_a_placeholder_token_is_reported(tmp_path):
+    code = "import config"
+    assert "placeholder" in _python(code, tmp_path, INFLUX_TOKEN="change-me-to-a-long-random-token").stderr
+    assert "placeholder" not in _python(code, tmp_path, INFLUX_TOKEN="f3a1").stderr
+
+
+def test_broker_user_of_the_app(tmp_path):
+    code = "import config; print(config.MQTT_USER, config.MQTT_PASS)"
+    assert _python(code, tmp_path, MQTT_USERS="car1:a:b,car2:c").stdout == "car1 a:b\n"
+    assert _python(code, tmp_path, MQTT_USERS="car1:a", MQTT_USER="own", MQTT_PASS="x").stdout == "own x\n"
+    assert _python(code, tmp_path).stdout == " \n"
+
+
+@pytest.mark.parametrize("value,proxy", [("", True), ("1", True), ("0", False), ("off", False)])
+def test_forwarded_headers_count_only_behind_a_proxy(tmp_path, value, proxy):
+    code = ("import app; print(type(app.app.wsgi_app).__name__ == 'ProxyFix', "
+            "app.SERVE_OPTIONS['clear_untrusted_proxy_headers'])")
+    assert _python(code, tmp_path, TRUST_PROXY=value).stdout.split("\n")[-2] == f"{proxy} {not proxy}"
+
+
+def _broker(tmp_path, users):
+    """entrypoint.sh in a folder of its own, with stand-ins for the broker programs."""
+    root, tools = tmp_path / "root", tmp_path / "tools"
+    for d in (root / "mosquitto/config", root / "mosquitto/data", root / "tmp", tools):
+        d.mkdir(parents=True, exist_ok=True)
+    (tools / "mosquitto").write_text("#!/bin/sh\necho started \"$@\"\n")
+    (tools / "mosquitto_passwd").write_text("#!/bin/sh\n[ -f \"$2\" ] && printf '%s=%s\\n' \"$3\" \"$4\" >> \"$2\"\n")
+    (tools / "chown").write_text("#!/bin/sh\n")
+    for t in tools.iterdir():
+        t.chmod(0o755)
+    script = (REPO / "mosquitto/entrypoint.sh").read_text()
+    script = re.sub(r'"/(mosquitto|tmp)/', rf'"{root}/\1/', script)
+    (tmp_path / "entrypoint.sh").write_text(script)
+    r = subprocess.run(["sh", str(tmp_path / "entrypoint.sh")], text=True, capture_output=True, timeout=20,
+                       env={"PATH": f"{tools}:{os.environ['PATH']}", "MQTT_USERS": users})
+    return r, (root / "mosquitto/config/mosquitto.conf"), root / "mosquitto/passwd", root / "tmp/health.args"
+
+
+def test_broker_is_open_without_users(tmp_path):
+    r, conf, passwd, health = _broker(tmp_path, "")
+    assert r.returncode == 0 and "started" in r.stdout
+    assert conf.read_text() == (REPO / "mosquitto/mosquitto.conf").read_text()
+    assert "allow_anonymous true" in conf.read_text() and not passwd.exists() and not health.exists()
+
+
+def test_broker_asks_for_a_sign_in_with_users(tmp_path):
+    r, conf, passwd, health = _broker(tmp_path, "car1:se:cret *,car2:b")
+    assert r.returncode == 0, r.stderr
+    assert "allow_anonymous false" in conf.read_text() and f"password_file {passwd}" in conf.read_text()
+    users = dict(line.split("=", 1) for line in passwd.read_text().splitlines())
+    assert users["car1"] == "se:cret *" and users["car2"] == "b"
+    assert health.read_text().split() == ["-u", "healthcheck", "-P", users["healthcheck"]] and len(users["healthcheck"]) == 48
+    assert passwd.stat().st_mode & 0o077 == 0 and "se:cret" not in r.stdout
+    r, conf, passwd, health = _broker(tmp_path, "")                 # switched off again
+    assert "allow_anonymous true" in conf.read_text() and not passwd.exists() and not health.exists()
+
+
+@pytest.mark.parametrize("users", ["car1", "car1:", ":x", "car1:a,,car2:b"])
+def test_broker_does_not_start_with_broken_users(tmp_path, users):
+    r, *_ = _broker(tmp_path, users)
+    assert r.returncode == 1 and "started" not in r.stdout and "MQTT_USERS" in r.stderr
+
+
+def _container(tmp_path, user):
+    """docker-entrypoint.sh with this user in place of 'app'; prints who runs and whether the data is writable."""
+    data = tmp_path / "data"
+    (data / "media").mkdir(parents=True, exist_ok=True)
+    (data / "triplog.db").write_text("x")
+    script = (APP / "docker-entrypoint.sh").read_text().replace("=app", f"={user}").replace("-user app", f"-user {user}").replace("app:app", f"{user}:")
+    script = script.replace("--regid=" + user, "--regid=$(id -g " + user + ")")
+    (tmp_path / "start.sh").write_text(script)
+    for p in (tmp_path, *tmp_path.parents):
+        if p.stat().st_uid == os.getuid() and str(p) not in ("/", "/tmp"):
+            p.chmod(p.stat().st_mode | 0o055)
+    return subprocess.run(["sh", str(tmp_path / "start.sh"), "sh", "-c", 'id -un; echo y >> "$DB_PATH"; echo ok > "$(dirname "$DB_PATH")/media/new"'],
+                          text=True, capture_output=True, timeout=20, cwd="/", env={"PATH": os.environ["PATH"], "DB_PATH": str(data / "triplog.db")})
+
+
+def test_container_hands_over_old_data_and_drops_root(tmp_path):
+    if os.getuid() != 0 or not shutil.which("setpriv"):
+        pytest.skip("needs root and setpriv")
+    r = _container(tmp_path, "nobody")
+    assert r.returncode == 0 and r.stdout == "nobody\n" and r.stderr == ""
+    assert (tmp_path / "data/triplog.db").read_text() == "xy\n" and (tmp_path / "data/media/new").exists()
+
+
+def test_container_starts_as_root_where_the_data_cannot_be_handed_over(tmp_path):
+    if os.getuid() != 0:
+        pytest.skip("needs root")
+    r = _container(tmp_path, "no-such-user")
+    assert r.returncode == 0 and r.stdout == "root\n" and "running as root" in r.stderr

@@ -4,7 +4,9 @@ services:
     image: influxdb:2.7
     restart: unless-stopped
     ports:
-      - "${INFLUX_PORT:-3001}:8086"
+      # Only this computer: IDmate itself uses the internal network. INFLUX_BIND=0.0.0.0
+      # opens the database to the home network (Grafana on another computer, for example).
+      - "${INFLUX_BIND:-127.0.0.1}:${INFLUX_PORT:-3001}:8086"
     volumes:
       - influxdb-data:/var/lib/influxdb2
       - influxdb-config:/etc/influxdb2
@@ -14,7 +16,7 @@ services:
       - DOCKER_INFLUXDB_INIT_PASSWORD=${INFLUX_PASS}
       - DOCKER_INFLUXDB_INIT_ORG=${INFLUX_ORG}
       - DOCKER_INFLUXDB_INIT_BUCKET=${INFLUX_BUCKET}
-      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUX_TOKEN}
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=${INFLUX_TOKEN:?set INFLUX_TOKEN in .env, see docs/installation.md}
       - DOCKER_INFLUXDB_INIT_RETENTION=0  # unlimited
     healthcheck:
       test: ["CMD-SHELL", "wget -q --spider http://localhost:8086/health || exit 1"]
@@ -36,10 +38,12 @@ services:
     # /volume1/docker/idmate/mosquitto/{config,data,certs}
     environment:
       - MQTT_DOMAIN=${MQTT_DOMAIN:-localhost}
+      # name:password,name:password – set: every client has to sign in (mosquitto/README.md)
+      - MQTT_USERS=${MQTT_USERS:-}
     entrypoint: /bin/sh
     command: ["/mosquitto/config/entrypoint.sh"]
     healthcheck:
-      test: ["CMD-SHELL", "mosquitto_sub -h localhost -p 1883 -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "mosquitto_sub $$(cat /tmp/health.args 2>/dev/null) -h localhost -p 1883 -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null 2>&1 || exit 1"]
       interval: 30s
       timeout: 5s
       retries: 5
@@ -66,6 +70,8 @@ services:
       - INFLUX_INT_FIELDS=${INFLUX_INT_FIELDS:-}
       - DB_PATH=/data/triplog.db
       - SECRET_KEY=${SECRET_KEY:-}
+      # 1: a reverse proxy is in front, its X-Forwarded-* headers count. 0: none is.
+      - TRUST_PROXY=${TRUST_PROXY:-1}
       - LANGUAGE=${LANGUAGE:-DE}
       - TZ=${TZ:-Europe/Berlin}
       - CHARGE_WEBHOOK_TOKEN=${CHARGE_WEBHOOK_TOKEN:-}
@@ -74,6 +80,7 @@ services:
       - MQTT_BROKER=mosquitto
       - MQTT_BROKER_PORT=1883
       - MQTT_TLS=0
+      - MQTT_USERS=${MQTT_USERS:-}
       - MQTT_AES_KEY=${MQTT_AES_KEY}
       - MQTT_DATA_TOPIC=${MQTT_DATA_TOPIC:-tele/+/data}
       # Optional: weather from Open-Meteo – wind arrows on the map, outside temperature and

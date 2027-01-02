@@ -15,8 +15,10 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-RUN mkdir -p /data
+RUN useradd --create-home --user-group app && mkdir -p /data && chown app:app /data
 
 EXPOSE 5000
 
+# Starts as root to hand over the data of earlier versions, then continues as "app".
+ENTRYPOINT ["sh", "/app/docker-entrypoint.sh"]
 CMD ["python", "app.py"]

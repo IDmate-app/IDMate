@@ -1,179 +1,51 @@
-# Mosquitto MQTT Broker (TLS)
+# Mosquitto MQTT broker
 
-MQTT broker with TLS encryption for the IDmate project.
+The broker the sticks send to. `entrypoint.sh` writes the configuration on every start from `.env`; changes in `mosquitto.conf` are lost.
 
-## Configure .env
+## Who may connect
 
-Add the following variables to `.env`:
+**As delivered: everyone who reaches the port.** That is fine in the home network. The telemetry is AES-encrypted, but without a sign-in anyone can send to your server and see when which vehicle sends. **Before you open the port to the internet, switch the sign-in on:**
 
-```env
-# Multiple MQTT users (comma-separated, user:pass)
-MQTT_USERS=car1:SecretPassword1!,car2:SecretPassword2!
+1. Enter a user and password in every stick (its web page, section MQTT) and in everything else that uses this broker. An open broker accepts them too, so nothing stops working yet.
+2. Add the same pairs to `.env`:
 
-# Or single user (backwards compatible)
-# MQTT_USER=esp32
-# MQTT_PASS=ASecurePassword123!
+   ```env
+   MQTT_USERS=car1:a-long-password,car2:another-long-password
+   ```
 
-MQTT_DOMAIN=mqtt.example.com
-MQTT_PORT=8883
-```
+3. Restart: `docker compose up -d`. The log says `users from MQTT_USERS`, and clients without a valid password are turned away.
 
-- `MQTT_USERS` -- Comma-separated `user:pass` pairs (e.g. one user per vehicle)
-- `MQTT_USER` / `MQTT_PASS` -- Fallback for a single user (backwards compatible)
-- `MQTT_DOMAIN` -- Domain for the TLS certificate (e.g. `mqtt.example.com`)
-- `MQTT_PORT` -- External port (default: 8883)
+- Passwords must not contain a comma. Put the value in single quotes if it contains `$` or `#`.
+- IDmate itself signs in as the first user of the list. `MQTT_USER` and `MQTT_PASS` in the environment of the `triplog` service name another one.
+- Every user may read and send on all topics.
+- The hashed passwords are only kept inside the container; `healthcheck` is a user the container creates for its own check.
 
-## First Start
+Back to an open broker: empty `MQTT_USERS` and restart.
 
-```bash
-docker compose up -d mosquitto
-```
+## TLS
 
-On first start the following happens automatically:
+The broker itself speaks plain MQTT on port 1883 (`MQTT_PORT` outside, default 3005). The LTE stick cannot do MQTT over TLS; the content is protected by the AES key, the sign-in is not. Use a password that is used nowhere else.
 
-1. A **self-signed certificate** is generated (if no certificate exists)
-2. The **password file** is created from `MQTT_USERS` (or `MQTT_USER`/`MQTT_PASS`)
-
-The password file is regenerated from environment variables on every container start. To change users, update `.env` and restart:
-
-```bash
-docker compose restart mosquitto
-```
-
-## Port Forwarding (Synology / Router)
-
-| External | Internal      | Protocol |
-|----------|---------------|----------|
-| 8883     | NAS-IP:8883   | TCP      |
-
-In Synology DSM: **Control Panel > External Access > Router Configuration** or directly in your router.
-
-## Let's Encrypt Certificates
-
-### Option A: Certbot on the NAS (recommended)
-
-```bash
-# Install certbot (on the Synology host)
-sudo certbot certonly --standalone -d mqtt.example.com --preferred-challenges http
-
-# Copy certificates into the volume
-CERT_VOL=$(docker volume inspect idmate_mosquitto-certs -f '{{.Mountpoint}}')
-sudo cp /etc/letsencrypt/live/mqtt.example.com/fullchain.pem "$CERT_VOL/chain.pem"
-sudo cp /etc/letsencrypt/live/mqtt.example.com/cert.pem "$CERT_VOL/cert.pem"
-sudo cp /etc/letsencrypt/live/mqtt.example.com/privkey.pem "$CERT_VOL/key.pem"
-sudo chown 1883:1883 "$CERT_VOL"/*.pem
-
-docker compose restart mosquitto
-```
-
-### Option B: Use Synology Certificate
-
-If a Synology DDNS certificate already exists, copy the files:
-
-```bash
-# Find the Synology certificate path
-ls /usr/syno/etc/certificate/_archive/
-
-CERT_VOL=$(docker volume inspect idmate_mosquitto-certs -f '{{.Mountpoint}}')
-sudo cp /usr/syno/etc/certificate/_archive/XXXXXX/fullchain.pem "$CERT_VOL/chain.pem"
-sudo cp /usr/syno/etc/certificate/_archive/XXXXXX/cert.pem "$CERT_VOL/cert.pem"
-sudo cp /usr/syno/etc/certificate/_archive/XXXXXX/privkey.pem "$CERT_VOL/key.pem"
-
-docker compose restart mosquitto
-```
-
-### Automatic Renewal
-
-Cron job on the NAS (every 60 days):
-
-```bash
-0 3 1 */2 * certbot renew --quiet && cd /path/to/IDMate && ./mosquitto/renew-certs.sh
-```
+For clients that can do TLS, put a TCP proxy with your certificate in front (Traefik, HAProxy, Nginx `stream`) or use a VPN to the home network.
 
 ## Testing
 
-### With mosquitto_sub/pub (local)
-
 ```bash
-# Subscribe
-mosquitto_sub -h mqtt.example.com -p 8883 \
-  -u esp32 -P 'ASecurePassword123!' \
-  --cafile /path/to/chain.pem \
-  -t "idmate/#" -v
+# Subscribe and send from any computer with the Mosquitto clients
+mosquitto_sub -h 192.168.x.y -p 3005 -u car1 -P 'a-long-password' -t 'tele/#' -v
+mosquitto_pub -h 192.168.x.y -p 3005 -u car1 -P 'a-long-password' -t 'test/hello' -m 'hi'
 
-# Publish
-mosquitto_pub -h mqtt.example.com -p 8883 \
-  -u esp32 -P 'ASecurePassword123!' \
-  --cafile /path/to/chain.pem \
-  -t "idmate/test" -m '{"hello":"world"}'
+# From inside the container
+docker compose exec mosquitto mosquitto_sub -h localhost -u car1 -P 'a-long-password' -t '#' -v
 ```
 
-Add `--insecure` when using a self-signed certificate.
-
-### From the Docker Network
-
-```bash
-docker compose exec mosquitto mosquitto_sub \
-  -h localhost -p 8883 \
-  --cafile /mosquitto/certs/chain.pem \
-  -u esp32 -P 'ASecurePassword123!' \
-  -t "#" -v
-```
-
-## ESP32 Connection (Arduino / PlatformIO)
-
-```cpp
-#include <WiFiClientSecure.h>
-#include <PubSubClient.h>
-
-const char* mqtt_server = "mqtt.example.com";
-const int   mqtt_port   = 8883;
-const char* mqtt_user   = "esp32";
-const char* mqtt_pass   = "ASecurePassword123!";
-
-WiFiClientSecure espClient;
-PubSubClient mqtt(espClient);
-
-void setupMQTT() {
-  // For self-signed certificates:
-  espClient.setInsecure();
-
-  // For Let's Encrypt (embed root CA):
-  // espClient.setCACert(letsencrypt_root_ca);
-
-  mqtt.setServer(mqtt_server, mqtt_port);
-  mqtt.setCallback(mqttCallback);
-}
-
-void mqttCallback(char* topic, byte* payload, unsigned int length) {
-  // Process message
-}
-
-void reconnect() {
-  while (!mqtt.connected()) {
-    if (mqtt.connect("ESP32-IDMate", mqtt_user, mqtt_pass)) {
-      mqtt.subscribe("idmate/cmd/#");
-    } else {
-      delay(5000);
-    }
-  }
-}
-
-void loop() {
-  if (!mqtt.connected()) reconnect();
-  mqtt.loop();
-
-  // Example: send data
-  mqtt.publish("idmate/data/soc", "78");
-}
-```
+Leave out `-u` and `-P` while `MQTT_USERS` is empty.
 
 ## Files
 
 ```
 mosquitto/
-  mosquitto.conf    -- Broker configuration
-  entrypoint.sh     -- Startup script (cert generation, password)
-  passwd            -- Auto-generated (gitignored)
+  entrypoint.sh     -- Writes the configuration and the users, then starts the broker
+  mosquitto.conf    -- Written by entrypoint.sh
   README.md         -- This file
 ```

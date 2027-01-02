@@ -133,6 +133,8 @@ def learn_influx_type_conflict(err_text):
 
 # Auth
 SECRET_KEY = os.environ.get("SECRET_KEY", "")
+# Is a reverse proxy in front? Then its X-Forwarded-* headers name the visitor.
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "1").strip().lower() not in ("0", "false", "no", "off")
 
 # SQLite
 DB_PATH = os.environ.get("DB_PATH", "/data/triplog.db")
@@ -170,6 +172,8 @@ MQTT_BROKER = os.environ.get("MQTT_BROKER", "mosquitto")
 MQTT_PORT = int(os.environ.get("MQTT_BROKER_PORT", "1883"))
 MQTT_USER = os.environ.get("MQTT_USER", "")
 MQTT_PASS = os.environ.get("MQTT_PASS", "")
+if not MQTT_USER and os.environ.get("MQTT_USERS"):      # the users of the broker: IDmate signs in as the first one
+    MQTT_USER, _, MQTT_PASS = os.environ["MQTT_USERS"].split(",")[0].partition(":")
 MQTT_TOPIC = os.environ.get("MQTT_TOPIC", "idmate/#")
 MQTT_DATA_TOPIC = os.environ.get("MQTT_DATA_TOPIC", "tele/+/data")
 MQTT_TLS = os.environ.get("MQTT_TLS", "0").lower() in ("1", "true", "yes")
@@ -208,6 +212,9 @@ if not SECRET_KEY:
           "Set SECRET_KEY=<hex> in env for stable sessions across restarts.")
 if not INFLUX_TOKEN:
     _warn("INFLUX_TOKEN empty — telemetry queries and writes will fail silently.")
+elif INFLUX_TOKEN.startswith("change-me"):
+    _warn("INFLUX_TOKEN is still the placeholder of the template — anyone who reaches the InfluxDB port "
+          "can read and delete everything. How to change it: docs/installation.md.")
 if MQTT_TOPIC and not MQTT_AES_KEY:
     _warn("MQTT_TOPIC subscribed but MQTT_AES_KEY empty — incoming AES-CBC payloads "
           "cannot be decrypted.")
