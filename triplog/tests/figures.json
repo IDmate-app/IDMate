@@ -1,0 +1,698 @@
+{
+ "answers": {
+  "analysis.bat_kwh": [
+   1,
+   72.77
+  ],
+  "analysis.charge_cycles.charged_kwh": [
+   48,
+   1423.8
+  ],
+  "analysis.charge_cycles.consumption": [
+   48,
+   895.8
+  ],
+  "analysis.charge_cycles.km": [
+   48,
+   7587.2
+  ],
+  "analysis.trips.consumption": [
+   182,
+   3003.2
+  ],
+  "analysis.trips.duration_min": [
+   182,
+   7480.0
+  ],
+  "analysis.trips.km": [
+   182,
+   7659.4
+  ],
+  "analysis.trips.kwh": [
+   182,
+   1270.17
+  ],
+  "analysis.trips.odo": [
+   182,
+   2892991.4
+  ],
+  "analysis.trips.soc_end": [
+   182,
+   10663.2
+  ],
+  "analysis.trips.soc_start": [
+   182,
+   12408.7
+  ],
+  "between charges.bat_kwh": [
+   1,
+   72.77
+  ],
+  "between charges.segments.charged_pct": [
+   48,
+   1761.0
+  ],
+  "between charges.segments.km": [
+   49,
+   7659.4
+  ],
+  "between charges.segments.kwh": [
+   49,
+   1270.17
+  ],
+  "between charges.segments.pct": [
+   49,
+   1745.5
+  ],
+  "between charges.segments.trip_count": [
+   49,
+   182
+  ],
+  "charge statistics.ac_dc.ac": [
+   1,
+   36
+  ],
+  "charge statistics.ac_dc.dc": [
+   1,
+   12
+  ],
+  "charge statistics.avg_kw_ac": [
+   36,
+   396.33
+  ],
+  "charge statistics.avg_kw_dc": [
+   6,
+   65.43
+  ],
+  "charge statistics.home_vs_ext.external": [
+   1,
+   6
+  ],
+  "charge statistics.home_vs_ext.home": [
+   1,
+   42
+  ],
+  "charge statistics.monthly_cost.#-#": [
+   6,
+   568.358
+  ],
+  "charge statistics.monthly_cost_ext.#-#": [
+   6,
+   187.33
+  ],
+  "charge statistics.monthly_cost_home.#-#": [
+   6,
+   381.028
+  ],
+  "charge statistics.monthly_kwh_ext.#-#": [
+   6,
+   317.5
+  ],
+  "charge statistics.monthly_kwh_home.#-#": [
+   6,
+   1189.237
+  ],
+  "charge statistics.operators.Op": [
+   1,
+   6
+  ],
+  "charge statistics.totals.avg_cost_kwh": [
+   1,
+   0.377
+  ],
+  "charge statistics.totals.avg_duration_min": [
+   1,
+   143.0
+  ],
+  "charge statistics.totals.cost": [
+   1,
+   568.36
+  ],
+  "charge statistics.totals.kwh": [
+   1,
+   1506.7
+  ],
+  "charge statistics.totals.sessions": [
+   1,
+   48
+  ],
+  "charges csv.Dauer (min)": [
+   48,
+   6870.0
+  ],
+  "charges csv.Differenz (EUR)": [
+   42,
+   89.65
+  ],
+  "charges csv.Dynamisch (EUR)": [
+   42,
+   291.36
+  ],
+  "charges csv.Extern gesamt (EUR)": [
+   6,
+   187.33
+  ],
+  "charges csv.Fahrzeug": [
+   48,
+   528.0
+  ],
+  "charges csv.Nr": [
+   42,
+   1622.0
+  ],
+  "charges csv.Pauschale (EUR)": [
+   42,
+   381.04
+  ],
+  "charges csv.Strecke (km)": [
+   47,
+   7365.0
+  ],
+  "charges csv.kWh": [
+   48,
+   1506.73
+  ],
+  "charges csv.km-Stand": [
+   48,
+   764223.0
+  ],
+  "charges csv.Ø ct/kWh": [
+   42,
+   1029.0
+  ],
+  "charges csv.Ø kW": [
+   42,
+   461.6
+  ],
+  "compare.a.bands.from": [
+   4,
+   255
+  ],
+  "compare.a.bands.km": [
+   4,
+   7659
+  ],
+  "compare.a.bands.measured": [
+   1,
+   16.6
+  ],
+  "compare.a.bands.n": [
+   4,
+   182
+  ],
+  "compare.a.bands.to": [
+   4,
+   356
+  ],
+  "compare.a.capacity": [
+   1,
+   72.8
+  ],
+  "compare.a.checks.n": [
+   1,
+   182
+  ],
+  "compare.a.checks.need": [
+   1,
+   20
+  ],
+  "compare.a.efficiency": [
+   1,
+   0.9
+  ],
+  "compare.a.id": [
+   1,
+   1
+  ],
+  "compare.a.km": [
+   1,
+   7659
+  ],
+  "compare.a.n": [
+   1,
+   182
+  ],
+  "compare.b.bands.from": [
+   4,
+   255
+  ],
+  "compare.b.bands.km": [
+   4,
+   5761
+  ],
+  "compare.b.bands.measured": [
+   1,
+   17.0
+  ],
+  "compare.b.bands.n": [
+   4,
+   126
+  ],
+  "compare.b.bands.to": [
+   4,
+   356
+  ],
+  "compare.b.capacity": [
+   1,
+   58.0
+  ],
+  "compare.b.checks.n": [
+   1,
+   126
+  ],
+  "compare.b.checks.need": [
+   1,
+   20
+  ],
+  "compare.b.efficiency": [
+   1,
+   0.9
+  ],
+  "compare.b.id": [
+   1,
+   2
+  ],
+  "compare.b.km": [
+   1,
+   5761
+  ],
+  "compare.b.n": [
+   1,
+   126
+  ],
+  "compare.speeds": [
+   21,
+   1680
+  ],
+  "compare.temps": [
+   9,
+   90
+  ],
+  "efficiency.tariffs.eur_kwh": [
+   2,
+   0.64
+  ],
+  "efficiency.temperatures.#-#-#": [
+   91,
+   1096.9
+  ],
+  "journey 1 page": [
+   103,
+   7056.21
+  ],
+  "journey 1.consumption": [
+   50,
+   815.5
+  ],
+  "journey 1.distance_km": [
+   50,
+   2114.0
+  ],
+  "journey 1.end_lat": [
+   50,
+   2412.2
+  ],
+  "journey 1.end_lon": [
+   50,
+   578.841
+  ],
+  "journey 1.energy_kwh": [
+   50,
+   357.18
+  ],
+  "journey 1.id": [
+   50,
+   4275
+  ],
+  "journey 1.is_gpx": [
+   50,
+   0
+  ],
+  "journey 1.is_manual": [
+   50,
+   0
+  ],
+  "journey 1.odo_end": [
+   50,
+   782237.0
+  ],
+  "journey 1.odo_start": [
+   50,
+   780173.0
+  ],
+  "journey 1.soc_end": [
+   50,
+   2931.7
+  ],
+  "journey 1.soc_start": [
+   50,
+   3422.5
+  ],
+  "journey 1.start_lat": [
+   50,
+   2412.2
+  ],
+  "journey 1.start_lon": [
+   50,
+   578.827
+  ],
+  "power.best.price.high.id": [
+   1,
+   61
+  ],
+  "power.best.price.high.kwh": [
+   1,
+   23.9
+  ],
+  "power.best.price.high.value": [
+   1,
+   25.7
+  ],
+  "power.best.price.low.id": [
+   1,
+   80
+  ],
+  "power.best.price.low.kwh": [
+   1,
+   16.9
+  ],
+  "power.best.price.low.value": [
+   1,
+   23.7
+  ],
+  "power.charges.ct": [
+   75,
+   1826.0
+  ],
+  "power.charges.flat": [
+   75,
+   634.53
+  ],
+  "power.charges.gain": [
+   75,
+   150.69
+  ],
+  "power.charges.id": [
+   75,
+   3750
+  ],
+  "power.charges.kwh": [
+   75,
+   1987.0
+  ],
+  "power.charges.real": [
+   75,
+   483.87
+  ],
+  "power.day.h": [
+   24,
+   276
+  ],
+  "power.day.kwh": [
+   24,
+   1987.0
+  ],
+  "power.months.ct": [
+   6,
+   146.07
+  ],
+  "power.months.ct_energy": [
+   6,
+   146.07
+  ],
+  "power.months.ct_flat": [
+   6,
+   192.0
+  ],
+  "power.months.energy": [
+   6,
+   483.86
+  ],
+  "power.months.fixed": [
+   6,
+   0.0
+  ],
+  "power.months.flat": [
+   6,
+   634.52
+  ],
+  "power.months.gain": [
+   6,
+   150.66
+  ],
+  "power.months.kwh": [
+   6,
+   1987.0
+  ],
+  "power.months.kwh_priced": [
+   6,
+   1987.0
+  ],
+  "power.months.left_out": [
+   6,
+   0
+  ],
+  "power.months.n": [
+   6,
+   75
+  ],
+  "power.months.real": [
+   6,
+   483.86
+  ],
+  "power.total.ct": [
+   1,
+   24.35
+  ],
+  "power.total.ct_energy": [
+   1,
+   24.35
+  ],
+  "power.total.ct_flat": [
+   1,
+   31.93
+  ],
+  "power.total.energy": [
+   1,
+   483.86
+  ],
+  "power.total.fixed": [
+   1,
+   0.0
+  ],
+  "power.total.flat": [
+   1,
+   634.52
+  ],
+  "power.total.gain": [
+   1,
+   150.66
+  ],
+  "power.total.kwh": [
+   1,
+   1987.0
+  ],
+  "power.total.kwh_priced": [
+   1,
+   1987.0
+  ],
+  "power.total.left_out": [
+   1,
+   0
+  ],
+  "power.total.n": [
+   1,
+   75
+  ],
+  "power.total.real": [
+   1,
+   483.86
+  ],
+  "power.week": [
+   168,
+   1987.0
+  ],
+  "statement": [
+   100,
+   12938.13
+  ],
+  "trips csv.SoC Ende (%)": [
+   182,
+   10663.2
+  ],
+  "trips csv.SoC Start (%)": [
+   182,
+   12408.7
+  ],
+  "trips csv.Strecke (km)": [
+   182,
+   7659.4
+  ],
+  "trips csv.Verbrauch (kWh)": [
+   182,
+   1270.17
+  ],
+  "trips csv.kWh/100km": [
+   182,
+   3003.2
+  ]
+ },
+ "tables": {
+  "charge_sessions.avg_kw": [
+   75,
+   826.21
+  ],
+  "charge_sessions.avg_tibber_price": [
+   75,
+   18.388
+  ],
+  "charge_sessions.cost_diff": [
+   75,
+   147.435
+  ],
+  "charge_sessions.cost_pauschale": [
+   75,
+   634.52
+  ],
+  "charge_sessions.cost_tibber": [
+   75,
+   487.085
+  ],
+  "charge_sessions.cost_total": [
+   12,
+   360.85
+  ],
+  "charge_sessions.distance": [
+   85,
+   12818.6
+  ],
+  "charge_sessions.duration_minutes": [
+   87,
+   11550
+  ],
+  "charge_sessions.id": [
+   87,
+   3828
+  ],
+  "charge_sessions.is_external": [
+   87,
+   12
+  ],
+  "charge_sessions.lat": [
+   87,
+   4215.9
+  ],
+  "charge_sessions.lon": [
+   87,
+   990.961
+  ],
+  "charge_sessions.meter_end": [
+   75,
+   114152.484
+  ],
+  "charge_sessions.meter_start": [
+   75,
+   112165.485
+  ],
+  "charge_sessions.odometer": [
+   87,
+   1813856.0
+  ],
+  "charge_sessions.total_kwh": [
+   87,
+   2598.589
+  ],
+  "charges.energy_kwh": [
+   81,
+   764.56
+  ],
+  "charges.id": [
+   81,
+   3321
+  ],
+  "charges.lat": [
+   81,
+   3911.7
+  ],
+  "charges.lon": [
+   81,
+   926.7
+  ],
+  "charges.max_power_kw": [
+   81,
+   1376.9
+  ],
+  "charges.soc_end": [
+   81,
+   6540.0
+  ],
+  "charges.soc_start": [
+   81,
+   3472.4
+  ],
+  "journey_trips.journey_id": [
+   84,
+   118
+  ],
+  "journey_trips.trip_id": [
+   84,
+   12486
+  ],
+  "trips.consumption": [
+   308,
+   5190.1
+  ],
+  "trips.distance_km": [
+   308,
+   13420.0
+  ],
+  "trips.end_lat": [
+   308,
+   14858.8
+  ],
+  "trips.end_lon": [
+   308,
+   3565.853
+  ],
+  "trips.energy_kwh": [
+   308,
+   2250.46
+  ],
+  "trips.id": [
+   308,
+   47586
+  ],
+  "trips.is_gpx": [
+   308,
+   0
+  ],
+  "trips.is_manual": [
+   308,
+   0
+  ],
+  "trips.odo_end": [
+   308,
+   6292035.4
+  ],
+  "trips.odo_start": [
+   308,
+   6278921.4
+  ],
+  "trips.soc_end": [
+   308,
+   17363.6
+  ],
+  "trips.soc_start": [
+   308,
+   20799.3
+  ],
+  "trips.start_lat": [
+   308,
+   14858.8
+  ],
+  "trips.start_lon": [
+   308,
+   3565.757
+  ]
+ }
+}
