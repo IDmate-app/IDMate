@@ -34,7 +34,7 @@ def _rows(db):
 
 @pytest.fixture
 def merged(client, db, app_module):
-    """An old billed charge over three days as it stands in the log: one row,
+    """An old charge over three days as it stands in the log: one row,
     another car charged in between (meter 1010 -> 1030)."""
     _add(db, "2026-03-20T01", 900, 990)
     app_module.rebuild_charge_sessions(db)
@@ -47,7 +47,6 @@ def merged(client, db, app_module):
     db.execute("DELETE FROM charge_session_bridges")
     db.execute("UPDATE charge_sessions SET soc_start = 20, soc_end = 80, note = 'N', manual_fields = 'soc_end', "
                "location_name = 'Home' WHERE session_number = '2'")
-    db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('charge_billed_until', '2026-04-30')")
     db.commit()
     s = _rows(db)
     assert [(x["session_number"], x["total_kwh"], x["odometer"]) for x in s] == [("1", 10.0, 900), ("2", 30.0, 1450)]
@@ -163,3 +162,24 @@ def test_a_late_odometer_does_not_split(client, db, app_module):
     _add(db, "2026-06-01T04", 5120, m)
     app_module.rebuild_charge_sessions(db)
     assert [(x["total_kwh"], x["odometer"]) for x in _rows(db)] == [(20.0, 5120)]
+
+def test_billed_charge_cannot_be_split_or_rejoined(client, db, merged):
+    at = {"at": ["2026-04-01T01:00:00"]}
+    split = f"/api/charge/sessions/{merged}/split"
+
+    def lock():
+        db.execute("INSERT OR REPLACE INTO settings (key,value) VALUES ('charge_billed_until','2026-03-31')")
+        db.commit()
+
+    lock()
+    before = _rows(db)
+    assert client.post(split, json=at).status_code == 409
+    assert _rows(db) == before
+    db.execute("DELETE FROM settings WHERE key='charge_billed_until'")
+    db.commit()
+    assert client.post(split, json=at).status_code == 200
+    parts = _rows(db)
+    lock()
+    # The second part is open, but undo would rewrite the first one.
+    assert client.post(f"/api/charge/sessions/{parts[-1]['id']}/unsplit", json={}).status_code == 409
+    assert _rows(db) == parts

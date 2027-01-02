@@ -1267,6 +1267,7 @@
   "admin_cgaps_before": "Davor",
   "admin_cgaps_after": "Danach",
   "admin_cgaps_missing": "fehlend",
+  "admin_cgaps_billed_overlaps": "Mögliche doppelte Ladungen im gesperrten Zeitraum. Die Einträge bleiben unverändert.",
   "admin_cgaps_overcount": "Mögliche Überzählung (kWh > Zählerspanne)",
   "admin_cgaps_unassigned": "{0} unzugeordnete Readings — „Neu berechnen“ verknüpft sie wieder.",
   "admin_cgaps_fill_title": "Lade-Lücke nachtragen",

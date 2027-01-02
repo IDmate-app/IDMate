@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import access
 import config
+import charge_guard
 import fahrzeugmodell as fm
 import detector
 import geocoder as geo
@@ -734,6 +735,9 @@ def admin_gaps_save():
                     raise ValueError(_t["admin_gaps_err_charge"].replace("{0}", str(c.get("start_time") or c.get("id"))))
                 sets = {f: _num(c[f]) for f in ("odometer", "soc_start", "soc_end") if f in c}
                 if sets:
+                    if charge_guard.locked(db, row["start_time"]):
+                        return jsonify({"error": _t["charges_merge_billed"], "frozen": True,
+                                        "blocked": True, "billed_floor": charge_guard.floor(db)}), 409
                     charge_updates.append((row, sets))
         except (TypeError, ValueError) as e:
             return jsonify({"error": str(e) or "invalid input"}), 400
@@ -1327,8 +1331,8 @@ def admin_teslamate_charges_list():
     db = get_db()
     out = []
     for it in items:
-        dup_id = import_job.find_duplicate_charge(db, plate, it.get("start_time"))
-        out.append({**it, "duplicate_of": dup_id})
+        dup_id = import_job.find_duplicate_charge(db, plate, it.get("start_time"), it.get("end_time"))
+        out.append({**it, "duplicate_of": dup_id, "blocked": charge_guard.locked(db, it.get("start_time"))})
     db.close()
     return jsonify({"items": out, "count": len(out)})
 
@@ -1348,6 +1352,10 @@ def admin_teslamate_charges_import_start():
     date_to = day(data.get("to"))
     if not plate or not date_from or not date_to:
         return jsonify({"error": "plate + from + to required"}), 400
+    db = get_db()
+    if charge_guard.locked(db, date_from, date_to):
+        return charge_guard.conflict(db)
+    db.close()
     res = import_job.start_charges(car_id, date_from, date_to, plate)
     return jsonify(res), (200 if res.get("ok") else 409)
 
@@ -1403,6 +1411,10 @@ def admin_teslamate_charges_reassign():
     if from_plate == to_plate:
         return jsonify({"error": "from_plate == to_plate"}), 400
     db = get_db()
+    boundary = charge_guard.floor(db)
+    if boundary and db.execute("SELECT id FROM charge_sessions WHERE vehicle_plate=? AND session_number LIKE 'TM-%' "
+                               "AND datetime(start_time)<datetime(?)", (from_plate, boundary)).fetchone():
+        return charge_guard.conflict(db)
     cur = db.execute(
         "UPDATE charge_sessions SET vehicle_plate = ? "
         "WHERE vehicle_plate = ? AND session_number LIKE 'TM-%'",
@@ -1433,6 +1445,9 @@ def delete_charge_range():
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"error": _t["admin_err_from_to_required"]}), 400
     db = get_db()
+    ids = db.execute("SELECT id FROM charge_readings WHERE id BETWEEN ? AND ?", (id_from, id_to))
+    if charge_guard.readings_locked(db, (r[0] for r in ids)):
+        return charge_guard.conflict(db)
     # Capture the affected time range before deleting, so the rebuild stays scoped.
     rng = db.execute(
         "SELECT MIN(timestamp) AS m FROM charge_readings WHERE id >= ? AND id <= ?",

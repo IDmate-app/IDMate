@@ -55,6 +55,9 @@ import import_job
 import geocoder as geo
 import fahrzeugmodell as fm
 import charge_parts
+import charge_estimates
+import charge_guard
+import vehicle_plate
 import vehicle_trash
 from access import NO_DEVICE, allowed_vehicle_ids
 from input_checks import BadValue, day, device_tag, flux_str, hex_color, latitude, longitude, radius
@@ -4124,7 +4127,7 @@ def _parse_num(s):
 
 
 def _parse_german_num(s):
-    """Parse German number: dot=thousands, comma=decimal. '156.449' -> 156449, '0,1234' -> 0.1234."""
+    """Charge CSV accepts a decimal comma or decimal point, including Wh precision."""
     if s is None:
         return None
     s = str(s).strip().strip('"')
@@ -4135,26 +4138,13 @@ def _parse_german_num(s):
     s = re.sub(r'\s*[a-zA-Z€£$/%°]+$', '', s)
     if not s:
         return None
-    # If both dot and comma present: dot=thousands, comma=decimal
-    if ',' in s and '.' in s:
+    # Only a dot before a decimal comma is a thousands separator.
+    if ',' in s:
         s = s.replace('.', '').replace(',', '.')
-    elif ',' in s:
-        # Only comma: could be decimal separator
-        # If comma separates 3+ digits at end -> thousands sep (rare for single comma)
-        parts = s.split(',')
-        if len(parts) == 2 and len(parts[1]) == 3 and len(parts[0]) > 0:
-            s = s.replace(',', '')  # thousands separator
-        else:
-            s = s.replace(',', '.')  # decimal separator
-    elif '.' in s:
-        # Only dot: could be decimal or thousands separator
-        # "156.449" (1 dot, exactly 3 digits after, non-zero integer part) -> thousands
-        parts = s.split('.')
-        if len(parts) == 2 and len(parts[1]) == 3 and len(parts[0]) > 0 and parts[0].lstrip('-') != '0':
-            s = s.replace('.', '')  # thousands separator
-    # else: no separator -> standard float
     try:
-        return float(s)
+        from math import isfinite
+        value = float(s)
+        return value if isfinite(value) else None
     except ValueError:
         return None
 
@@ -5230,18 +5220,7 @@ def session_soc(db, device, main_reads, start_time, end_time, odo, client=None):
 
 
 def _billed_floor(db):
-    """Inclusive lower bound for rebuilds: sessions whose start_time is before
-    this are billed (manually set 'charge_billed_until' date) and must NEVER be
-    rebuilt. Returns the first instant AFTER the billed day, or None when unset.
-    Set strictly manually — never auto-set (e.g. not on invoice/print)."""
-    row = db.execute("SELECT value FROM settings WHERE key = 'charge_billed_until'").fetchone()
-    if not row or not row["value"]:
-        return None
-    try:
-        d = datetime.fromisoformat(str(row["value"])[:10]).date() + timedelta(days=1)
-        return d.isoformat() + "T00:00:00"
-    except ValueError:
-        return None
+    return charge_guard.floor(db)
 
 
 def _charge_scope_floor(db, since):
@@ -5340,7 +5319,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
     # fresh one. Without this every rebuild inside the range renumbered.
     for row in db.execute(
         "SELECT vehicle_plate, start_time, location_name, operator, note, cost_total, "
-        "manual_fields, odometer, soc_start, soc_end, session_number "
+        "manual_fields, odometer, soc_start, soc_end, session_number, total_kwh "
         "FROM charge_sessions WHERE is_external = 0" + _c, _p
     ).fetchall():
         if (row['location_name'] or row['operator'] or row['note']
@@ -5350,7 +5329,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
                 'note': row['note'], 'cost_total': row['cost_total'],
                 'manual_fields': row['manual_fields'], 'odometer': row['odometer'],
                 'soc_start': row['soc_start'], 'soc_end': row['soc_end'],
-                'session_number': row['session_number'],
+                'session_number': row['session_number'], 'total_kwh': row['total_kwh'],
             }
 
     # Ownership follows the session start, even across a billing boundary.
@@ -5559,7 +5538,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
         _TOL = timedelta(minutes=30)
         _c, _p = _scope("start_time")
         for row in db.execute(
-            "SELECT id, vehicle_plate, start_time FROM charge_sessions WHERE is_external = 0" + _c, _p
+            "SELECT * FROM charge_sessions WHERE is_external = 0" + _c, _p
         ).fetchall():
             plate = row['vehicle_plate']
             key = (plate, row['start_time'])
@@ -5601,6 +5580,15 @@ def _rebuild_charge_sessions_impl(db, since=None):
                     if field in manual and saved.get(field) is not None:
                         sets.append(f"{field} = ?")
                         params.append(saved[field])
+                if "total_kwh" in manual and saved["total_kwh"] is not None:
+                    kwh = saved["total_kwh"]
+                    values = charge_parts.corrected_totals(db, row, kwh, row["start_time"])
+                    values["total_kwh"] = kwh
+                    if row["duration_minutes"]:
+                        values["avg_kw"] = round(kwh * 60 / row["duration_minutes"], 2)
+                    for field, value in values.items():
+                        sets.append(f"{field} = ?")
+                        params.append(value)
                 if manual:
                     sets.append("manual_fields = ?")
                     params.append(saved['manual_fields'])
@@ -5611,6 +5599,10 @@ def _rebuild_charge_sessions_impl(db, since=None):
                     db.execute(f"UPDATE charge_sessions SET {', '.join(sets)} WHERE id = ?",
                                params + [row['id']])
 
+    # Late readings can supersede an estimate that started before the first
+    # reading of this rebuild. The billing cutoff still applies to its start.
+    charge_estimates.reconcile(db, since=since)
+
     # A merged charge wears its label ("246-249") — the numbers it absorbed stay
     # visible in the list and on the invoice instead of leaving a hole.
     for b in db.execute("SELECT vehicle_plate, from_ts, to_ts, label FROM charge_session_bridges").fetchall():
@@ -5618,7 +5610,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
             "SELECT DISTINCT cs.id FROM charge_sessions cs JOIN charge_readings cr ON cr.session_id = cs.id "
             "WHERE cs.vehicle_plate = ? AND cs.is_external = 0 AND cr.timestamp >= ? AND cr.timestamp <= ?",
             (b['vehicle_plate'], b['from_ts'], b['to_ts'])).fetchall()
-        if len(treffer) == 1:
+        if len(treffer) == 1 and not charge_guard.sessions_locked(db, [treffer[0]["id"]]):
             db.execute("UPDATE charge_sessions SET session_number = ? WHERE id = ?", (b['label'], treffer[0]['id']))
 
     # Assign session numbers — PERSISTENT: existing numbers stay fixed (stable
@@ -5634,7 +5626,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
     next_num = (maxn_row["m"] + 1) if (maxn_row and maxn_row["m"] is not None) else start_num
     for s in db.execute(
         "SELECT id FROM charge_sessions WHERE is_external = 0 AND session_number IS NULL "
-        "ORDER BY datetime(start_time)"
+        "AND (? IS NULL OR datetime(start_time)>=datetime(?)) ORDER BY datetime(start_time)", (floor, floor)
     ).fetchall():
         db.execute("UPDATE charge_sessions SET session_number = ? WHERE id = ?",
                    (str(next_num), s['id']))
@@ -5721,13 +5713,12 @@ def _rebuild_charge_sessions_impl(db, since=None):
             db.execute("UPDATE charge_sessions SET lat = ?, lon = ?, location_name = ? WHERE id = ?",
                        (lat, lon, loc_name, s['id']))
 
-    # Auto-create vehicles
-    plates = db.execute("""
-        SELECT DISTINCT vehicle_plate FROM charge_readings
-        WHERE UPPER(COALESCE(vehicle_plate, '')) NOT IN ('FREE', 'ERROR', 'UNKNOWN', 'OFF', '')
-    """).fetchall()
-    for p in plates:
-        text = p['vehicle_plate']
+    # Only readings processed here can create a vehicle. A retained plate
+    # in the trash has a 14-day restore window and must stay available.
+    reserved = vehicle_trash.reserved_plates(db)
+    for text in by_plate:
+        if text.upper() in ("FREE", "ERROR", "UNKNOWN", "OFF", "") or text.casefold() in reserved:
+            continue
         known = resolve_vehicle_plate(db, text)
         if known is None:
             db.execute("INSERT OR IGNORE INTO vehicles (plate) VALUES (?)", (text,))
@@ -6553,6 +6544,12 @@ def kartenauto_fuer(vehicle):
 def update_vehicle(vehicle_id):
     data = request.get_json()
     db = get_db()
+    if "plate" in data:
+        plate = data["plate"]
+        if not isinstance(plate, str) or not plate.strip():
+            db.close()
+            return jsonify({"error": _translations.get(get_language(), _translations["DE"])["err_plate_required"]}), 400
+        data["plate"] = plate.strip()
     allowed = ("plate", "name", "model", "device", "vin", "battery_capacity_kwh", "body_style", "color",
                "bms_learn")
     sets = []
@@ -6576,8 +6573,23 @@ def update_vehicle(vehicle_id):
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_no_fields"]}), 400
     params.append(vehicle_id)
-    db.execute(f"UPDATE vehicles SET {', '.join(sets)} WHERE id = ?", params)
-    db.commit()
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT plate FROM vehicles WHERE id=?", (vehicle_id,)).fetchone()
+            error = None
+            if row and "plate" in data and row["plate"] != data["plate"]:
+                error = vehicle_plate.rename(db, vehicle_id, row["plate"], data["plate"])
+            if not error:
+                db.execute(f"UPDATE vehicles SET {', '.join(sets)} WHERE id = ?", params)
+    except db.IntegrityError:
+        error = "err_plate_exists"
+    if error == "charges_merge_billed":
+        return charge_guard.conflict(db)
+    if error or not row:
+        db.close()
+        _t = _translations.get(get_language(), _translations["DE"])
+        return jsonify({"error": _t[error or "err_vehicle_not_found"]}), 409 if error else 404
     new_device = (data.get("device") or "").strip()
     if new_device:
         # Journeys created before this vehicle had its device tag were stored
@@ -6887,8 +6899,10 @@ def _relabel_charge_fences(db, names):
         return b["name"] if b else None
 
     out = {"charges": 0, "trips_start": 0, "trips_end": 0}
+    boundary = _billed_floor(db)
     for r in db.execute("SELECT id, lat, lon, location_name FROM charge_sessions "
-                        "WHERE lat IS NOT NULL AND lon IS NOT NULL").fetchall():
+                        "WHERE lat IS NOT NULL AND lon IS NOT NULL "
+                        "AND (? IS NULL OR datetime(start_time)>=datetime(?))", (boundary, boundary)).fetchall():
         if not concerned(r["lat"], r["lon"], r["location_name"]):
             continue
         w = winner(r["lat"], r["lon"])
@@ -6984,7 +6998,12 @@ def update_charge_location(loc_id):
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_no_fields"]}), 400
     params.append(loc_id)
-    before = db.execute("SELECT name FROM charge_locations WHERE id = ?", (loc_id,)).fetchone()
+    before = db.execute("SELECT name, is_home FROM charge_locations WHERE id = ?", (loc_id,)).fetchone()
+    if before:
+        new_name = data.get("name", before["name"])
+        if ((before["name"] != new_name or bool(before["is_home"]) != bool(data.get("is_home", before["is_home"])))
+                and charge_guard.location_locked(db, before["name"], new_name)):
+            return charge_guard.conflict(db)
     db.execute(f"UPDATE charge_locations SET {', '.join(sets)} WHERE id = ?", params)
     db.commit()
     after = db.execute("SELECT name FROM charge_locations WHERE id = ?", (loc_id,)).fetchone()
@@ -7003,6 +7022,8 @@ def delete_charge_location(loc_id):
            FROM charge_locations WHERE id = ?""",
         (loc_id,),
     ).fetchone()
+    if loc and charge_guard.location_locked(db, loc["name"]):
+        return charge_guard.conflict(db)
     if loc and loc["icon_filename"]:
         _delete_charge_icon_file(loc["icon_filename"])
     db.execute("DELETE FROM charge_locations WHERE id = ?", (loc_id,))

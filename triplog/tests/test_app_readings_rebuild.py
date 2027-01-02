@@ -99,7 +99,8 @@ class TestReadingEditsPropagate:
 
         r = client.delete("/api/charge/readings/%d" % _rid(db, "2024-06-01T10:16:00"))
         body = r.get_json()
-        assert body["ok"]
+        assert r.status_code == 409 and not body["ok"]
+        assert _rid(db, "2024-06-01T10:16:00") is not None
         assert body.get("frozen") is True
         assert body["billed_floor"] == "2025-01-01T00:00:00"
         assert "rebuilt" not in body

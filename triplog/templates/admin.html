@@ -1472,6 +1472,7 @@
       cgaps_ref_before: {{ t.admin_cgaps_ref_before | tojson }},
       cgaps_ref_after: {{ t.admin_cgaps_ref_after | tojson }},
       cgaps_missing: {{ t.admin_cgaps_missing | tojson }},
+      cgaps_billed_overlaps: {{ t.admin_cgaps_billed_overlaps | tojson }},
       cgaps_overcount: {{ t.admin_cgaps_overcount | tojson }},
       cgaps_unassigned: {{ t.admin_cgaps_unassigned | tojson }},
       cgaps_cutoff_label: {{ t.admin_cgaps_cutoff_label | tojson }},
@@ -6181,6 +6182,11 @@
       if (oc.length) {
         const items = oc.map(o => `#${esc(String(o.num || o.id))} (+${o.excess.toFixed(2)} kWh)`).join(', ');
         head += `${head ? '<br>' : ''}<span style="color:var(--warn)">${T.cgaps_overcount}: ${items}</span>`;
+      }
+      const billed = d.billed_overlaps || [];
+      if (billed.length) {
+        const items = billed.map(o => esc(`${o.plate} · ${o.time} · #${o.id} / #${o.other_id} (${o.kwh ?? '?'} / ${o.other_kwh ?? '?'} kWh)`));
+        head += `${head ? '<br>' : ''}<span style="color:var(--warn)">${T.cgaps_billed_overlaps}</span><br>${items.join('<br>')}`;
       }
       msg.innerHTML = head;
       if (!_chargeGaps.length) {
