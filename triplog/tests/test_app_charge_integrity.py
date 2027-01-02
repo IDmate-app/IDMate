@@ -261,3 +261,48 @@ def test_changed_odometer_hides_stale_distance_across_export_boundary(admin, db)
     row, = csv.DictReader(io.StringIO(text), delimiter=";")
     assert not row["Strecke (km)"]
     assert "km prüfen" in admin.get("/charges?from=2026-03-01&to=2026-03-31").get_data(as_text=True)
+
+
+@pytest.mark.parametrize("i", range(48))
+def test_tariff_cannot_reprice_billed_rows_without_amounts(admin, db, i):
+    from blueprints.charge_statement import _billing
+    kind = i % 6
+    db.execute("DELETE FROM charge_tariffs")
+    db.execute("INSERT INTO charge_tariffs(valid_from,pauschale_kwh) VALUES ('2025-01-01',0.34)")
+    kwh = Decimal(125 + 875 * i) / 1000
+    day = f"2026-01-{i % 31 + 1:02d}"
+    stamp = day + "T23:59:00"
+    price = Decimal("0.34")
+    if kind == 2:
+        db.execute("INSERT INTO charge_tariffs(valid_from,pauschale_kwh) VALUES ('2026-01-01',0.42)")
+        price = Decimal("0.42")
+    if kind == 3:
+        # Even adding the very first tariff can price earlier dates.
+        db.execute("DELETE FROM charge_tariffs")
+    db.execute("INSERT INTO charge_sessions (vehicle_plate,start_time,total_kwh,is_external) "
+               "VALUES ('EV1',?,?,?)", (stamp, float(kwh), (i // 6) % 2))
+    freeze(db)
+    before = sessions(db)
+
+    def printed():
+        rows = sessions(db)
+        _billing(db, "2026", "01", "EV1", rows, {rows[0]["id"]: "1"})
+        return rows[0]["cost_pauschale"]
+
+    expected = float(price * kwh)
+    assert printed() == pytest.approx(expected)
+    old = list(map(tuple, db.execute("SELECT * FROM charge_tariffs ORDER BY id")))
+    if kind == 2:
+        r = admin.delete(f"/api/charge/tariffs/{old[-1][0]}")
+    else:
+        start = ["2025-01-01", day, None, "2026-02-01", "2026-02-01", day][kind]
+        rate = 0.34 if kind == 5 else 0.51
+        r = admin.post("/api/charge/tariffs", json={"valid_from": start, "pauschale_kwh": rate})
+    assert printed() == pytest.approx(expected)
+    assert before == sessions(db)
+    if kind < 4:
+        assert r.status_code == 409 and r.json["blocked"]
+        assert list(map(tuple, db.execute("SELECT * FROM charge_tariffs ORDER BY id"))) == old
+    else:
+        assert r.status_code == 200
+        assert db.execute("SELECT pauschale_kwh FROM charge_tariffs WHERE valid_from=?", (start,)).fetchone()[0] == rate
