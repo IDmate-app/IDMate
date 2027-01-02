@@ -12,6 +12,9 @@
 <style>
   .adm{max-width:1200px;margin-left:auto;margin-right:auto}
   .adm-pick{display:none}
+  .adm-debug{margin:0 0 1rem;padding:0.7rem 0.9rem;border:1px solid var(--danger);border-left-width:5px;border-radius:8px;
+    background:color-mix(in srgb,var(--danger) 14%,var(--bg-card));color:var(--text-1);font-size:0.88rem;line-height:1.45}
+  .adm-debug strong{color:var(--danger)}
   .tabs h2{font-size:0.7rem;font-weight:600;color:var(--text-3);margin:1rem 0 0.2rem;padding:0 0.7rem}
   .tabs h2:first-child{margin-top:0}
   .tab{display:block;padding:0.42rem 0.7rem;cursor:pointer;color:var(--text-2);font-size:0.85rem;border-radius:6px;text-decoration:none}
@@ -47,6 +50,9 @@
     {% endfor %}{% endif %}{% endfor %}
   </div>
 </div>
+{% if debug_on %}
+<div class="adm-debug" role="status"><strong>{{ t.admin_debug_on }}</strong> {{ t.admin_debug_hint }}</div>
+{% endif %}
 <script nonce="{{ csp_nonce }}">
 document.getElementById('admPick').addEventListener('change', function () {
   if (this.value === 'exports') location.href = '/exports';

@@ -2222,6 +2222,8 @@
   "admin_list_failed": "The list could not be loaded.",
   "admin_uveh_failed": "The vehicles could not be loaded.",
   "admin_settings_failed": "The settings could not be loaded. Please reload the page.",
+  "admin_debug_on": "Debug mode is on.",
+  "admin_debug_hint": "The debug pages show raw data and positions. Switch it off in normal operation: set ENABLE_DEBUG=0 in the .env file and recreate the container (docker compose up -d).",
   "tm_desc": "Takes the values of a Tesla straight from TeslaMate, without the detour through Home Assistant. Enter the MQTT broker TeslaMate sends to, with the address at which IDmate reaches it in your network.",
   "tm_vehicle": "Vehicle",
   "tm_off": "Off",

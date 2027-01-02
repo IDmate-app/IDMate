@@ -1098,6 +1098,7 @@ def inject_device_info():
         "active_device": device,
         "no_vehicle": not v and device == NO_DEVICE,        # user without an assigned vehicle
         "active_vehicle": v,
+        "debug_on": config.ENABLE_DEBUG and bool(getattr(current_user, "is_admin", False)),     # notice in _admin_nav.html
         "vehicle_name": v["name"] or v["plate"] if v else "",
     }
 
