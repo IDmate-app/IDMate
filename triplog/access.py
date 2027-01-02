@@ -31,6 +31,7 @@ FIELDS = {
 
 # Changing routes that need no check here, with the reason.
 FREE = {
+    "auth.logout": "end the current session only",
     "auth.login": "sign-in", "auth.login_totp": "sign-in", "auth.setup": "first start", "auth.setup_2fa": "first start, own account",
     "auth.disable_2fa": "own account, others only for administrators",
     "passkeys.login_begin": "sign-in", "passkeys.login_finish": "sign-in", "passkeys.register_begin": "own account",
