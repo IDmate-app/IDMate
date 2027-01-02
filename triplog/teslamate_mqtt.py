@@ -137,7 +137,7 @@ class Link:
         self.cfg, self.state, self.last_message, self.last_stored = None, "off", None, None
 
     def start(self, cfg):
-        """cfg {device, host, port, user, password, car} or None = off."""
+        """cfg {device, host, port, user, password, car, tls} or None = off."""
         with self._lock:
             if self._stop:
                 self._stop.set()
@@ -179,6 +179,8 @@ class Link:
             client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"idmate-teslamate-{cfg['car']}-{id(feed):x}")
             if cfg.get("user"):
                 client.username_pw_set(cfg["user"], cfg.get("password") or None)
+            if cfg.get("tls"):
+                client.tls_set()                    # the certificate is checked against the known authorities
             client.on_connect, client.on_message = on_connect, on_message
             client.on_disconnect, client.on_connect_fail = on_disconnect, on_connect_fail
             client.reconnect_delay_set(min_delay=2, max_delay=120)

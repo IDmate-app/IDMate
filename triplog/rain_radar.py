@@ -45,7 +45,6 @@ use, tiles to be cached, attribution "RainViewer"):
 - after an error the source rests FAIL_S.
 """
 
-import io
 import json
 import logging
 import math
@@ -241,12 +240,18 @@ def _tile_merc(x, y, z=TILE_Z):
 
 # ── fetching ────────────────────────────────────────────────────────────────
 
+MAX_ANSWER = 20 * 1024 * 1024
+
+
 def _get(url, data=None, timeout=30):
     import api_usage
     api_usage.count("dwd" if "dwd.de" in url or url.startswith(config.RAIN_DWD_URL) else "rainviewer")
     req = urllib.request.Request(url, data=data, headers=UA)
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.headers.get("Content-Type", ""), r.read()
+        blob = r.read(MAX_ANSWER + 1)
+        if len(blob) > MAX_ANSWER:
+            raise ValueError("answer too large")
+        return r.headers.get("Content-Type", ""), blob
 
 
 def _image(blob):
@@ -350,14 +355,27 @@ def _dwd_frame(t, base, dwd_map):
     return img
 
 
+def _rv_host(host):
+    """The tile server RainViewer names in its answer: theirs over https, or the host of an own RAIN_RV_URL."""
+    u, own = urllib.parse.urlsplit(str(host)), urllib.parse.urlsplit(config.RAIN_RV_URL)
+    name = u.hostname or ""
+    if u.scheme == "https" and (name == "rainviewer.com" or name.endswith(".rainviewer.com")):
+        return f"https://{u.netloc}"
+    if name and (u.scheme, u.netloc) == (own.scheme, own.netloc) and u.scheme in ("http", "https"):
+        return f"{u.scheme}://{u.netloc}"
+    return None
+
+
 def _rv_frames(now):
     """RainViewer past frames [(unix time, url prefix)], refreshed every 5 min."""
     if _rv_meta["data"] is None or now - _rv_meta["t"] > 300:
         _ctype, blob = _get(config.RAIN_RV_URL, timeout=20)
         d = json.loads(blob.decode("utf-8"))
-        host = d.get("host") or "https://tilecache.rainviewer.com"
-        _rv_meta.update({"t": now, "data": [(f["time"], host + f["path"])
-                                             for f in (d.get("radar") or {}).get("past") or []]})
+        host = _rv_host(d.get("host") or "https://tilecache.rainviewer.com")
+        if not host:
+            log.warning("rain: RainViewer names an unexpected tile server, no pictures from there")
+        _rv_meta.update({"t": now, "data": [(f["time"], host + "/" + str(f["path"]).lstrip("/"))
+                                             for f in (d.get("radar") or {}).get("past") or [] if host]})
     return _rv_meta["data"]
 
 

@@ -64,6 +64,7 @@ def _status(db):
     cars = db.execute("SELECT plate, name, device FROM vehicles WHERE device IS NOT NULL AND device != '' ORDER BY plate").fetchall()
     return {"device": cfg.get("device", ""), "host": cfg.get("host", ""), "port": cfg.get("port", 1883),
             "user": cfg.get("user", ""), "has_password": bool(cfg.get("password")), "car": cfg.get("car", 1),
+            "tls": bool(cfg.get("tls")),
             "vehicles": [{"device": c["device"], "name": c["name"] or c["plate"]} for c in cars],
             "state": link.state if link else "off", "received": link.received() if link else None,
             "last_message": link and link.last_message, "last_stored": link and link.last_stored}
@@ -82,14 +83,14 @@ def teslamate_get():
 @teslamate_admin_bp.route("/api/admin/teslamate", methods=["POST"])
 @admin_required
 def teslamate_save():
-    """{device ('' = off), host, port, user, password (empty = keep), car}."""
+    """{device ('' = off), host, port, user, password (empty = keep), car, tls}."""
     d = request.get_json(silent=True) or {}
     db = get_db()
     try:
         old = _config(db)
         host = re.sub(r"^\w+://", "", str(d.get("host") or "").strip()).rstrip("/")
         cfg = {"device": str(d.get("device") or ""), "host": host, "user": str(d.get("user") or "").strip(),
-               "password": str(d.get("password") or "")}
+               "password": str(d.get("password") or ""), **({"tls": True} if d.get("tls") else {})}
         try:
             cfg["port"], cfg["car"] = (int(str(d.get(k, "")).strip() or std) for k, std in (("port", 1883), ("car", 1)))
         except (TypeError, ValueError):

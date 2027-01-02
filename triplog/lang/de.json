@@ -2223,6 +2223,7 @@
   "tm_off": "Aus",
   "tm_host": "Adresse des Brokers",
   "tm_port": "Port",
+  "tm_tls_hint": "Verschlüsselte Verbindung, meist Port 8883. Der Broker braucht ein Zertifikat einer bekannten Stelle auf seinen Namen.",
   "tm_user": "Benutzer",
   "tm_pass": "Passwort",
   "tm_car": "Nummer des Autos in TeslaMate",

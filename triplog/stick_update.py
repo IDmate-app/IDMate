@@ -29,6 +29,11 @@ def version_tuple(v):
     return tuple(int(x) for x in m.groups()) if m else None
 
 
+def _https(url):
+    """These addresses become links on the dashboard."""
+    return url if isinstance(url, str) and url.startswith("https://") else None
+
+
 def parse_releases(items):
     """GitHub release list → newest {version, url, assets} or None."""
     best = None
@@ -43,10 +48,10 @@ def parse_releases(items):
             m = re.match(r"^idtelemetry-(full|lite)-[\d.]+\.bin$", a.get("name", ""))
             if m:
                 dig = a.get("digest") or ""
-                assets[m.group(1)] = {"name": a["name"], "url": a.get("browser_download_url"),
+                assets[m.group(1)] = {"name": a["name"], "url": _https(a.get("browser_download_url")),
                                       "size": a.get("size"),
                                       "sha256": dig[7:] if dig.startswith("sha256:") else None}
-        best = (vt, {"version": ".".join(map(str, vt)), "url": r.get("html_url"), "assets": assets})
+        best = (vt, {"version": ".".join(map(str, vt)), "url": _https(r.get("html_url")), "assets": assets})
     return best[1] if best else None
 
 

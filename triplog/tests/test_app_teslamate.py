@@ -188,6 +188,21 @@ def test_settings_keep_the_password_secret(client, db):
     assert client.get("/api/admin/teslamate").status_code in (302, 401, 403)
 
 
+def test_tls_is_optional_and_checks_the_certificate(client, monkeypatch):
+    import paho.mqtt.client as mqtt
+    assert client.post("/api/admin/teslamate", json=GOOD).get_json()["tls"] is False and "tls" not in tm.link.started[-1]
+    assert client.post("/api/admin/teslamate", json={**GOOD, "tls": True}).get_json()["tls"] is True
+    calls = []
+    monkeypatch.setattr(mqtt.Client, "tls_set", lambda self, *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(mqtt.Client, "connect_async", lambda self, *a, **k: None)
+    monkeypatch.setattr(mqtt.Client, "loop_start", lambda self: None)
+    for cfg in ({**tm.link.started[0]}, {**tm.link.started[-1]}):
+        link = tm.Link(None)
+        link.start(cfg)
+        link._stop.set()
+    assert calls == [((), {})]                               # only the second one, with the default check
+
+
 def test_other_sources_wait_while_teslamate_delivers(client, monkeypatch):
     from blueprints import ha_link
     written = []

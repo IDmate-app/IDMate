@@ -15,6 +15,13 @@ RELEASES = [
 ]
 
 
+def test_only_https_addresses_become_links():
+    item = {"tag_name": "v2.0.0", "html_url": "javascript:void 0",
+            "assets": [{"name": "idtelemetry-full-2.0.0.bin", "browser_download_url": "http://x/f.bin"}]}
+    r = su.parse_releases([item])
+    assert r["url"] is None and r["assets"]["full"]["url"] is None
+
+
 def test_newest_release_incl_prerelease_without_drafts():
     r = su.parse_releases(RELEASES)
     assert r["version"] == "1.6.1" and r["url"] == "https://x/r/v1.6.1"

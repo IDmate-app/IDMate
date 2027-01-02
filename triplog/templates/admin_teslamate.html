@@ -10,6 +10,8 @@
     <input type="text" id="tmHost" placeholder="192.168.x.x" autocomplete="off" autocapitalize="off" style="{{ tm_css }}"></label>
   <label style="flex:0 1 90px;font-size:0.78rem;color:var(--text-2)">{{ t.tm_port }}
     <input type="text" inputmode="numeric" id="tmPort" autocomplete="off" style="{{ tm_css }}"></label>
+  <label style="flex:0 1 auto;font-size:0.78rem;color:var(--text-2);padding-bottom:0.45rem" title="{{ t.tm_tls_hint }}">
+    <input type="checkbox" id="tmTls"> TLS</label>
   <label style="flex:1 1 160px;font-size:0.78rem;color:var(--text-2)">{{ t.tm_user }}
     <input type="text" id="tmUser" autocomplete="off" autocapitalize="off" style="{{ tm_css }}"></label>
   <label style="flex:1 1 160px;font-size:0.78rem;color:var(--text-2)">{{ t.tm_pass }}
@@ -37,7 +39,7 @@
     sel.replaceChildren(new Option(TM_T.none, ''), ...s.vehicles.map(v => new Option(v.name, v.device)));
     sel.value = s.device;
     tmEl('tmHost').value = s.host; tmEl('tmPort').value = s.port; tmEl('tmUser').value = s.user; tmEl('tmCar').value = s.car;
-    tmEl('tmPass').value = ''; tmEl('tmPass').placeholder = s.has_password ? TM_T.saved : '';
+    tmEl('tmTls').checked = s.tls; tmEl('tmPass').value = ''; tmEl('tmPass').placeholder = s.has_password ? TM_T.saved : '';
     tmStatus(s);
   }
   async function loadTeslamate() {
@@ -49,7 +51,7 @@
     try {
       const r = await fetch('/api/admin/teslamate', {method: 'POST', headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({device: tmEl('tmDevice').value, host: tmEl('tmHost').value, port: tmEl('tmPort').value,
-          user: tmEl('tmUser').value, password: tmEl('tmPass').value, car: tmEl('tmCar').value})});
+          user: tmEl('tmUser').value, password: tmEl('tmPass').value, car: tmEl('tmCar').value, tls: tmEl('tmTls').checked})});
       const s = await r.json();
       msg.textContent = r.ok ? '✓' : '✕ ' + (s.error || '');
       msg.style.color = r.ok ? 'var(--accent)' : 'var(--danger)';
