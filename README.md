@@ -60,6 +60,7 @@ Open `http://your-host:3004/setup` to create the admin account.
 | [User manual](docs/manual.md) | Every page and what it does |
 | [Home Assistant](docs/home-assistant.md) | Wallbox readings via webhook |
 | [Read API](docs/read-api.md) | Vehicle data for display devices (opt-in), set up by QR code |
+| [Mate as a further sender](docs/mate-zweite-quelle.md) | MQTT over TLS, account, certificate, checking (German) |
 | [TeslaMate import](docs/teslamate-import.md) | Bring your history over |
 | [Architecture](docs/architecture.md) | Components, data format, project layout, development |
 | [FAQ](docs/faq.md) | Common questions |

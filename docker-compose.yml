@@ -30,6 +30,8 @@ services:
     restart: unless-stopped
     ports:
       - "${MQTT_BIND:-127.0.0.1}:${MQTT_PORT:-3005}:1883"
+      # MQTT over TLS, answers only once MQTT_TLS_HOST is set (mosquitto/README.md)
+      - "${MQTT_TLS_BIND:-127.0.0.1}:${MQTT_TLS_PORT:-3006}:8883"
     volumes:
       - ./mosquitto:/mosquitto/config
       - mosquitto-data:/mosquitto/data
@@ -39,6 +41,7 @@ services:
     environment:
       - MQTT_BIND=${MQTT_BIND:-127.0.0.1}
       - MQTT_DOMAIN=${MQTT_DOMAIN:-localhost}
+      - MQTT_TLS_HOST=${MQTT_TLS_HOST:-}
       # name:password,name:password – set: every client has to sign in (mosquitto/README.md)
       - MQTT_USERS=${MQTT_USERS:-}
     entrypoint: /bin/sh
@@ -84,6 +87,9 @@ services:
       - MQTT_USERS=${MQTT_USERS:-}
       - MQTT_AES_KEY=${MQTT_AES_KEY}
       - MQTT_DATA_TOPIC=${MQTT_DATA_TOPIC:-tele/+/data}
+      # Where Mate reaches the broker, for its QR code (Settings → Interfaces)
+      - MQTT_TLS_HOST=${MQTT_TLS_HOST:-}
+      - MQTT_TLS_PORT=${MQTT_TLS_PORT:-3006}
       # Optional: weather from Open-Meteo – wind arrows on the map, outside temperature and
       # rain per trip (for the consumption model). Any non-empty value switches it on.
       - WIND_SOURCE=${WIND_SOURCE:-}
@@ -106,6 +112,18 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+
+  # Only by hand: docker compose run --rm mqtt-cert   (certificate for MQTT over TLS, mosquitto/README.md)
+  mqtt-cert:
+    image: ghcr.io/idmate-app/idmate:latest
+    profiles: ["setup"]
+    network_mode: none
+    volumes:
+      - mosquitto-certs:/certs
+      - triplog-data:/data
+    environment:
+      - MQTT_TLS_HOST=${MQTT_TLS_HOST:-}
+    entrypoint: ["python", "/app/mqtt_cert.py"]
 
 volumes:
   influxdb-data:

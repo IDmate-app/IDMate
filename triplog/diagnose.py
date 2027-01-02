@@ -64,7 +64,7 @@ def log_lines(min_level="INFO", limit=500):
 EXCLUDED_TABLES = {
     "users", "user_sessions", "passkeys", "journey_shares", "journey_share_devices", "user_notes",
     "user_vehicle_access", "purpose_visibility", "preset_value_visibility",
-    "route_rule_visibility", "sqlite_sequence", "read_api_keys",
+    "route_rule_visibility", "sqlite_sequence", "read_api_keys", "second_rows", "vehicle_senders",
     "settings",  # exported redacted as settings.json
 }
 # Tables cut to the export range: table → SQL condition on ? (from) / ? (to)

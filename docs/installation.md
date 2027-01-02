@@ -47,6 +47,9 @@ MQTT_PORT=3005
 MQTT_DATA_TOPIC=tele/+/data
 MQTT_DOMAIN=localhost
 MQTT_TLS=0
+MQTT_TLS_HOST=
+MQTT_TLS_PORT=3006
+MQTT_TLS_BIND=127.0.0.1
 MQTT_USERS=
 MQTT_AES_KEY=
 CHARGE_WEBHOOK_TOKEN=
@@ -90,6 +93,7 @@ openssl rand -base64 32     # INFLUX_TOKEN, CHARGE_WEBHOOK_TOKEN
 | `MQTT_USERS` | Sign-in at the broker, `app:password,device:password`. Required for an external stick ([details](../mosquitto/README.md)) | empty |
 | `MQTT_AES_KEY` | 32-byte hex key, same as the stick | — |
 | `MQTT_TLS` / `MQTT_DOMAIN` | TLS to the broker / cert host name | 0 / localhost |
+| `MQTT_TLS_HOST` / `MQTT_TLS_PORT` / `MQTT_TLS_BIND` | Second listener with TLS for Mate: server name, outside port, address ([guide, German](mate-zweite-quelle.md)) | empty (off) / 3006 / 127.0.0.1 |
 | `CHARGE_WEBHOOK_TOKEN` | Token for the Home Assistant webhook | empty = no auth |
 | `ROUNDTRIP_URL` | Use a [Roundtrip](https://github.com/TheInGoF/roundtrip) world map instead of public tiles | empty |
 | `ENABLE_DEBUG` | Debug routes (`/debug`, `/mqtt-monitor`): 1 only while you need them | 0 |

@@ -1,0 +1,72 @@
+{# Settings → Interfaces: more senders per vehicle beside the stick (blueprints/second_admin.py). Included in admin.html. #}
+<hr style="border:0;border-top:1px solid var(--border-soft);margin:1.6rem 0 1.2rem">
+<h3 class="h-sec2">{{ t.second_title }}</h3>
+<p style="font-size:0.8rem;color:var(--text-2);margin-bottom:0.8rem;line-height:1.45">{{ t.second_desc }}</p>
+<div id="secondList" style="font-size:0.85rem"></div>
+<div id="secondQr" style="display:none;margin-top:0.8rem;padding:0.8rem;border:1px solid var(--border-soft);border-radius:6px;max-width:400px">
+  <img id="secondQrImg" alt="QR" style="display:block;width:320px;max-width:100%;margin:0 0 0.6rem;background:#fff;padding:8px;border-radius:4px;image-rendering:pixelated">
+  <p style="font-size:0.75rem;color:var(--text-2);line-height:1.4">{{ t.second_qr_note }}</p>
+  <div style="display:flex;gap:0.6rem;flex-wrap:wrap;margin-top:0.5rem">
+    <button class="btn-sm" id="secondCopy">{{ t.second_copy }}</button>
+    <button class="btn-sm" id="secondHide">{{ t.second_hide }}</button>
+  </div>
+</div>
+<script nonce="{{ csp_nonce }}">
+  const SEC_T = {{ {'off': t.second_off, 'host': t.second_miss_host, 'account': t.second_miss_account, 'key': t.second_miss_key, 'never': t.second_never, 'last': t.second_last, 'waiting': t.second_waiting, 'filled': t.second_filled, 'live': t.second_live, 'rest': t.second_rest, 'qr': t.second_qr, 'none': t.second_none, 'copied': t.second_copied, 'error': t.common_error}|tojson }};
+  let secondText = '';
+  const secEl = id => document.getElementById(id);
+  function secondHide() {
+    secondText = '';
+    secEl('secondQrImg').removeAttribute('src');
+    secEl('secondQr').style.display = 'none';
+  }
+  async function loadSecond() {
+    secondHide();
+    let d;
+    try { const r = await fetch('/api/admin/second-source'); if (!r.ok) return; d = await r.json(); } catch (e) { return; }
+    const box = secEl('secondList');
+    box.replaceChildren();
+    if (!d.senders.length) { box.textContent = SEC_T.off; return; }
+    for (const s of d.senders) {
+      const row = document.createElement('div');
+      row.style.cssText = 'padding:0.5rem 0.2rem;border-bottom:1px solid var(--border-soft)';
+      const head = document.createElement('b'); head.textContent = s.account;
+      const sub = document.createElement('span'); sub.style.color = 'var(--text-2)';
+      sub.textContent = (s.version ? ' (' + s.version + ')' : '') + ' → ';
+      const pick = document.createElement('select');
+      pick.setAttribute('aria-label', s.account);
+      pick.style.cssText = 'background:var(--bg);border:1px solid var(--border);border-radius:4px;padding:0.3rem 0.5rem;color:var(--text-1)';
+      pick.append(new Option(SEC_T.none, ''), ...d.vehicles.map(v => new Option(v.name + ' (' + v.device + ')', v.id)));
+      pick.value = s.vehicle_id == null ? '' : String(s.vehicle_id);
+      pick.addEventListener('change', async () => {
+        const r = await fetch('/api/admin/second-source/' + encodeURIComponent(s.account), {method: 'POST', headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({vehicle_id: pick.value ? Number(pick.value) : null})}).catch(() => null);
+        if (r && r.ok) loadSecond(); else { line.textContent = SEC_T.error; line.style.color = 'var(--danger)'; }
+      });
+      const line = document.createElement('div'); line.style.cssText = 'margin:0.3rem 0;color:var(--text-2);line-height:1.5';
+      if (s.missing.length) { line.textContent = s.missing.map(m => SEC_T[m]).join(' '); line.style.color = 'var(--danger)'; }
+      else if (s.vehicle_id != null) line.textContent = [s.last_at ? SEC_T.last.replace('{0}', new Date(s.last_at * 1000).toLocaleString()) : SEC_T.never,
+        s.last_at ? (s.live ? SEC_T.live : SEC_T.rest) : '', SEC_T.waiting.replace('{0}', s.waiting), SEC_T.filled.replace('{0}', s.filled)].filter(Boolean).join(' · ');
+      row.append(head, sub, pick, line);
+      if (!s.missing.length && s.vehicle_id != null) {
+        const b = document.createElement('button'); b.className = 'btn-sm'; b.textContent = SEC_T.qr;
+        b.addEventListener('click', async () => {
+          try {
+            const r = await fetch('/api/admin/second-source/' + encodeURIComponent(s.account) + '/qr', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
+            if (!r.ok) throw new Error();
+            const o = await r.json();
+            secondText = o.text;
+            secEl('secondQrImg').src = 'data:image/png;base64,' + o.qr;
+            secEl('secondQr').style.display = '';
+          } catch (e) { line.textContent = SEC_T.error; line.style.color = 'var(--danger)'; }
+        });
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    }
+  }
+  secEl('secondHide').addEventListener('click', secondHide);
+  secEl('secondCopy').addEventListener('click', async e => {
+    try { await navigator.clipboard.writeText(secondText); e.target.textContent = SEC_T.copied; } catch (x) { window.prompt('', secondText); }
+  });
+</script>

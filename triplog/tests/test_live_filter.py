@@ -20,6 +20,8 @@ def _telegram(ts, lat=48.1, soc=555):
 def stick(app_module, db, monkeypatch):
     import config
     import paho.mqtt.client as mqtt
+    import second_source
+    monkeypatch.setattr(second_source.SecondSource, "loop", lambda self: None)     # no thread left behind for the next test
     tv.offline(monkeypatch)
     tv.fill(db)
     made, stored, timers, receipts = [], [], [], []
@@ -51,7 +53,7 @@ def stick(app_module, db, monkeypatch):
     def deliver(raw, topic=f"tele/{tv.DEV1}/data"):
         made[0].on_message(made[0], None, types.SimpleNamespace(payload=raw, topic=topic, qos=1))
     yield types.SimpleNamespace(send=send, stored=stored, timers=timers, state=app_module._state_cache,
-                                deliver=deliver, receipts=receipts)
+                                deliver=deliver, receipts=receipts, client=made[0])
     app_module._state_cache.clear()
 
 
@@ -136,3 +138,33 @@ def test_receipt_only_after_storage_and_for_this_attempt(stick, app_module, monk
     assert stick.stored == [(tv.DEV1, ts)] * 2
     assert stick.receipts == [(f"tele/{tv.DEV1}/ack", hashlib.sha256(frame).hexdigest(), 1, False, i)
                               for i, frame in enumerate((raw, retry), 1)]
+
+
+@pytest.fixture
+def pair(monkeypatch, request, db):
+    import second_source
+    monkeypatch.setattr(second_source, "senders", lambda db: {"mate": tv.DEV1})
+    return request.getfixturevalue("stick")
+
+
+def test_second_source_is_confirmed_kept_apart_and_live_only_without_the_stick(pair, db):
+    import second_source
+    now = int(time.time())
+    raw = _telegram(now, lat=48.1)
+    pair.deliver(raw, "tele/mate/data")
+    assert pair.receipts[-1][:2] == ("tele/mate/ack", hashlib.sha256(raw).hexdigest())
+    assert not pair.stored and not pair.timers and tv.DEV1 not in pair.state            # the stick gets its time first
+    assert db.execute("SELECT device, ts, state FROM second_rows").fetchall()[0][:] == (tv.DEV1, now, "new")
+    second_source.current()._started -= 200
+    pair.deliver(_telegram(now + 1, lat=48.2), "tele/mate/data")
+    assert pair.state[tv.DEV1]["lat"] == pytest.approx(48.2) and pair.timers == [tv.DEV1]
+    pair.deliver(_telegram(now + 2, lat=48.3))                                          # the stick is back
+    pair.deliver(_telegram(now + 3, lat=48.4), "tele/mate/data")
+    assert pair.state[tv.DEV1]["lat"] == pytest.approx(48.3) and pair.stored == [(tv.DEV1, now + 2)]
+
+
+def test_refused_sign_in_is_not_taken_for_a_connection(stick, app_module, caplog):
+    seen = []
+    stick.client.on_connect(types.SimpleNamespace(subscribe=lambda *a, **k: seen.append(a)), None, None,
+                            types.SimpleNamespace(is_failure=True))
+    assert not seen and not app_module._mqtt_connected and "refused" in caplog.text

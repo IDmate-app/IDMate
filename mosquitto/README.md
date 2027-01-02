@@ -76,7 +76,15 @@ broker permissions before trying again. Monitor free buffer space.
 
 The broker itself speaks plain MQTT on port 1883 (`MQTT_PORT` outside, default 3005). The LTE stick cannot do MQTT over TLS; the content is protected by the AES key, the sign-in is not. Use a password that is used nowhere else.
 
-For clients that can do TLS, put a TCP proxy with your certificate in front (Traefik, HAProxy, Nginx `stream`) or use a VPN to the home network.
+For senders that can do TLS (Mate) there is a second listener, 8883 inside and `MQTT_TLS_PORT` outside (default 3006). It is off until `MQTT_TLS_HOST` is set, and `MQTT_TLS_BIND` keeps it on 127.0.0.1 until you open it. Guide in German: [docs/mate-zweite-quelle.md](../docs/mate-zweite-quelle.md).
+
+- TLS 1.2 or newer. Sign-in and the per-device topics above are mandatory there, whatever the plain listener allows; the plain listener keeps its settings.
+- Certificate: `docker compose run --rm mqtt-cert` makes a CA of its own and a certificate for `MQTT_TLS_HOST` (825 days; run again to renew, the CA stays). Or put your own `server.crt` (with its chain) and `server.key` into the volume `mosquitto-certs`. Restart Mosquitto afterwards.
+- The broker does not start with `MQTT_TLS_HOST` set but no accounts or no certificate; the log says which.
+
+## More senders for one vehicle
+
+The stick's account has the name of the vehicle's device. Any further account of `MQTT_USERS` can be assigned to the same vehicle under Settings → Interfaces → More senders per vehicle. The stick comes first, then the sender assigned first; the others only fill gaps. Their telegrams are receipted once they are stored in SQLite.
 
 ## Files
 

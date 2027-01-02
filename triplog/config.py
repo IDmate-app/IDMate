@@ -179,6 +179,11 @@ MQTT_TOPIC = os.environ.get("MQTT_TOPIC", "idmate/#")
 MQTT_DATA_TOPIC = os.environ.get("MQTT_DATA_TOPIC", "tele/+/data")
 MQTT_TLS = os.environ.get("MQTT_TLS", "0").lower() in ("1", "true", "yes")
 MQTT_AES_KEY = "".join(os.environ.get("MQTT_AES_KEY", "").split())   # a pasted key may contain spaces
+# Where more senders (Mate) reach the broker over TLS (mosquitto/README.md); shown in their QR code.
+MQTT_TLS_HOST = os.environ.get("MQTT_TLS_HOST", "").strip()
+MQTT_TLS_PORT = int(os.environ.get("MQTT_TLS_PORT", "").strip() or 3006)
+# The own CA of the broker's certificate, written by mqtt_cert.py; missing with a public certificate.
+MQTT_CA_FILE = os.environ.get("MQTT_CA_FILE", "/data/mqtt-ca.crt")
 # Dashboard km − CAN odometer (km). Used on the charge print (reconciled
 # against the card provider) and sent to the stick for ABRP, unless the BMS
 # dialog learned another value.

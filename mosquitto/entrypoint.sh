@@ -17,7 +17,29 @@ if [ "${MQTT_BIND:-127.0.0.1}" != 127.0.0.1 ]; then
     *) echo ">>> MQTT_USERS: remote access requires an app account followed by a device account" >&2; exit 1 ;;
   esac
 fi
+# A second listener with TLS, for senders that can do it (README.md). Its users need an account and get only their own topics,
+# whatever the plain listener allows: both sides have settings of their own.
+TLS=false
+CERTS="/mosquitto/certs"
+TLS_DIR="/mosquitto/tls"                 # inside the container, copied again on every start
+rm -rf "$TLS_DIR"
+if [ -n "${MQTT_TLS_HOST:-}" ]; then
+  TLS=true
+  case "${MQTT_USERS:-}" in
+    *,?*) ;;
+    *) echo ">>> MQTT_TLS_HOST: TLS requires MQTT_USERS with an app account followed by a device account" >&2; exit 1 ;;
+  esac
+  if [ ! -s "$CERTS/server.crt" ] || [ ! -s "$CERTS/server.key" ]; then
+    echo ">>> MQTT_TLS_HOST: server.crt or server.key missing, create them with: docker compose run --rm mqtt-cert" >&2
+    exit 1
+  fi
+  mkdir -p "$TLS_DIR"
+  cp "$CERTS/server.crt" "$CERTS/server.key" "$TLS_DIR/"
+  chmod 700 "$TLS_DIR"; chmod 600 "$TLS_DIR/server.key"
+  chown -R mosquitto:mosquitto "$TLS_DIR" 2>/dev/null || true
+fi
 ACCESS="allow_anonymous true"
+TLS_ACCESS=""
 MODE="anonymous, do not open this port to the internet"
 if [ -n "${MQTT_USERS:-}" ]; then
   umask 077
@@ -39,7 +61,7 @@ if [ -n "${MQTT_USERS:-}" ]; then
     case "$names" in
       *,"$name",*) echo ">>> MQTT_USERS: duplicate account" >&2; exit 1 ;;
     esac
-    if "$REMOTE"; then
+    if "$REMOTE" || "$TLS"; then
       if [ "$names" = "," ]; then
         printf 'user %s\ntopic read #\ntopic write tele/+/cfg\ntopic write tele/+/ack\n' "$name" > "$ACL_FILE"
       else
@@ -57,12 +79,13 @@ if [ -n "${MQTT_USERS:-}" ]; then
   umask 022
   ACCESS="allow_anonymous false
 password_file $PASSWD_FILE"
-  if "$REMOTE"; then
+  if "$REMOTE" || "$TLS"; then
     printf 'user healthcheck\ntopic read $SYS/broker/uptime\n' >> "$ACL_FILE"
     chmod 600 "$ACL_FILE"
     chown mosquitto:mosquitto "$ACL_FILE"
-    ACCESS="$ACCESS
+    TLS_ACCESS="$ACCESS
 acl_file $ACL_FILE"
+    if "$REMOTE"; then ACCESS="$TLS_ACCESS"; fi
   fi
   MODE="users from MQTT_USERS"
 fi
@@ -78,11 +101,31 @@ log_type notice
 persistence true
 persistence_location /mosquitto/data/
 
+EOF
+if "$TLS"; then
+  cat >> "$CONF_FILE" <<EOF
+per_listener_settings true
+
+listener 1883
+protocol mqtt
+$ACCESS
+
+listener 8883
+protocol mqtt
+certfile $TLS_DIR/server.crt
+keyfile $TLS_DIR/server.key
+tls_version tlsv1.2
+$TLS_ACCESS
+EOF
+  MODE="$MODE, TLS on 8883"
+else
+  cat >> "$CONF_FILE" <<EOF
 $ACCESS
 
 listener 1883
 protocol mqtt
 EOF
+fi
 echo ">>> mosquitto.conf generated ($MODE)"
 
 # ── Fix permissions (volume may be owned by root; mosquitto runs as UID 1883)

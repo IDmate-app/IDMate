@@ -1300,6 +1300,16 @@ def m097_deleted_trip_windows(db, log):
         PRIMARY KEY (device, start_time, end_time))""")
 
 
+def m098_second_rows(db, log):
+    """Telegrams of other senders beside the stick and whose they are (second_source.py)."""
+    db.execute("""CREATE TABLE IF NOT EXISTS second_rows (
+        device TEXT NOT NULL, ts INTEGER NOT NULL, data TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'new',
+        account TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (device, ts)) WITHOUT ROWID""")
+    db.execute("""CREATE TABLE IF NOT EXISTS vehicle_senders (
+        account TEXT PRIMARY KEY, vehicle_id INTEGER NOT NULL, rank INTEGER NOT NULL DEFAULT 0)""")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1398,6 +1408,7 @@ MIGRATIONS = [
     (95, "user_sessions",          m095_user_sessions),
     (96, "interrupted_columns",    m096_interrupted_columns),
     (97, "deleted_trip_windows",   m097_deleted_trip_windows),
+    (98, "second_rows",            m098_second_rows),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

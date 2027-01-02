@@ -51,7 +51,7 @@ def test_forwarded_headers_count_only_behind_a_proxy(tmp_path, value, proxy):
     assert _python(code, tmp_path, TRUST_PROXY=value).stdout.split("\n")[-2] == f"{proxy} {not proxy}"
 
 
-def _broker(tmp_path, users, bind="127.0.0.1"):
+def _broker(tmp_path, users, bind="127.0.0.1", tls="", cert=True):
     """entrypoint.sh in a folder of its own, with stand-ins for the broker programs."""
     root, tools = tmp_path / "root", tmp_path / "tools"
     for d in (root / "mosquitto/config", root / "mosquitto/data", root / "tmp", tools):
@@ -61,11 +61,16 @@ def _broker(tmp_path, users, bind="127.0.0.1"):
     (tools / "chown").write_text("#!/bin/sh\n")
     for t in tools.iterdir():
         t.chmod(0o755)
+    if tls and cert:
+        (root / "mosquitto/certs").mkdir(exist_ok=True)
+        for f in ("server.crt", "server.key"):
+            (root / "mosquitto/certs" / f).write_text("x")
     script = (REPO / "mosquitto/entrypoint.sh").read_text()
     script = re.sub(r'"/(mosquitto|tmp)/', rf'"{root}/\1/', script)
     (tmp_path / "entrypoint.sh").write_text(script)
     r = subprocess.run(["sh", str(tmp_path / "entrypoint.sh")], text=True, capture_output=True, timeout=20,
-                       env={"PATH": f"{tools}:{os.environ['PATH']}", "MQTT_USERS": users, "MQTT_BIND": bind})
+                       env={"PATH": f"{tools}:{os.environ['PATH']}", "MQTT_USERS": users, "MQTT_BIND": bind,
+                            "MQTT_TLS_HOST": tls})
     return r, (root / "mosquitto/config/mosquitto.conf"), root / "mosquitto/passwd", root / "tmp/health.args"
 
 
@@ -92,6 +97,26 @@ def test_broker_asks_for_a_sign_in_with_users(tmp_path):
 def test_broker_does_not_start_with_broken_users(tmp_path, users):
     r, *_ = _broker(tmp_path, users)
     assert r.returncode == 1 and "started" not in r.stdout and "MQTT_USERS" in r.stderr
+
+
+def test_broker_with_tls_leaves_the_plain_listener_as_it_is(tmp_path):
+    r, conf, passwd, _ = _broker(tmp_path, "app:a,id7:b,mate:c", tls="mqtt.example.net")
+    assert r.returncode == 0, r.stderr
+    plain, tls = conf.read_text().split("listener 8883")
+    assert "per_listener_settings true" in plain and "acl_file" not in plain and "allow_anonymous false" in plain
+    assert "acl_file" in tls and "allow_anonymous false" in tls and "tls_version tlsv1.2" in tls and f"password_file {passwd}" in tls
+    acl = (passwd.parent / "acl").read_text()
+    assert "user mate\ntopic write tele/mate/data\ntopic read tele/mate/cfg\ntopic read tele/mate/ack\n" in acl
+    r, conf, *_ = _broker(tmp_path, "app:a,id7:b,mate:c", bind="192.0.2.1", tls="mqtt.example.net")
+    assert conf.read_text().count("acl_file") == 2
+    r, conf, *_ = _broker(tmp_path, "app:a,id7:b")                       # switched off again
+    assert "8883" not in conf.read_text() and not (passwd.parent / "tls").exists()
+
+
+@pytest.mark.parametrize("users, cert", [("", True), ("app:a", True), ("app:a,mate:b", False)])
+def test_broker_with_tls_does_not_start_half_set_up(tmp_path, users, cert):
+    r, *_ = _broker(tmp_path, users, tls="mqtt.example.net", cert=cert)
+    assert r.returncode == 1 and "started" not in r.stdout and "MQTT_TLS_HOST" in r.stderr
 
 
 def _container(tmp_path, user):

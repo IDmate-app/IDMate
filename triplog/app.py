@@ -4970,13 +4970,17 @@ def background_mqtt():
 
     aes_key = bytes.fromhex(config.MQTT_AES_KEY)
     live = LiveFilter(get_db)
+    second = None                       # a second sender beside the stick (second_source.py)
 
     def _decrypt_payload(raw, device=None):
         """Decrypt a value telegram (v1 or v2) → dict with fields + ts, or
         None. Stick info telegrams (0x10) are taken here and stored."""
         kind, data = telegram.decode(raw, aes_key)
         if kind == "info":
-            _store_stick_info(device, data)
+            if second and second.device(device):
+                second.note_info(device, data)
+            else:
+                _store_stick_info(device, data)
             return None
         if kind != "values":
             return None
@@ -4987,7 +4991,7 @@ def background_mqtt():
         return data
 
     # InfluxDB write client (long-lived, thread-safe)
-    influx_write = None
+    influx_write = _influx = None
     if config.INFLUX_TOKEN:
         _influx = InfluxDBClient(
             url=config.INFLUX_URL,
@@ -4998,9 +5002,15 @@ def background_mqtt():
         log.info("MQTT->InfluxDB bridge active (bucket=%s)", config.INFLUX_BUCKET)
     else:
         log.warning("MQTT: No INFLUX_TOKEN — data will not be written to InfluxDB")
+    import second_source
+    second = second_source.start(get_db, _influx, influx_write, influx_write_v, detector.run_once)
 
     def on_connect(client, userdata, flags, reason_code, properties=None):
         global _mqtt_connected
+        if reason_code.is_failure:              # wrong account: paho tries again by itself
+            _mqtt_connected = False
+            log.warning("MQTT: the broker refused the sign-in (%s) — check MQTT_USERS", reason_code)
+            return
         _mqtt_connected = True
         client.subscribe(config.MQTT_TOPIC)
         client.subscribe(config.MQTT_DATA_TOPIC, qos=1)
@@ -5058,6 +5068,22 @@ def background_mqtt():
         log.warning("MQTT→InfluxDB write error: %s", exc)
         return f"error: {exc}"
 
+    def _confirm(client, device, raw):
+        """Tell the sender that this very telegram is stored; it may delete it then."""
+        try:
+            result = client.publish(f"tele/{device}/ack", hashlib.sha256(raw).hexdigest(), qos=1, retain=False)
+            if result.rc != mqtt.MQTT_ERR_SUCCESS:
+                log.warning("MQTT: receipt for %s not queued (rc=%s)", device, result.rc)
+        except Exception:
+            log.exception("MQTT: receipt for %s failed", device)
+
+    def _show_live(device, ts, data):
+        if live.known(device):
+            reset_device_timer(device)
+            # SSE: real-time push to connected dashboard clients
+            if live.current(device, ts):
+                sse_publish(device, dict(data))
+
     def on_message(client, userdata, msg):
         raw = msg.payload
         entry = {
@@ -5080,7 +5106,7 @@ def background_mqtt():
                 return
             data = _decrypt_payload(raw, parts[1])
             if raw and raw[0] == telegram.INFO:
-                entry["decoded"] = stick_info(parts[1]) if len(parts) >= 3 else None
+                entry["decoded"] = None if second and second.device(parts[1]) else stick_info(parts[1])
                 entry["info"] = True
             elif data is None:
                 entry["decoded"] = None
@@ -5089,8 +5115,18 @@ def background_mqtt():
                 entry["decoded"] = dict(data)
                 entry["written"] = "implausible_ts"
                 _warn_implausible_ts(msg.topic, data.get("ts"))
-            elif len(parts) >= 3 and teslamate_mqtt.feeds(parts[1]):
+            elif teslamate_mqtt.feeds((second and second.device(parts[1])) or parts[1]):
                 entry["decoded"], entry["written"] = dict(data), "teslamate"   # one source per vehicle
+            elif second and second.device(parts[1]):
+                # Kept apart first, the worker decides what fills a gap of the stick
+                device, ts = second.device(parts[1]), data["ts"]
+                stored = second.take(parts[1], data)
+                entry["decoded"], entry["ts"], entry["written"] = dict(data), ts, "second" if stored else "failed"
+                if stored and msg.qos >= 1 and parts[0] == "tele":
+                    _confirm(client, parts[1], raw)
+                if stored and second.stick_silent(device):
+                    data.pop("ts", None)
+                    _show_live(device, ts, data)
             else:
                 # Include ts in decoded for debug visibility
                 entry["decoded"] = dict(data)
@@ -5100,22 +5136,12 @@ def background_mqtt():
                 # A PUBACK alone says nothing about Influx. Only acknowledge
                 # a completed synchronous write. A lost receipt causes a retry
                 # at the same measurement, device and timestamp (Influx upsert).
-                if write_ok == "ok" and msg.qos >= 1 and parts[0] == "tele":
-                    try:
-                        result = client.publish(f"tele/{parts[1]}/ack", hashlib.sha256(raw).hexdigest(),
-                                                qos=1, retain=False)
-                        if result.rc != mqtt.MQTT_ERR_SUCCESS:
-                            log.warning("MQTT: receipt for %s not queued (rc=%s)", parts[1], result.rc)
-                    except Exception:
-                        log.exception("MQTT: receipt for %s failed", parts[1])
-                parts = msg.topic.split("/")
-                if len(parts) >= 3:
-                    device = parts[1]
-                    if live.known(device):
-                        reset_device_timer(device)
-                        # SSE: real-time push to connected dashboard clients
-                        if live.current(device, entry["ts"]):
-                            sse_publish(device, dict(data))
+                if write_ok == "ok":
+                    if second:
+                        second.note_stick(parts[1], entry["ts"])
+                    if msg.qos >= 1 and parts[0] == "tele":
+                        _confirm(client, parts[1], raw)
+                _show_live(parts[1], entry["ts"], data)
         _mqtt_messages.appendleft(entry)
 
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="triplog-monitor")
@@ -7375,6 +7401,7 @@ from blueprints.exports import exports_bp  # noqa: E402
 from blueprints.power import power_bp  # noqa: E402
 from blueprints.ha_link import ha_link_bp  # noqa: E402
 from blueprints.teslamate_admin import start_teslamate, teslamate_admin_bp  # noqa: E402
+from blueprints.second_admin import second_admin_bp  # noqa: E402
 from blueprints.report import report_bp  # noqa: E402
 from blueprints.bms import bms_bp  # noqa: E402
 from blueprints.readapi import readapi_admin_bp, readapi_bp  # noqa: E402
@@ -7399,6 +7426,7 @@ app.register_blueprint(exports_bp)
 app.register_blueprint(power_bp)
 app.register_blueprint(ha_link_bp)
 app.register_blueprint(teslamate_admin_bp)
+app.register_blueprint(second_admin_bp)
 app.register_blueprint(report_bp)
 app.register_blueprint(readapi_bp)
 app.register_blueprint(route_bp)
