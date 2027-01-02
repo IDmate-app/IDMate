@@ -9,9 +9,7 @@ import sys
 # No-op when imported as 'app' (pytest / WSGI): setdefault keeps the real one.
 sys.modules.setdefault("app", sys.modules["__main__"])
 
-import base64
 import csv
-import hashlib
 import secrets
 import hmac
 import io
@@ -27,12 +25,6 @@ import calendar
 from datetime import datetime, timedelta, timezone
 import logging
 from functools import wraps
-
-try:
-    from cryptography.fernet import Fernet as _Fernet
-    _FERNET_AVAILABLE = True
-except ImportError:
-    _FERNET_AVAILABLE = False
 
 try:
     import pyotp
@@ -67,6 +59,8 @@ import vehicle_trash
 from access import NO_DEVICE, allowed_vehicle_ids
 from input_checks import BadValue, day, device_tag, flux_str, hex_color, latitude, longitude, radius
 from plmn import PLMN_INFO, plmn_info, plmn_color
+from settings_crypto import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, NoEncryption, _decrypt_setting,
+                             _encrypt_setting, _settings_fernet, encrypt_stored)
 
 # ── Password hashing: argon2 (new) with werkzeug/pbkdf2 fallback (migration) ──
 _argon2 = _Argon2Hasher()
@@ -513,52 +507,6 @@ def roundtrip_tile_relay(z, x, y):
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
 log = logging.getLogger("triplog.app")
 
-# ── Encryption for personal settings ─────────────────────────
-
-ENCRYPTED_SETTINGS = {
-    "invoice_sender", "invoice_recipient", "invoice_intro",
-    "invoice_meter_text", "invoice_meter_info", "invoice_tariff_ref",
-    "invoice_data_info",
-    # Home Assistant export read-token — a secret, stored encrypted at rest.
-    "ha_export_token",
-    "tibber_token", "teslamate_mqtt",
-}
-
-# Never part of the general settings API (every logged-in user may read it):
-# each of them has its own admin route or none.
-SECRET_SETTINGS = {"secret_key", "ha_export_token", "tibber_token", "teslamate_mqtt"}
-
-def _settings_fernet():
-    """Fernet instance derived from the stored SECRET_KEY."""
-    if not _FERNET_AVAILABLE:
-        return None
-    try:
-        db = sqlite3.connect(config.DB_PATH, timeout=10)
-        row = db.execute("SELECT value FROM settings WHERE key='secret_key'").fetchone()
-        db.close()
-        if not row:
-            return None
-        key = base64.urlsafe_b64encode(hashlib.sha256(row[0].encode()).digest())
-        return _Fernet(key)
-    except Exception:
-        return None
-
-
-def _encrypt_setting(f, value):
-    if f is None:
-        return value
-    return f.encrypt(value.encode()).decode()
-
-
-def _decrypt_setting(f, value):
-    if f is None:
-        return value
-    try:
-        return f.decrypt(value.encode()).decode()
-    except Exception:
-        return value  # Not yet encrypted or wrong key
-
-
 # ── Login Manager ────────────────────────────────────────────
 
 login_manager = LoginManager()
@@ -688,6 +636,12 @@ def debug_required(f):
 def bad_value(e):
     _t = _translations.get(get_language(), _translations["DE"])
     return jsonify({"error": _t["err_invalid_value"]}), 400
+
+
+@app.errorhandler(NoEncryption)
+def no_encryption(e):
+    _t = _translations.get(get_language(), _translations["DE"])
+    return jsonify({"error": _t["err_no_encryption"]}), 503
 
 
 _setup_required = False
@@ -7361,6 +7315,9 @@ if __name__ == "__main__":
     # Check if setup wizard is needed
     with app.app_context():
         _check_setup()
+        db = get_db()
+        encrypt_stored(db)
+        db.close()
 
     # Force any orphaned 'running' import job into 'paused' state so it
     # doesn't silently resume after a restart.

@@ -74,7 +74,7 @@ openssl rand -base64 32     # INFLUX_TOKEN, CHARGE_WEBHOOK_TOKEN
 | `INFLUX_TOKEN` | InfluxDB API token | — |
 | `INFLUX_DEVICE` | Default device tag | id7 |
 | `TRIPLOG_PORT` | Web app port | 3004 |
-| `SECRET_KEY` | Session secret (generated if empty) | — |
+| `SECRET_KEY` | Session secret, also encrypts invoice texts and tokens in the database. Set it and keep a copy: without it those settings have to be entered again. Empty = generated and stored in the database, next to what it protects | — |
 | `LANGUAGE` | Server default `DE` / `EN` | DE |
 | `TZ` | Time zone of trips and charges (IANA, e.g. `Europe/Helsinki`) | Europe/Berlin |
 | `MQTT_PORT` | Mosquitto port | 3005 |
