@@ -32,7 +32,8 @@ from app import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, _decrypt_setting, _encrypt
                  generate_password_hash, get_bat_kwh, get_db, get_language,
                  get_purpose_meta, haversine_m, import_job, log,
                  purpose_groups_follow, rebuild_charge_sessions)
-from input_checks import BadValue, checked_timestamp, day, flag, flux_str, hex_color, id_list, integer, number
+from input_checks import (BadValue, checked_timestamp, day, flag, flux_str, hex_color, id_list,
+                          integer, latitude, longitude, number)
 from journey_sync import sync_journey_trips
 import login_state
 import tag_rights
@@ -384,8 +385,8 @@ def api_reverse_geocode():
     Used as a geofence-name suggestion when creating a geofence from a charge
     that has no station name yet — same source trip destinations use."""
     try:
-        lat = float(request.args.get("lat"))
-        lon = float(request.args.get("lon"))
+        lat = latitude(request.args.get("lat"))
+        lon = longitude(request.args.get("lon"))
     except (TypeError, ValueError):
         lang = get_language()
         _t = _translations.get(lang, _translations["DE"])
@@ -938,11 +939,12 @@ def admin_teslamate_day_compare():
         return jsonify({"error": "TESLAMATE_PG_URL not set"}), 400
     data = request.get_json() or {}
     try:
-        car_id = int(data.get("car_id"))
+        car_id = integer(data.get("car_id"), 1)
     except (TypeError, ValueError):
         return jsonify({"error": "car_id required"}), 400
-    plate = (data.get("plate") or "").strip()
-    date = (data.get("date") or "").strip()
+    plate = data.get("plate")
+    plate = plate.strip() if isinstance(plate, str) else ""
+    date = day(data.get("date"))
     if not date or not plate:
         return jsonify({"error": "date + plate required"}), 400
 
@@ -1188,10 +1190,11 @@ def admin_teslamate_import_start():
         return jsonify({"error": "TESLAMATE_PG_URL not set"}), 400
     data = request.get_json() or {}
     try:
-        car_id = int(data.get("car_id"))
+        car_id = integer(data.get("car_id"), 1)
     except (TypeError, ValueError):
         return jsonify({"error": "car_id required"}), 400
-    plate = (data.get("plate") or "").strip()
+    plate = data.get("plate")
+    plate = plate.strip() if isinstance(plate, str) else ""
     if not plate:
         return jsonify({"error": "plate required"}), 400
     db = get_db()
@@ -1320,10 +1323,11 @@ def admin_teslamate_charges_list():
         return jsonify({"error": "TESLAMATE_PG_URL not set"}), 400
     data = request.get_json() or {}
     try:
-        car_id = int(data.get("car_id"))
+        car_id = integer(data.get("car_id"), 1)
     except (TypeError, ValueError):
         return jsonify({"error": "car_id required"}), 400
-    plate = (data.get("plate") or "").strip()
+    plate = data.get("plate")
+    plate = plate.strip() if isinstance(plate, str) else ""
     if not plate:
         return jsonify({"error": "plate required"}), 400
     date_from = day(data.get("from"))
@@ -1350,10 +1354,11 @@ def admin_teslamate_charges_import_start():
         return jsonify({"error": "TESLAMATE_PG_URL not set"}), 400
     data = request.get_json() or {}
     try:
-        car_id = int(data.get("car_id"))
+        car_id = integer(data.get("car_id"), 1)
     except (TypeError, ValueError):
         return jsonify({"error": "car_id required"}), 400
-    plate = (data.get("plate") or "").strip()
+    plate = data.get("plate")
+    plate = plate.strip() if isinstance(plate, str) else ""
     date_from = day(data.get("from"))
     date_to = day(data.get("to"))
     if not plate or not date_from or not date_to:

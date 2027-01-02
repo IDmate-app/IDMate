@@ -935,12 +935,10 @@ def journey_available_trips():
     link."""
     date_from = day((request.args.get("from") or "")[:10])
     date_to = day((request.args.get("to") or "")[:10])
+    raw = request.args.get("journey")
+    jid = integer(raw) if raw else None
     db = get_db()
     device = None
-    try:
-        jid = int(request.args.get("journey", ""))
-    except ValueError:
-        jid = None
     if jid is not None:
         row = db.execute("SELECT device FROM journeys WHERE id = ?", (jid,)).fetchone()
         if row:

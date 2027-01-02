@@ -61,7 +61,7 @@ import vehicle_plate
 import vehicle_trash
 from access import NO_DEVICE, allowed_vehicle_ids
 from input_checks import (BadValue, CsvEncodingError, day, device_tag, flux_str, hex_color, integer,
-                          latitude, longitude, optional_id, optional_number, picked_day, radius)
+                          latitude, longitude, number, optional_id, optional_number, picked_day, radius)
 from live_filter import LiveFilter
 from plmn import PLMN_INFO, plmn_info, plmn_color
 from settings_crypto import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, NoEncryption, _decrypt_setting,
@@ -6382,7 +6382,7 @@ def charge_efficiency():
         return jsonify({"percent": round(eff * 100, 1)})
     data = request.get_json() or {}
     try:
-        percent = float(data.get("percent"))
+        percent = number(data.get("percent"))
     except (TypeError, ValueError):
         db.close()
         return jsonify({"error": "percent required"}), 400
