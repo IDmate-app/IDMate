@@ -19,6 +19,7 @@ import fahrzeugmodell as fm
 from datetime import datetime, timedelta, timezone
 
 import config
+from input_checks import day
 import vehicle_pick
 from detector import sanitize_soc as _sanitize_soc, valid_fix
 from flask import (Response, Blueprint, jsonify, redirect, render_template, request,
@@ -270,8 +271,8 @@ def _overview_filters(stamp=True):
     # defaults to the last 30 days and auto-reverts after 60 min (perf: never
     # query 5y of full history as the steady state).
     if "from" in request.args or "to" in request.args:
-        date_from = request.args.get("from", "")
-        date_to = request.args.get("to", "")
+        date_from = day(request.args.get("from"))
+        date_to = day(request.args.get("to"))
         if not stamp:            # a download leaves the range of the lists alone
             return filter_vehicle or (active_vehicle() or {}).get("plate", ""), date_from, date_to
         session["date_from"] = date_from
@@ -1212,8 +1213,8 @@ def unmerge_charge_session(session_id):
 @admin_required
 def list_charge_sessions():
     """List charge sessions with optional date filter for admin reassignment."""
-    date_from = request.args.get("from", "")
-    date_to = request.args.get("to", "")
+    date_from = day(request.args.get("from"))
+    date_to = day(request.args.get("to"))
     db = get_db()
     sql = """SELECT cs.id, cs.start_time, cs.end_time, cs.total_kwh, cs.vehicle_plate,
                     cs.location_name, cs.odometer, cs.is_external, cs.session_number
@@ -1320,8 +1321,8 @@ def charge_gaps():
     show whichever cars actually charged around the hole. min_kwh filters
     small/large; the date range filters by the gap's to_time.
     """
-    date_from = request.args.get("from", "").strip()
-    date_to = request.args.get("to", "").strip()
+    date_from = day(request.args.get("from"))
+    date_to = day(request.args.get("to"))
     try:
         min_kwh = float(request.args.get("min_kwh", "0.05") or 0.05)
     except (TypeError, ValueError):
@@ -1419,8 +1420,8 @@ def list_unassigned_readings():
     """Readings in the date range whose session_id is NULL — orphans that no
     session points at. Lets the admin see whether a missing reading (e.g. an
     8 a.m. handshake) is in the DB at all and just unlinked, or never arrived."""
-    date_from = request.args.get("from", "")
-    date_to = request.args.get("to", "")
+    date_from = day(request.args.get("from"))
+    date_to = day(request.args.get("to"))
     db = get_db()
     sql = "SELECT * FROM charge_readings WHERE session_id IS NULL"
     params = []

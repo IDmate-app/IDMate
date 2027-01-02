@@ -11,6 +11,7 @@ from flask import Blueprint, Response, jsonify, request
 import bms_learn as bl
 import config
 import detector
+from input_checks import flux_str
 import fahrzeugmodell as fm
 import stick_cfg
 import vehicle_pick
@@ -60,7 +61,7 @@ def _series(device, hours=36):
         q = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: -{int(hours)}h)
-          |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and (r._field == "od" or r._field == "s"))
+          |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and (r._field == "od" or r._field == "s"))
           |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
           |> sort(columns: ["_time"])
         '''
@@ -98,7 +99,7 @@ def _hourly(device, field="et"):
             q = f'''
             from(bucket: "{config.INFLUX_BUCKET}")
               |> range(start: -365d)
-              |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and r._field == "{field}")
+              |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and r._field == "{field}")
               |> filter(fn: (r) => r._value > -50.0 and r._value < 60.0)
               |> aggregateWindow(every: 1h, fn: mean, createEmpty: false, timeSrc: "_start")
             '''
@@ -127,7 +128,7 @@ def _range_history(device, field="r", days=120):
             q = f'''
             from(bucket: "{config.INFLUX_BUCKET}")
               |> range(start: -{int(days)}d)
-              |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and r._field == "{field}")
+              |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and r._field == "{field}")
               |> aggregateWindow(every: 1d, fn: {fn}, createEmpty: false, timeSrc: "_start")
             '''
             for table in client.query_api().query(q, org=config.INFLUX_ORG):

@@ -18,6 +18,7 @@ from collections import deque
 from datetime import datetime, timedelta, timezone
 
 import config
+from input_checks import flux_str
 import trip_check
 
 # ── Recent log lines (ring buffer) ─────────────────────────────────────────
@@ -419,7 +420,7 @@ def telemetry_csv(client, bucket, org, device, since_utc, until_utc, window_s, a
     q = f'''
     from(bucket: "{bucket}")
       |> range(start: {since_utc.strftime("%Y-%m-%dT%H:%M:%SZ")}, stop: {until_utc.strftime("%Y-%m-%dT%H:%M:%SZ")})
-      |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+      |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
       {agg}
       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"])
@@ -453,7 +454,7 @@ def telemetry_hourly_csv(client, bucket, org, device):
     q = f'''
     from(bucket: "{bucket}")
       |> range(start: {LONGTERM_START})
-      |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+      |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
       |> filter(fn: (r) => {fields})
       |> aggregateWindow(every: 1h, fn: mean, createEmpty: false, timeSrc: "_start")
       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")

@@ -31,6 +31,7 @@ from app import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, _decrypt_setting, _encrypt
                  generate_password_hash, get_bat_kwh, get_db, get_language,
                  get_purpose_meta, haversine_m, import_job, log,
                  purpose_groups_follow, rebuild_charge_sessions)
+from input_checks import day, flux_str, hex_color
 from journey_sync import sync_journey_trips
 import tag_rights
 import trip_check
@@ -430,12 +431,13 @@ def update_purpose_meta():
     is_new = before is None
     uid = current_user.id if current_user.is_authenticated else None
     creator = uid if current_user.is_admin or not tag_rights.in_use(db, "purpose", name) else None
+    color = hex_color(data.get("color"), "#8b949e")
     db.execute(
         """INSERT INTO purpose_meta (name, color, is_private, is_main, sort_order, created_by)
            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM purpose_meta), ?)
            ON CONFLICT(name) DO UPDATE SET color = ?, is_private = ?, is_main = ?""",
-        (name, data.get("color", "#8b949e"), int(data.get("is_private", 0)), is_main, creator,
-         data.get("color", "#8b949e"), int(data.get("is_private", 0)), is_main),
+        (name, color, int(data.get("is_private", 0)), is_main, creator,
+         color, int(data.get("is_private", 0)), is_main),
     )
     if is_new and uid is not None:
         db.execute("INSERT OR IGNORE INTO purpose_visibility (name, user_id) VALUES (?, ?)", (name, uid))
@@ -625,8 +627,8 @@ def admin_gaps():
         min_km = float(request.args.get("min_km", "2"))
     except ValueError:
         min_km = 2
-    date_from = request.args.get("from", "").strip()
-    date_to = request.args.get("to", "").strip()
+    date_from = day(request.args.get("from"))
+    date_to = day(request.args.get("to"))
     db = get_db()
     gaps = _find_odo_gaps(db, plate, min_km=min_km, date_from=date_from, date_to=date_to)
     db.close()
@@ -963,7 +965,7 @@ def admin_teslamate_day_compare():
                 flux_first = (
                     f'from(bucket: "{config.INFLUX_BUCKET}")\n'
                     f'  |> range(start: {start_iso}, stop: {stop_iso})\n'
-                    f'  |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")\n'
+                    f'  |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})\n'
                     f'  |> filter(fn: (r) => r._field == "la" or r._field == "lo" or r._field == "s" or r._field == "v" or r._field == "p" or r._field == "od" or r._field == "et")\n'
                     f'  |> pivot(rowKey:["_time"], columnKey:["_field"], valueColumn:"_value")\n'
                     f'  |> sort(columns:["_time"], desc:false)\n'
@@ -1079,8 +1081,8 @@ def admin_teslamate_positions_preview():
     if not car_map:
         return jsonify({"days": [], "summary": {}, "error": "no car mapping"}), 200
 
-    date_from = (data.get("from") or "").strip()
-    date_to = (data.get("to") or "").strip()
+    date_from = day(data.get("from"))
+    date_to = day(data.get("to"))
 
     db = get_db()
     plate_device = {}
@@ -1118,7 +1120,7 @@ def admin_teslamate_positions_preview():
                     flux = (
                         f'from(bucket: "{config.INFLUX_BUCKET}")\n'
                         f'  |> range(start: {start_iso}, stop: {stop_iso})\n'
-                        f'  |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and r._field == "la")\n'
+                        f'  |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and r._field == "la")\n'
                         f'  |> aggregateWindow(every: 1d, fn: count, createEmpty: false)\n'
                     )
                     for table in client.query_api().query(flux, org=config.INFLUX_ORG):
@@ -1185,8 +1187,8 @@ def admin_teslamate_import_start():
     row = db.execute("SELECT device FROM vehicles WHERE plate = ?", (plate,)).fetchone()
     db.close()
     device = row["device"] if row and row["device"] else config.INFLUX_DEVICE
-    date_from = (data.get("from") or "").strip()
-    date_to = (data.get("to") or "").strip()
+    date_from = day(data.get("from"))
+    date_to = day(data.get("to"))
     if not date_from or not date_to:
         return jsonify({"error": "from + to required"}), 400
     geo.extend_backfill_window()
@@ -1241,8 +1243,8 @@ def admin_teslamate_charges_preview():
     if not car_map:
         return jsonify({"days": [], "summary": {}, "error": "no car mapping"}), 200
 
-    date_from = (data.get("from") or "").strip()
-    date_to = (data.get("to") or "").strip()
+    date_from = day(data.get("from"))
+    date_to = day(data.get("to"))
 
     car_ids = list(car_map.keys())
     try:
@@ -1313,8 +1315,8 @@ def admin_teslamate_charges_list():
     plate = (data.get("plate") or "").strip()
     if not plate:
         return jsonify({"error": "plate required"}), 400
-    date_from = (data.get("from") or "").strip()
-    date_to = (data.get("to") or "").strip()
+    date_from = day(data.get("from"))
+    date_to = day(data.get("to"))
     try:
         items = teslamate_import.fetch_charges_list(car_id, date_from, date_to)
     except Exception as e:
@@ -1341,8 +1343,8 @@ def admin_teslamate_charges_import_start():
     except (TypeError, ValueError):
         return jsonify({"error": "car_id required"}), 400
     plate = (data.get("plate") or "").strip()
-    date_from = (data.get("from") or "").strip()
-    date_to = (data.get("to") or "").strip()
+    date_from = day(data.get("from"))
+    date_to = day(data.get("to"))
     if not plate or not date_from or not date_to:
         return jsonify({"error": "plate + from + to required"}), 400
     res = import_job.start_charges(car_id, date_from, date_to, plate)

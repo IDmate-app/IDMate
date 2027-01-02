@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 import config
 import detector
+from input_checks import day, flux_str
 import fahrzeugmodell as fm
 import gpxexport
 import kartenbild
@@ -626,7 +627,7 @@ def _journey_segments(journey_id, bis=None):
                     query = f'''
                     from(bucket: "{config.INFLUX_BUCKET}")
                       |> range(start: {_to_rfc3339(trip["start_time"])}, stop: {stop})
-                      |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+                      |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
                       |> filter(fn: (r) => r._field == "la" or r._field == "lo")
                       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
                       |> sort(columns: ["_time"])
@@ -884,7 +885,7 @@ def journey_gpx(journey_id):
                     query = f'''
                     from(bucket: "{config.INFLUX_BUCKET}")
                       |> range(start: {_to_rfc3339(trip["start_time"])}, stop: {_to_rfc3339_padded(trip["end_time"])})
-                      |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+                      |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
                       |> filter(fn: (r) => r._field == "la" or r._field == "lo" or r._field == "v")
                       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
                       |> filter(fn: (r) => exists r.la and exists r.lo)
@@ -928,8 +929,8 @@ def journey_available_trips():
     the currently active one: the auto-fill goes by ``j.device``, so a list
     built for another vehicle would offer trips that ticking could never
     link."""
-    date_from = request.args.get("from", "")[:10]
-    date_to = request.args.get("to", "")[:10]
+    date_from = day((request.args.get("from") or "")[:10])
+    date_to = day((request.args.get("to") or "")[:10])
     db = get_db()
     device = None
     try:

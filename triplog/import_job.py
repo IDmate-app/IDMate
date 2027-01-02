@@ -23,6 +23,7 @@ from typing import Optional
 
 import config
 import detector
+from input_checks import flux_str
 import geocoder as geo
 import teslamate_import as tm
 
@@ -140,7 +141,7 @@ def _existing_timestamps_for_day(device: str, day_local: str) -> list[float]:
     flux = (
         f'from(bucket: "{config.INFLUX_BUCKET}")\n'
         f'  |> range(start: {start_iso}, stop: {stop_iso})\n'
-        f'  |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" '
+        f'  |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} '
         f'and r._field == "la")\n'
         f'  |> keep(columns: ["_time"])\n'
         f'  |> sort(columns: ["_time"])\n'

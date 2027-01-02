@@ -64,6 +64,7 @@ import fahrzeugmodell as fm
 import charge_parts
 import vehicle_trash
 from access import NO_DEVICE, allowed_vehicle_ids
+from input_checks import BadValue, day, device_tag, flux_str, hex_color, latitude, longitude, radius
 from plmn import PLMN_INFO, plmn_info, plmn_color
 
 # ── Password hashing: argon2 (new) with werkzeug/pbkdf2 fallback (migration) ──
@@ -143,7 +144,7 @@ def _to_rfc3339(ts):
     Stored times are local time (Europe/Berlin) without offset."""
     ts = str(ts).strip().replace(" ", "T")
     if ts.endswith("Z") or "+" in ts[10:]:
-        return ts.replace("+00:00", "Z") if not ts.endswith("Z") else ts
+        return datetime.fromisoformat(ts).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     dt = datetime.fromisoformat(ts).replace(tzinfo=_LOCAL_TZ).astimezone(timezone.utc)
     return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -675,6 +676,12 @@ def debug_required(f):
     return decorated
 
 
+@app.errorhandler(BadValue)
+def bad_value(e):
+    _t = _translations.get(get_language(), _translations["DE"])
+    return jsonify({"error": _t["err_invalid_value"]}), 400
+
+
 _setup_required = False
 
 
@@ -822,7 +829,7 @@ def effective_date_range(default_days=DATE_RANGE_DEFAULT_DAYS):
         except (TypeError, ValueError):
             fresh = False
     if fresh:
-        return session.get("date_from", ""), session.get("date_to", "")
+        return day(session.get("date_from")), day(session.get("date_to"))
     # Nothing set, or the picked range expired → fall back to the default and
     # clear the stale selection so the picker label snaps back to "Letzte 30 Tage".
     if set_at is not None:
@@ -838,15 +845,17 @@ def set_daterange():
     """Store date range in session (global for all pages). Stamped with the
     selection time so effective_date_range() can expire it after 60 min."""
     data = request.get_json()
-    session["date_from"] = data.get("from", "")
-    session["date_to"] = data.get("to", "")
+    picked = {k: day(data.get(k)) for k in ("from", "to")}
+    if any(data.get(k) and not picked[k] for k in picked):
+        raise BadValue("date")
+    session["date_from"], session["date_to"] = picked["from"], picked["to"]
     session["date_set_at"] = datetime.now().isoformat()
     return jsonify({"ok": True})
 
 
 @app.route("/api/daterange")
 def get_daterange():
-    return jsonify({"from": session.get("date_from", ""), "to": session.get("date_to", "")})
+    return jsonify({"from": day(session.get("date_from")), "to": day(session.get("date_to"))})
 
 # ── Trip log categories ──────────────────────────────────────
 
@@ -1396,7 +1405,7 @@ def _position_track(client, device, t_iso):
     q = f'''
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: {start.strftime("%Y-%m-%dT%H:%M:%SZ")}, stop: {(end + timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")})
-      |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+      |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
       |> filter(fn: (r) => r._field == "la" or r._field == "lo" or r._field == "od")
       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"])
@@ -1488,7 +1497,7 @@ def _fetch_influx_state(device: str) -> dict:
         q = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: -365d)
-          |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+          |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
           |> filter(fn: (r) => {filt})
           |> group(columns: ["_field"])
           |> last()
@@ -1540,7 +1549,7 @@ def _fetch_influx_state(device: str) -> dict:
             q_op = f'''
             from(bucket: "{config.INFLUX_BUCKET}")
               |> range(start: -365d)
-              |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and r._field == "ls")
+              |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and r._field == "ls")
               |> last()
               |> keep(columns: ["op"])
             '''
@@ -1558,7 +1567,7 @@ def _fetch_influx_state(device: str) -> dict:
         q_power = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: -10m)
-          |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and r._field == "p")
+          |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and r._field == "p")
           |> mean()
         '''
         try:
@@ -2281,7 +2290,7 @@ def trail():
             query = f'''
             from(bucket: "{config.INFLUX_BUCKET}")
               |> range(start: -10m)
-              |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+              |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
               |> filter(fn: (r) => r._field == "la" or r._field == "lo")
               |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
               |> sort(columns: ["_time"])
@@ -2383,8 +2392,8 @@ def _heatmap_window(db, device, date_from, date_to):
 def trip_coords():
     """All GPS points from InfluxDB for heatmap (aggressively downsampled)."""
     device = active_device()
-    date_from = request.args.get("from", "") or session.get("date_from", "")
-    date_to = request.args.get("to", "") or session.get("date_to", "")
+    date_from = day(request.args.get("from")) or day(session.get("date_from"))
+    date_to = day(request.args.get("to")) or day(session.get("date_to"))
     # Range + downsampling follow the date toolbar. For "all" we anchor at the
     # oldest trip (see _influx_range_clause) instead of a hard -180d cap that
     # silently hid every older/abroad trip. The aggregateWindow widens with the
@@ -2403,7 +2412,7 @@ def trip_coords():
         query = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
           {range_clause}
-          |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+          |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
           |> filter(fn: (r) => r._field == "la" or r._field == "lo")
           |> filter(fn: (r) => r._value != 0.0)
           |> aggregateWindow(every: {window}, fn: last, createEmpty: false)
@@ -2448,8 +2457,8 @@ def trip_coords():
 
 @app.route("/api/analysis")
 def analysis_data():
-    date_from = request.args.get("from", "") or session.get("date_from", "")
-    date_to = request.args.get("to", "") or session.get("date_to", "")
+    date_from = day(request.args.get("from")) or day(session.get("date_from"))
+    date_to = day(request.args.get("to")) or day(session.get("date_to"))
 
     db = get_db()
     query = """SELECT start_time, end_time, distance_km, soc_start, soc_end,
@@ -2559,8 +2568,8 @@ def analysis_data():
 @login_required
 def charge_stats():
     """Charge statistics: home/external, AC/DC, operator (external only)."""
-    date_from = request.args.get("from", "")
-    date_to   = request.args.get("to", "")
+    date_from = day(request.args.get("from"))
+    date_to   = day(request.args.get("to"))
 
     db = get_db()
     params = []
@@ -2994,8 +3003,9 @@ def _influx_range_clause(db, device, date_from, date_to):
         "SELECT MIN(start_time) AS m FROM trips WHERE device = ?",
         (device,)
     ).fetchone()
-    if oldest and oldest["m"]:
-        return f'|> range(start: {oldest["m"][:10]}T00:00:00Z)'
+    first = day((oldest["m"] or "")[:10]) if oldest else ""
+    if first:
+        return f'|> range(start: {first}T00:00:00Z)'
     return '|> range(start: -365d)'
 
 
@@ -3003,8 +3013,8 @@ def _influx_range_clause(db, device, date_from, date_to):
 def battery_history():
     """Range at 100% SoC and capacity over time from InfluxDB."""
     device = active_device()
-    date_from = request.args.get("from", "") or session.get("date_from", "")
-    date_to = request.args.get("to", "") or session.get("date_to", "")
+    date_from = day(request.args.get("from")) or day(session.get("date_from"))
+    date_to = day(request.args.get("to")) or day(session.get("date_to"))
 
     # Estimated range from trips: capacity / consumption * 100
     db = get_db()
@@ -3044,7 +3054,7 @@ def battery_history():
             q_cap = f'''
             from(bucket: "{config.INFLUX_BUCKET}")
               {range_clause}
-              |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and r._field == "ca")
+              |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and r._field == "ca")
               |> aggregateWindow(every: 1d, fn: mean, createEmpty: false, timeSrc: "_start")
             '''
             for table in client.query_api().query(q_cap, org=config.INFLUX_ORG):
@@ -3117,8 +3127,8 @@ def _soh_series(db, plate, date_from=None, date_to=None):
 def between_charges():
     """Energy consumption between charge sessions — grouped by charge segments."""
     device = active_device()
-    date_from = request.args.get("from", "") or session.get("date_from", "")
-    date_to = request.args.get("to", "") or session.get("date_to", "")
+    date_from = day(request.args.get("from")) or day(session.get("date_from"))
+    date_to = day(request.args.get("to")) or day(session.get("date_to"))
 
     db = get_db()
 
@@ -3201,8 +3211,8 @@ def between_charges():
 def efficiency_data():
     """Outside temperature (daily avg) and electricity tariffs for efficiency charts."""
     device = active_device()
-    date_from = request.args.get("from", "") or session.get("date_from", "")
-    date_to = request.args.get("to", "") or session.get("date_to", "")
+    date_from = day(request.args.get("from")) or day(session.get("date_from"))
+    date_to = day(request.args.get("to")) or day(session.get("date_to"))
 
     # Flux range — same period as the unbounded SQL/trip data below.
     db_range = get_db()
@@ -3217,7 +3227,7 @@ def efficiency_data():
             q_temp = f'''
             from(bucket: "{config.INFLUX_BUCKET}")
               {range_clause}
-              |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and r._field == "et")
+              |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and r._field == "et")
               |> aggregateWindow(every: 1d, fn: mean, createEmpty: false, timeSrc: "_start")
             '''
             for table in client.query_api().query(q_temp, org=config.INFLUX_ORG):
@@ -3589,8 +3599,9 @@ def create_location():
     if not name or lat is None or lon is None:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_name_lat_lon_required"]}), 400
+    lat, lon = latitude(lat), longitude(lon)
 
-    shape = data.get("shape", "circle")
+    shape = "polygon" if data.get("shape") == "polygon" else "circle"
     polygon_coords = data.get("polygon_coords") if shape == "polygon" else None
     db = get_db()
     # Extra geofence of an existing location: the alias only carries its own
@@ -3610,7 +3621,7 @@ def create_location():
                                   keep_address, purpose_dirs, destination_dirs, reason_dirs)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (name, lat, lon,
-         data.get("radius_m", 200),
+         radius(data.get("radius_m")),
          shape,
          polygon_coords,
          parent["category"] if parent else data.get("category", "kunde"),
@@ -3618,8 +3629,8 @@ def create_location():
          None if parent else ((data.get("default_purpose") or "").strip() or None),
          None if parent else ((data.get("default_destination") or "").strip() or None),
          parent["icon"] if parent else data.get("icon", "pin"),
-         parent["color"] if parent else data.get("color", "#21262d"),
-         parent["icon_color"] if parent else data.get("icon_color", "white"),
+         parent["color"] if parent else hex_color(data.get("color"), "#21262d"),
+         parent["icon_color"] if parent else hex_color(data.get("icon_color"), "white"),
          parent["id"] if parent else None,
          parent["keep_address"] if parent else (1 if data.get("keep_address") else 0),
          _dirs(data.get("purpose_dirs")), _dirs(data.get("destination_dirs")), _dirs(data.get("reason_dirs"))),
@@ -3649,6 +3660,14 @@ def update_location(loc_id):
                 val = (val or "").strip() or None
             elif field == "keep_address":
                 val = 1 if val else 0
+            elif field in ("lat", "lon"):
+                val = latitude(val) if field == "lat" else longitude(val)
+            elif field == "radius_m":
+                val = radius(val)
+            elif field == "color":
+                val = data[field] = hex_color(val, "#21262d")
+            elif field == "icon_color":
+                val = data[field] = hex_color(val, "white")
             elif field.endswith("_dirs"):
                 val = _dirs(val)
             sets.append(f"{field} = ?")
@@ -4210,7 +4229,7 @@ def _trip_telemetry_points(trip, max_points=300):
                 query = f'''
                 from(bucket: "{config.INFLUX_BUCKET}")
                   |> range(start: {_to_rfc3339(trip["start_time"])}, stop: {_to_rfc3339_padded(trip["end_time"])})
-                  |> filter(fn: (r) => r._measurement == "v" and r.d == "{trip["device"] or active_device()}")
+                  |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(trip["device"] or active_device())})
                   |> filter(fn: (r) => r._field == "s" or r._field == "od" or r._field == "la" or r._field == "lo")
                   |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
                   |> sort(columns: ["_time"])
@@ -4435,7 +4454,7 @@ def debug_page():
     db = detector.get_db()
 
     # Whitelist device against vehicles table. The value lands unquoted in the
-    # Flux predicate below (r.d == "{device}"), so anything but a known device
+    # Flux predicate below (r.d == {flux_str(device)}), so anything but a known device
     # opens a predicate-injection.
     valid_devices = {r["device"] for r in db.execute(
         "SELECT device FROM vehicles WHERE device IS NOT NULL AND device != ''"
@@ -4456,7 +4475,7 @@ def debug_page():
     flux_query = f'''
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: {ts}{stop_clause})
-      |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+      |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"])
     '''
@@ -5175,7 +5194,7 @@ def _influx_soc_for_session(device, start_local, end_local, client=None):
                 base = (f'from(bucket: "{config.INFLUX_BUCKET}")\n'
                         f'  |> range(start: %s, stop: %s)\n'
                         f'  |> filter(fn: (r) => r._measurement == "v" '
-                        f'and r.d == "{device}" and r._field == "s")\n  |> %s\n')
+                        f'and r.d == {flux_str(device)} and r._field == "s")\n  |> %s\n')
                 q_start = base % (_iso(s - WIN), _iso(s + timedelta(minutes=5)), "last()")
                 q_end = base % (_iso(e - timedelta(minutes=5)), _iso(e + WIN), "first()")
                 result = (_one(q_start), _one(q_end))
@@ -6514,18 +6533,19 @@ def create_vehicle():
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_plate_required"]}), 400
 
+    device = device_tag(data.get("device"))
     db = get_db()
     try:
         db.execute(
             "INSERT INTO vehicles (plate, name, model, device, vin, battery_capacity_kwh) VALUES (?, ?, ?, ?, ?, ?)",
             (plate, data.get("name", "").strip() or None,
              data.get("model", "").strip() or None,
-             data.get("device", "").strip() or None,
+             device,
              data.get("vin", "").strip() or None,
              data.get("battery_capacity_kwh") or None)
         )
         db.commit()
-        if (data.get("device") or "").strip():
+        if device:
             # First vehicle with a device tag: journeys created before it
             # still carry the guessed tag — bring them along.
             journey_sync.repair_orphan_journey_devices(db)
@@ -6548,8 +6568,7 @@ def _kartenauto_body(val):
 
 def _kartenauto_color(val):
     """Wagenfarbe als #rrggbb, sonst NULL (Standardgrau im Skript)."""
-    m = re.fullmatch(r"#?([0-9a-fA-F]{6})", str(val or "").strip())
-    return ("#" + m.group(1).lower()) if m else None
+    return hex_color(val, None)
 
 
 def kartenauto_fuer(vehicle):
@@ -6575,6 +6594,9 @@ def update_vehicle(vehicle_id):
                 val = _kartenauto_body(val)
             elif field == "color":
                 val = _kartenauto_color(val)
+            elif field == "device":
+                row = db.execute("SELECT device FROM vehicles WHERE id = ?", (vehicle_id,)).fetchone()
+                val = device_tag(val, row["device"] if row else None)
             elif field == "bms_learn":
                 val = 1 if val in (1, True, "1", "true", "on") else 0
             sets.append(f"{field} = ?")
@@ -6943,15 +6965,15 @@ def create_charge_location():
     cur = db.execute(
         """INSERT INTO charge_locations (name, lat, lon, radius_m, shape, lat2, lon2, polygon_coords, type, operator, color, note, country_code, operator_id)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (name, float(lat), float(lon),
-         data.get("radius_m", 200),
+        (name, latitude(lat), longitude(lon),
+         radius(data.get("radius_m")),
          data.get("shape", "circle"),
-         float(data["lat2"]) if data.get("lat2") not in (None, "", 0) else None,
-         float(data["lon2"]) if data.get("lon2") not in (None, "", 0) else None,
+         latitude(data["lat2"]) if data.get("lat2") not in (None, "", 0) else None,
+         longitude(data["lon2"]) if data.get("lon2") not in (None, "", 0) else None,
          data.get("polygon_coords"),
          data.get("type", "ac"),
          data.get("operator", ""),
-         data.get("color", "#8b949e"),
+         hex_color(data.get("color"), "#8b949e"),
          data.get("note", ""),
          (data.get("country_code", "DE") or "DE").upper()[:2],
          int(data["operator_id"]) if data.get("operator_id") else None),
@@ -6975,11 +6997,13 @@ def update_charge_location(loc_id):
         if field in data:
             val = data[field]
             if field in ("lat", "lon"):
-                val = float(val)
+                val = latitude(val) if field == "lat" else longitude(val)
             elif field in ("lat2", "lon2"):
-                val = float(val) if val not in (None, "", 0) else None
+                val = (latitude(val) if field == "lat2" else longitude(val)) if val not in (None, "", 0) else None
             elif field == "radius_m":
-                val = int(val)
+                val = radius(val)
+            elif field == "color":
+                val = hex_color(val, "#8b949e")
             elif field == "operator_id":
                 val = int(val) if val else None
             elif field == "is_home":
@@ -7062,7 +7086,7 @@ def create_operator():
     try:
         cur = db.execute(
             "INSERT INTO operators (name, color) VALUES (?, ?)",
-            (name, data.get("color", "#8b949e"))
+            (name, hex_color(data.get("color"), "#8b949e"))
         )
         db.commit()
         op_id = cur.lastrowid
@@ -7082,7 +7106,7 @@ def update_operator(op_id):
     for field in ("name", "color"):
         if field in data:
             sets.append(f"{field} = ?")
-            params.append(data[field])
+            params.append(hex_color(data[field], "#8b949e") if field == "color" else data[field])
     if not sets:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_no_fields"]}), 400

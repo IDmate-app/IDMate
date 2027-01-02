@@ -27,6 +27,7 @@ from datetime import datetime, timedelta, timezone
 
 import config
 import detector
+from input_checks import flux_str
 from flask import (Blueprint, jsonify, redirect, render_template, request,
                    url_for)
 
@@ -393,7 +394,7 @@ def _spur(device, von, bis):
         query = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: {_iso(von)}, stop: {_iso(bis)})
-          |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+          |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
           |> filter(fn: (r) => r._field == "la" or r._field == "lo")
           |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
           |> sort(columns: ["_time"])
@@ -437,7 +438,7 @@ def _position(device, stich, versatz_min):
         query = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: {_iso(stich - timedelta(days=7))}, stop: {_iso(stich)})
-          |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+          |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
           |> filter(fn: (r) => r._field == "la" or r._field == "lo" or r._field == "hd" or r._field == "v")
           |> group(columns: ["_field"])
           |> last()

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import charge_parts
 import fahrzeugmodell as fm
 import ladekosten
+from input_checks import day
 from flask import Blueprint, Response, jsonify, request
 from flask_login import current_user
 
@@ -101,7 +102,7 @@ def export_all():
         row = db.execute("SELECT id FROM vehicles WHERE plate = ?", (plate,)).fetchone()
         if not plate or (allowed is not None and (row is None or row["id"] not in allowed)):
             return _err("err_admin_required", 403)
-        date_from, date_to = request.args.get("from", ""), request.args.get("to", "")
+        date_from, date_to = day(request.args.get("from")), day(request.args.get("to"))
         lo, hi = date_from or "0000", (date_to + "T23:59:59") if date_to else "9999"
 
         sessions = charge_parts.sessions_with_distances(

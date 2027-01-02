@@ -1650,6 +1650,7 @@
   "admin_carrier_stats_title": "Betreiber im Zeitraum",
   "err_no_fields": "Keine Felder",
   "err_not_found": "Nicht gefunden",
+  "err_invalid_value": "Ungültiger Wert.",
   "err_no_file": "Keine Datei",
   "err_no_ids": "Keine IDs",
   "err_no_permission": "Keine Berechtigung",

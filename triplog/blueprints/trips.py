@@ -17,6 +17,7 @@ import config
 import fahrzeugmodell as fm
 import gpxexport
 import detector
+from input_checks import day, flux_str
 import vehicle_pick
 import geocoder as geo
 from flask import (Blueprint, Response, jsonify, redirect, render_template,
@@ -46,8 +47,8 @@ def trips_list():
     # Shared global range: explicit URL params override and re-stamp the session;
     # otherwise default to the last 30 days, auto-reverting after 60 min (perf).
     if request.args.get("from") or request.args.get("to"):
-        date_from = request.args.get("from", "")
-        date_to = request.args.get("to", "")
+        date_from = day(request.args.get("from"))
+        date_to = day(request.args.get("to"))
         session["date_from"] = date_from
         session["date_to"] = date_to
         session["date_set_at"] = datetime.now().isoformat()
@@ -157,7 +158,7 @@ def trips_visits():
     db = get_db()
     device = active_device()
     if request.args.get("from") or request.args.get("to"):
-        date_from, date_to = request.args.get("from", ""), request.args.get("to", "")
+        date_from, date_to = day(request.args.get("from")), day(request.args.get("to"))
         session["date_from"], session["date_to"] = date_from, date_to
         session["date_set_at"] = datetime.now().isoformat()
     else:
@@ -885,8 +886,8 @@ def _export_device():
 
 @trips_bp.route("/export/csv")
 def export_csv():
-    date_from = request.args.get("from", "")
-    date_to = request.args.get("to", "")
+    date_from = day(request.args.get("from"))
+    date_to = day(request.args.get("to"))
 
     device = _export_device()
     if device is None:
@@ -944,8 +945,8 @@ def export_csv():
 
 @trips_bp.route("/export/gpx")
 def export_gpx():
-    date_from = request.args.get("from", "")
-    date_to = request.args.get("to", "")
+    date_from = day(request.args.get("from"))
+    date_to = day(request.args.get("to"))
 
     _t = _translations.get(get_language(), _translations["DE"])
     if not date_from or not date_to:
@@ -968,7 +969,7 @@ def export_gpx():
         query = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: {_to_rfc3339(d_from)}, stop: {_to_rfc3339(d_to + timedelta(days=1))})
-          |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+          |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
           |> filter(fn: (r) => r._field == "la" or r._field == "lo" or r._field == "v" or r._field == "s")
           |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
           |> filter(fn: (r) => exists r.la and exists r.lo)
@@ -1018,7 +1019,7 @@ def route_points(db, trip):
             query = f'''
             from(bucket: "{config.INFLUX_BUCKET}")
               |> range(start: {_to_rfc3339(trip["start_time"])}, stop: {_to_rfc3339_padded(trip["end_time"])})
-              |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+              |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
               |> filter(fn: (r) => r._field == "la" or r._field == "lo")
               |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
               |> sort(columns: ["_time"])
@@ -1123,7 +1124,7 @@ def trip_chart_data(trip_id):
             query = f'''
             from(bucket: "{config.INFLUX_BUCKET}")
               |> range(start: {_to_rfc3339(trip["start_time"])}, stop: {_to_rfc3339_padded(trip["end_time"])})
-              |> filter(fn: (r) => r._measurement == "v" and r.d == "{trip["device"] or active_device()}")
+              |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(trip["device"] or active_device())})
               |> filter(fn: (r) => r._field == "v" or r._field == "p" or r._field == "s"
                                 or r._field == "r" or r._field == "bt" or r._field == "et"
                                 or r._field == "al" or r._field == "od"

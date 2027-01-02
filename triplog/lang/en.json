@@ -1650,6 +1650,7 @@
   "admin_carrier_stats_title": "Carriers in the range",
   "err_no_fields": "No fields",
   "err_not_found": "Not found",
+  "err_invalid_value": "Invalid value.",
   "err_no_file": "No file",
   "err_no_ids": "No IDs",
   "err_no_permission": "No permission",

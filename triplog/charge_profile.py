@@ -22,6 +22,7 @@ from datetime import datetime, timedelta, timezone
 
 import config
 import detector
+from input_checks import flux_str
 
 log = logging.getLogger(__name__)
 
@@ -276,7 +277,7 @@ def fetch_rows(device, windows, client=None):
         for s, e in windows:
             q = (f'from(bucket: "{config.INFLUX_BUCKET}")\n'
                  f'  |> range(start: {_iso(s)}, stop: {_iso(e)})\n'
-                 f'  |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")\n'
+                 f'  |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})\n'
                  f'  |> filter(fn: (r) => {fields})\n'
                  f'  |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")\n'
                  f'  |> sort(columns: ["_time"])\n')

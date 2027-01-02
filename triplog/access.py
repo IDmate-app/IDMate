@@ -11,7 +11,7 @@ the reason (tests/test_access_routes.py fails until one of these is done)."""
 from flask import current_app, jsonify, redirect, request, url_for
 from flask_login import current_user
 
-# Device tag of "no vehicle": never a tag of a stick (see clean_device), so every query with it stays empty.
+# Device tag of "no vehicle": never a tag of a stick (see input_checks.device_tag), so every query with it stays empty.
 NO_DEVICE = "(none)"
 
 # What a name in the address stands for.

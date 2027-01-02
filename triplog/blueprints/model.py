@@ -8,6 +8,7 @@ from flask import Blueprint, jsonify, request
 
 import config
 import detector
+from input_checks import flux_str
 import fahrzeugmodell as fm
 from app import (_capacity_trend, _counter_trips, _eff_cache, _get_charge_efficiency,
                  _measured_efficiency, _recompute_all_consumption, _trend_cache, admin_required,
@@ -110,7 +111,7 @@ def _bms_daily(device, since):
         q = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: {since}T00:00:00Z)
-          |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and r._field == "ca")
+          |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and r._field == "ca")
           |> filter(fn: (r) => r._value > 10.0)
           |> aggregateWindow(every: 1d, fn: mean, createEmpty: false)
         '''
@@ -159,7 +160,7 @@ def _rest_samples(device):
     q = f'''
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: 2019-01-01T00:00:00Z)
-      |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and
+      |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and
                            (r._field == "s" or r._field == "u" or r._field == "i" or r._field == "v" or r._field == "bt"))
       |> aggregateWindow(every: 10m, fn: mean, createEmpty: false)
       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")

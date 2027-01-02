@@ -11,6 +11,7 @@ from flask_login import current_user, login_required
 
 import config
 import detector
+from input_checks import day, flux_str
 import diagnose
 import fahrzeugmodell as fm
 from app import (_capacity_trend, _find_odo_gaps, _median_line, _measured_efficiency, _real_consumption,
@@ -109,7 +110,7 @@ def _consumption(db, v):
 def _monthly_temp(device, first_month):
     """Mean outside temperature (Influx "et") per month while the car was
     awake — {YYYY-MM: °C}; {} without Influx."""
-    if not device or not first_month:
+    if not device or not day(f"{first_month}-01"):
         return {}
     client = detector.get_influx(timeout_ms=30000)
     if not client:
@@ -118,7 +119,7 @@ def _monthly_temp(device, first_month):
         q = f'''
         from(bucket: "{config.INFLUX_BUCKET}")
           |> range(start: {first_month}-01T00:00:00Z)
-          |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}" and r._field == "et")
+          |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)} and r._field == "et")
           |> filter(fn: (r) => r._value > -50.0 and r._value < 60.0)
           |> aggregateWindow(every: 1mo, fn: mean, createEmpty: false, timeSrc: "_start")
         '''

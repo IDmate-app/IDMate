@@ -19,6 +19,7 @@ from influxdb_client import InfluxDBClient
 import math
 
 import config
+from input_checks import flux_str
 import fahrzeugmodell as fm
 import journey_sync
 
@@ -211,7 +212,7 @@ def query_drive_data(client, since, device, until=None):
     query = f'''
     from(bucket: "{config.INFLUX_BUCKET}")
       |> range(start: {ts}{stop_clause})
-      |> filter(fn: (r) => r._measurement == "v" and r.d == "{device}")
+      |> filter(fn: (r) => r._measurement == "v" and r.d == {flux_str(device)})
       |> filter(fn: (r) => r._field == "v" or r._field == "s" or r._field == "p" or r._field == "od" or r._field == "la" or r._field == "lo" or r._field == "pk" or r._field == "c" or r._field == "dc" or r._field == "ca" or r._field == "ig" or r._field == "kw" or r._field == "_eq" or r._field == "_na")
       |> pivot(rowKey: ["_time"], columnKey: ["_field"], valueColumn: "_value")
       |> sort(columns: ["_time"])

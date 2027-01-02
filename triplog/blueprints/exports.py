@@ -21,6 +21,7 @@ from flask_login import current_user, login_required
 
 import app as app_module
 import config
+from input_checks import day
 import vehicle_pick
 from app import GPX_MAX_DAYS, _translations, get_db, get_language, log
 
@@ -74,7 +75,7 @@ def exports_page():
     seen = {c["device"] for c in cars}
     return render_template("exports.html", cars=cars, has_routes=has_routes, active_id=av["id"] if av else None, catalog=CATALOG, pages=PAGES,
                            journeys=[j for j in journeys if j["device"] in seen], month=_last_month(),
-                           date_from=request.args.get("from", ""), date_to=request.args.get("to", ""), gpx_days=GPX_MAX_DAYS)
+                           date_from=day(request.args.get("from")), date_to=day(request.args.get("to")), gpx_days=GPX_MAX_DAYS)
 
 
 def _url(tpl, v, sel):
