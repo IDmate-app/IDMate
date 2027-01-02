@@ -35,7 +35,11 @@ MQTT_USERS=app:<Passwort 1>,<Gerät>:<Passwort 2>,mate:<Passwort 3>
 - Passwort erzeugen: `openssl rand -hex 24`
 
 > **Achtung, wenn `MQTT_USERS` bisher leer war:** Danach muss sich jeder Client anmelden, auch der Stick.
-> Trag dann zuerst das Konto des Sticks ein, hier und im Stick. Sonst sendet er nicht mehr.
+> 1. Der Stick braucht zuerst Firmware 1.7.13 oder neuer. Ältere können sich nicht richtig anmelden.
+> 2. Im Stick Benutzer (= Gerätename aus dem Topic, bei `tele/auto` also `auto`) und Passwort eintragen, dasselbe Paar hier.
+> 3. Erst wenn der Stick wieder sendet, mit Mate weitermachen.
+>
+> Der Stick bleibt auf dem Anschluss ohne TLS (`MQTT_PORT`). Sein Modem kann kein MQTT mit TLS.
 
 ### 2. TLS einschalten
 
@@ -128,10 +132,16 @@ Mosquitto startet nicht? Im Protokoll steht der Grund hinter `MQTT_TLS_HOST:` (K
 - Sendet der Stick eine Strecke später nach, nimmt IDmate die Werte von Mate dort wieder heraus.
 - Abgerechnete Monate werden nicht verändert.
 
-## Was Mate nicht liefert
+## Woher Mate die Werte hat
 
-- Ohne Stick kommen nur Tempo, Kilometerstand und Position über Android Auto. Fahrten entstehen, Akkustand und kWh fehlen.
-- Über Bluetooth gibt der Stick Spannung, Strom, Energiezähler und Innentemperatur noch nicht weiter.
+| Quelle | Werte |
+|---|---|
+| Telemetrie-Stick über Bluetooth | Alle Pflichtwerte. Spannung, Strom, Energiezähler und Innentemperatur nur mit der eigenen Abfrage |
+| ELM327-Modul (eigene Abfrage) | Alle Pflichtwerte und die optionalen, aber nur, solange Android Auto verbunden ist |
+| Android Auto allein | Tempo, Kilometerstand, Position. Fahrten entstehen, Akkustand und kWh fehlen |
+
+Eigene Abfrage einrichten: In Mate **Einstellungen → Telemetrie → Eigene Abfrage → Modul suchen**, das Modul antippen, **Modul prüfen**.
+Ohne Android Auto fragt Mate das Auto nie. Eine Ladung nach dem Aussteigen sieht darum nur der Stick.
 
 ## Sicherheit
 
