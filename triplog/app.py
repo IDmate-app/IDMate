@@ -6764,6 +6764,17 @@ def _change_tariffs(db, sql, args):
             db.execute(sql, args)
             after = rates()
             floor = _billed_floor(db) or ""
+            if floor:
+                # Legacy rows without an amount are priced at print time.
+                # Even the first tariff may apply to an earlier charge.
+                unpriced = db.execute(
+                    "SELECT start_time FROM charge_sessions WHERE cost_pauschale IS NULL"
+                )
+                if any(charge_guard.before(floor, ts) and before(ts) != after(ts)
+                       for (ts,) in unpriced):
+                    db.rollback()
+                    return charge_guard.conflict_response(floor)
+
             def changed_costs(s):
                 ts = s["start_time"]
                 if not ts or charge_parts.time_key(ts) < floor or before(ts) == after(ts):
@@ -6795,6 +6806,7 @@ def _change_tariffs(db, sql, args):
                                (json.dumps(original), split["id"]))
     finally:
         db.close()
+    return jsonify({"ok": True})
 
 
 @app.route("/api/charge/tariffs", methods=["POST"])
@@ -6807,19 +6819,17 @@ def create_tariff():
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_tariff_fields_required"]}), 400
 
-    _change_tariffs(
+    return _change_tariffs(
         get_db(), """INSERT INTO charge_tariffs (valid_from, pauschale_kwh) VALUES (?, ?)
            ON CONFLICT(valid_from) DO UPDATE SET pauschale_kwh = ?""",
         (valid_from, pauschale, pauschale)
     )
-    return jsonify({"ok": True})
 
 
 @app.route("/api/charge/tariffs/<int:tariff_id>", methods=["DELETE"])
 @admin_required  # FIXES 15.2: tariffs are system config -- admin only
 def delete_tariff(tariff_id):
-    _change_tariffs(get_db(), "DELETE FROM charge_tariffs WHERE id = ?", (tariff_id,))
-    return jsonify({"ok": True})
+    return _change_tariffs(get_db(), "DELETE FROM charge_tariffs WHERE id = ?", (tariff_id,))
 
 
 # ── Charge locations CRUD ─────────────────────────────────────

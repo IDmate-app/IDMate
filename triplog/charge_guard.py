@@ -59,10 +59,14 @@ def readings_locked(db, ids):
 
 def conflict(db):
     """Close the request's connection without committing a partial batch."""
-    from app import _translations, get_language
-    from flask import jsonify
     boundary = floor(db)
     db.close()
+    return conflict_response(boundary)
+
+
+def conflict_response(boundary):
+    from app import _translations, get_language
+    from flask import jsonify
     t = _translations.get(get_language(), _translations["DE"])
     return jsonify({"ok": False, "error": t["charges_merge_billed"], "billed_floor": boundary,
                     "blocked": True, "frozen": True}), 409
