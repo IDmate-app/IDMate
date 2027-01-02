@@ -4166,8 +4166,10 @@ def _parse_num(s):
     return optional_number(s.replace(",", "."))
 
 
-def _parse_german_num(s):
-    """Charge CSV accepts a decimal comma or decimal point, including Wh precision."""
+def _parse_german_num(s, thousands=False):
+    """Charge CSV accepts a decimal comma or decimal point, including Wh precision.
+
+    ``thousands``: 156.449 means 156449. Right for an odometer, never for kWh or a meter."""
     if s is None:
         return None
     s = str(s).strip().strip('"')
@@ -4181,6 +4183,8 @@ def _parse_german_num(s):
     # Only a dot before a decimal comma is a thousands separator.
     if ',' in s:
         s = s.replace('.', '').replace(',', '.')
+    elif thousands and re.fullmatch(r'[1-9]\d{0,2}(\.\d{3})+', s):
+        s = s.replace('.', '')
     try:
         from math import isfinite
         value = float(s)
@@ -5548,6 +5552,8 @@ def _rebuild_charge_sessions_impl(db, since=None, prepared=None):
     if prepared is None:
         prepared = {}
         client = detector.get_influx(timeout_ms=2500) if not db.in_transaction and groups else None
+        if client:
+            client = detector.GiveUpClient(client)
         try:
             for (plate, reads), row in zip(groups, calculated):
                 main = row["main"]

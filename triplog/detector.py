@@ -165,6 +165,32 @@ def get_influx(timeout_ms=None):
     return InfluxDBClient(**kwargs)
 
 
+class GiveUpClient:
+    """Influx client for many short queries in a row. After three failures without a success in between
+    the remaining queries fail at once, so an outage does not cost one timeout per charge."""
+    LIMIT = 3
+
+    def __init__(self, client):
+        self._client, self._failed = client, 0
+
+    def query_api(self):
+        return self
+
+    def query(self, *args, **kwargs):
+        if self._failed >= self.LIMIT:
+            raise ConnectionError("InfluxDB does not answer")
+        try:
+            result = self._client.query_api().query(*args, **kwargs)
+        except Exception:
+            self._failed += 1
+            raise
+        self._failed = 0
+        return result
+
+    def close(self):
+        self._client.close()
+
+
 def last_trip_end(db, device):
     """Timestamp of the last detected trip end, at least 24h back."""
     row = db.execute(

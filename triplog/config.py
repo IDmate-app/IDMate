@@ -178,7 +178,7 @@ if not MQTT_USER and os.environ.get("MQTT_USERS"):      # the users of the broke
 MQTT_TOPIC = os.environ.get("MQTT_TOPIC", "idmate/#")
 MQTT_DATA_TOPIC = os.environ.get("MQTT_DATA_TOPIC", "tele/+/data")
 MQTT_TLS = os.environ.get("MQTT_TLS", "0").lower() in ("1", "true", "yes")
-MQTT_AES_KEY = os.environ.get("MQTT_AES_KEY", "")
+MQTT_AES_KEY = "".join(os.environ.get("MQTT_AES_KEY", "").split())   # a pasted key may contain spaces
 # Dashboard km − CAN odometer (km). Used on the charge print (reconciled
 # against the card provider) and sent to the stick for ABRP, unless the BMS
 # dialog learned another value.
@@ -219,7 +219,7 @@ elif INFLUX_TOKEN.startswith("change-me"):
 if MQTT_TOPIC and not MQTT_AES_KEY:
     _warn("MQTT_TOPIC subscribed but MQTT_AES_KEY empty — incoming AES-CBC payloads "
           "cannot be decrypted.")
-elif MQTT_AES_KEY and not "".join(MQTT_AES_KEY.split()).strip("0"):
+elif MQTT_AES_KEY and not MQTT_AES_KEY.strip("0"):
     MQTT_AES_KEY = ""
     _warn("MQTT_AES_KEY is the public example key (all zeros) — anyone who reaches the broker can read and "
           "send telemetry. Generate one (openssl rand -hex 32) and enter it in .env and in every stick.")

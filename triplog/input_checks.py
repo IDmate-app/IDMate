@@ -35,6 +35,13 @@ def optional_number(value):
     return None if value in ("", None) else number(value)
 
 
+def sensor_number(value):
+    """A number of a Home Assistant sensor. While the device sleeps, the state is a word instead of a number."""
+    if isinstance(value, str) and value.strip().lower() in ("", "unavailable", "unknown", "none", "null"):
+        return None
+    return number(value) if value is not None else None
+
+
 def integer(value, low=-(2**63), high=2**63 - 1):
     """Integer suitable for an SQLite binding, without rounding fractions."""
     try:

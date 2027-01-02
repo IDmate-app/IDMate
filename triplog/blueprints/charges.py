@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 import config
 from input_checks import (BadValue, checked_timestamp, csv_text, day, id_list, integer,
-                          number, optional_number, picked_day)
+                          number, optional_number, picked_day, sensor_number)
 import vehicle_pick
 from detector import sanitize_soc as _sanitize_soc, valid_fix
 from flask import (Response, Blueprint, jsonify, redirect, render_template, request,
@@ -151,13 +151,16 @@ def charge_webhook():
     except (ValueError, OverflowError):
         return jsonify({"error": "A valid ISO timestamp with date and time is required",
                         "field": "timestamp"}), 400
-    odometer = optional_number(data.get("odometer"))
-    tibber_price = optional_number(data.get("tibber_price"))
-    tibber_grund = optional_number(data.get("tibber_grundgebuehr", 0))
-    soc = _sanitize_soc(optional_number(data.get("soc")))
+    # A missing side value must not cost the energy of the interval.
+    odometer = sensor_number(data.get("odometer"))
+    tibber_price = sensor_number(data.get("tibber_price"))
+    tibber_grund = sensor_number(data.get("tibber_grundgebuehr", 0))
+    soc = _sanitize_soc(sensor_number(data.get("soc")))
 
     db = get_db()
     if charge_guard.locked(db, timestamp):
+        log.warning("charge_webhook: 409 — reading of %s (%.3f kWh, vehicle=%s) refused, the period is already "
+                    "billed. Check whether these kWh are missing in the bill.", timestamp, kwh, vehicle)
         return charge_guard.conflict(db)
 
     # HA may send the vehicle's name instead of its plate: map it, so the
@@ -1708,7 +1711,7 @@ def charge_import():
 
         tibber_price = _parse_german_num(row.get("Tibber_Preis_kWh", ""))
         tibber_grund = _parse_german_num(row.get("Tibber_Grundgebuehr_15m", ""))
-        odometer = _parse_german_num(row.get("Odometer", ""))
+        odometer = _parse_german_num(row.get("Odometer", ""), thousands=True)
 
         try:
             db.execute("""
