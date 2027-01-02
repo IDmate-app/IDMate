@@ -113,6 +113,7 @@
       <button type="button" class="btn-cancel" data-onclick="changeOwnPw">{{ t.profile_change_btn }}</button>
     </div>
     <div id="pwMsg" style="font-size:0.8rem;margin-top:0.3rem"></div>
+    <button type="button" class="btn-cancel" style="margin-top:0.5rem" data-onclick="endOtherSessions">{{ t.profile_sessions_end }}</button>
 
     <hr class="sep">
 
@@ -579,6 +580,12 @@
       document.getElementById('oldPw').value = '';
       document.getElementById('newPw').value = '';
     }
+  }
+
+  async function endOtherSessions(){
+    var r = await fetch('/api/user/sessions/end-others', { method: 'POST' });
+    if (r.ok) toast({{ t.profile_sessions_ended | tojson }}, 'success');
+    else toast({{ t.common_error | tojson }}, 'error');
   }
 
   function toggleReauth(){

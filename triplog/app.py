@@ -57,6 +57,7 @@ import config
 import detector
 import access
 import journey_sync
+import login_state
 import teslamate_import
 import import_job
 import geocoder as geo
@@ -590,6 +591,10 @@ class User(UserMixin):
         self.map_style = map_style
         self.theme = theme
         self.language = language
+        self.session_key = None     # see login_state.py
+
+    def get_id(self):
+        return f"{self.id}.{self.session_key}" if self.session_key else str(self.id)
 
 
 def _user_from_row(row):
@@ -646,10 +651,12 @@ def load_user(user_id):
     if str(user_id).startswith("display:"):
         return _load_display_user(user_id)
     db = get_db()
-    row = db.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    row, key = login_state.find(db, user_id)
     db.close()
     if row:
-        return _user_from_row(row)
+        user = _user_from_row(row)
+        user.session_key = key
+        return user
     return None
 
 
@@ -760,9 +767,9 @@ def _record_attempt_user(username):
 
 def _safe_next(target):
     """Open-redirect protection: only allow local paths as redirect targets.
-    Rejects absolute/protocol-relative URLs and the backslash trick."""
-    if (not target or not target.startswith("/")
-            or target.startswith("//") or target.startswith("/\\")):
+    Rejects absolute/protocol-relative URLs, the backslash trick and control
+    characters (browsers drop tab and line breaks inside an address)."""
+    if not isinstance(target, str) or not re.match(r"/(?![/\\])", target) or re.search(r"[\x00-\x1f\x7f]", target):
         return "/"
     return target
 
@@ -801,6 +808,7 @@ def require_login():
             _t = _translations.get(get_language(), _translations["DE"])
             return jsonify({"error": _t["err_not_logged_in"]}), 401
         return redirect(url_for("auth.login", next=request.path))
+    login_state.renew_old()
     return access.check_request()
 
 
@@ -1693,7 +1701,7 @@ def ha_export_vehicles():
     if not token:
         return jsonify({"error": "HA export not configured"}), 503
     auth = request.headers.get("Authorization", "")
-    if not hmac.compare_digest(auth, f"Bearer {token}"):
+    if not hmac.compare_digest(auth.encode(), f"Bearer {token}".encode()):
         return jsonify({"error": "Unauthorized"}), 401
 
     selected = set(_ha_export_devices())

@@ -62,7 +62,7 @@ def log_lines(min_level="INFO", limit=500):
 # ── What goes into the export ──────────────────────────────────────────────
 
 EXCLUDED_TABLES = {
-    "users", "passkeys", "journey_shares", "journey_share_devices", "user_notes",
+    "users", "user_sessions", "passkeys", "journey_shares", "journey_share_devices", "user_notes",
     "user_vehicle_access", "purpose_visibility", "preset_value_visibility",
     "route_rule_visibility", "sqlite_sequence",
     "settings",  # exported redacted as settings.json

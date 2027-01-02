@@ -1250,6 +1250,22 @@ def m094_users_all_vehicles(db, log):
         log.info("Migration: users.all_vehicles added")
 
 
+def m095_user_sessions(db, log):
+    """Sessions of their own in the database, so that signing out or a new password ends them on the server too.
+    Cookies from before stay valid for the eight days they live at most; the last code of the authenticator app is
+    remembered so that each counts once."""
+    db.execute("CREATE TABLE IF NOT EXISTS user_sessions (key_hash TEXT PRIMARY KEY, "
+               "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "
+               "created_at INTEGER NOT NULL, seen_at INTEGER NOT NULL)")
+    db.execute("CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id)")
+    have = _cols(db, "users")
+    for col, kind in (("old_sessions_ended", "INTEGER NOT NULL DEFAULT 0"), ("totp_last_step", "INTEGER")):
+        if col not in have:
+            db.execute(f"ALTER TABLE users ADD COLUMN {col} {kind}")
+    db.execute("INSERT OR IGNORE INTO settings (key, value) VALUES ('old_sessions_until', strftime('%s', 'now') + 8 * 86400)")
+    log.info("Migration: user_sessions added")
+
+
 MIGRATIONS = [
     (1,  "trips_is_gpx",            m001_trips_is_gpx),
     (2,  "trips_odo",              m002_trips_odo),
@@ -1345,6 +1361,7 @@ MIGRATIONS = [
     (92, "power_stats",            m092_power_stats),
     (93, "route_prefs",            m093_route_prefs),
     (94, "users_all_vehicles",     m094_users_all_vehicles),
+    (95, "user_sessions",          m095_user_sessions),
 ]
 
 SCHEMA_VERSION = MIGRATIONS[-1][0]

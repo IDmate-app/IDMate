@@ -165,7 +165,7 @@ def package_start():
 
     def readme(names, missing):
         return "\r\n".join(head + names + ([""] + [t["exp_missing"]] + missing if missing else []) + ["", t["exp_readme"]])
-    uid = current_user.get_id()
+    uid = str(current_user.id)
     who = {"addr": request.remote_addr or "127.0.0.1",
            "headers": {k: request.headers[k] for k in ("Cookie", "User-Agent", "Host") if k in request.headers}}
     with _lock:
@@ -184,7 +184,7 @@ def package_start():
 @login_required
 def package_status():
     with _lock:
-        job = _jobs.get(current_user.get_id())
+        job = _jobs.get(str(current_user.id))
     return jsonify(_public(job) if job else {})
 
 
@@ -192,7 +192,7 @@ def package_status():
 @login_required
 def package_file():
     with _lock:
-        job = _jobs.get(current_user.get_id())
+        job = _jobs.get(str(current_user.id))
     if not job or job["state"] != "done":
         return jsonify({"error": _t()["err_not_found"]}), 404
     return Response(job["data"], mimetype="application/zip", headers={

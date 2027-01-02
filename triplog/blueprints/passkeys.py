@@ -16,11 +16,11 @@ import secrets
 import time
 
 from flask import Blueprint, jsonify, request, session
-from flask_login import current_user, login_required, login_user
+from flask_login import current_user, login_required
 
-from app import (_TOTP_AVAILABLE, _is_rate_limited, _login_attempts, _record_attempt,
-                 _safe_next, _translations, _user_from_row, check_password_hash, get_db,
-                 get_language, log, pyotp)
+import login_state
+from app import (_is_rate_limited, _login_attempts, _record_attempt, _safe_next,
+                 _translations, get_db, get_language, log)
 
 try:
     from webauthn import (generate_authentication_options, generate_registration_options,
@@ -34,6 +34,8 @@ try:
     WEBAUTHN_AVAILABLE = True
 except ImportError:  # optional dependency
     WEBAUTHN_AVAILABLE = False
+
+from blueprints.auth import drop_pending
 
 passkeys_bp = Blueprint("passkeys", __name__)
 
@@ -120,16 +122,15 @@ def register_begin():
         row = db.execute("SELECT * FROM users WHERE id = ?", (current_user.id,)).fetchone()
         if time.time() - session.get("auth_at", 0) > FRESH_LOGIN_SECONDS:
             pw, code = data.get("password") or "", (data.get("code") or "").strip()
-            ok = bool(pw) and check_password_hash(row["password_hash"], pw)
-            if not ok and code and _TOTP_AVAILABLE and row["totp_secret"]:
-                ok = pyotp.TOTP(row["totp_secret"]).verify(code, valid_window=1)
-            if not ok:
+            refused = login_state.confirm(db, row, pw, code)
+            if refused:
                 if pw or code:
                     log.info("passkey registration: wrong password or code, user %s", current_user.id)
                 else:
                     log.info("passkey registration: sign-in of user %s is %d s old, password asked",
                              current_user.id, time.time() - session.get("auth_at", 0))
-                return _fail(t["passkey_reauth"], 403, reauth=True)
+                locked = refused != "reauth_pw_or_2fa_required"
+                return _fail(t[refused if locked else "passkey_reauth"], 403, reauth=True)
             mark_fresh_login()
         handle = _handle(db, current_user.id)
         existing = db.execute("SELECT id FROM passkeys WHERE user_id = ? AND rp_id = ?",
@@ -258,9 +259,7 @@ def login_finish():
         db.close()
     _login_attempts.pop(ip, None)
     # Passkey with user verification = both factors: no TOTP step.
-    for k in ("pending_user_id", "pending_user_next", "pending_at"):
-        session.pop(k, None)
-    login_user(_user_from_row(user), remember=True)
-    mark_fresh_login()
+    drop_pending()
+    login_state.sign_in(user)
     log.info("passkey sign-in: user %s", user["id"])
     return jsonify({"ok": True, "next": _safe_next(data.get("next") or "/")})

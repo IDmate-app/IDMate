@@ -17,11 +17,13 @@ app.py), by which point app's module namespace is fully populated.
 import base64
 import io
 import re
+import secrets
 import time
 
+import login_state
 from flask import (Blueprint, abort, jsonify, redirect, render_template,
                    request, session, url_for)
-from flask_login import current_user, login_required, login_user, logout_user
+from flask_login import current_user, login_required, logout_user
 from flask_wtf.csrf import CSRFError
 
 from app import (
@@ -29,7 +31,7 @@ from app import (
     _generate_recovery_codes, _is_rate_limited, _is_rate_limited_user,
     _login_attempts, _login_attempts_user, _needs_rehash, _record_attempt,
     _record_attempt_user, _safe_next, _store_recovery_codes, _translations,
-    _user_from_row, _user_key, _validate_password, check_password_hash,
+    _user_key, _validate_password, check_password_hash,
     clear_setup_required, generate_password_hash, get_db, get_language,
     is_setup_required, pyotp, qrcode,
 )
@@ -37,6 +39,9 @@ from app import (
 auth_bp = Blueprint("auth", __name__)
 
 PENDING_SECONDS = 600   # password accepted: the code has to follow within 10 min
+_closed = {}            # {id of a finished or dropped code step: time} — its cookie does not count again
+# Checked when the user name is unknown, so that the answer takes as long as for a known one.
+_NO_USER_HASH = generate_password_hash(secrets.token_urlsafe(16))
 
 
 def _t():
@@ -52,13 +57,19 @@ def _pending_uid():
     """The user whose password was just accepted and whose code is still
     due, or None."""
     uid = session.get("pending_user_id")
-    if uid and time.time() - session.get("pending_at", 0) <= PENDING_SECONDS:
+    if (uid and time.time() - session.get("pending_at", 0) <= PENDING_SECONDS
+            and session.get("pending_id") not in _closed):
         return uid
     return None
 
 
-def _drop_pending():
-    for k in ("pending_user_id", "pending_user_next", "pending_at"):
+def drop_pending():
+    now = time.time()
+    for k in [k for k, at in _closed.items() if now - at > PENDING_SECONDS]:
+        _closed.pop(k, None)
+    if session.get("pending_id"):
+        _closed[session["pending_id"]] = now
+    for k in ("pending_user_id", "pending_user_next", "pending_at", "pending_id"):
         session.pop(k, None)
 
 
@@ -91,7 +102,7 @@ def login():
         # accepted it returns to the code step. "?new=1" (the back link of
         # the code step) starts over.
         if request.args.get("new"):
-            _drop_pending()
+            drop_pending()
         elif _pending_uid():
             return redirect(url_for("auth.login_totp"))
     if request.method == "POST":
@@ -127,7 +138,7 @@ def login():
         row = db.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
         db.close()
 
-        if row and check_password_hash(row["password_hash"], password):
+        if check_password_hash(row["password_hash"] if row else _NO_USER_HASH, password) and row:
             # Auto-upgrade pbkdf2 → argon2 on successful login
             if _needs_rehash(row["password_hash"]):
                 db2 = get_db()
@@ -142,10 +153,9 @@ def login():
                 session["pending_user_id"] = row["id"]
                 session["pending_user_next"] = next_page
                 session["pending_at"] = time.time()
+                session["pending_id"] = secrets.token_urlsafe(12)
                 return redirect(url_for("auth.login_totp"))
-            user = _user_from_row(row)
-            login_user(user, remember=True)
-            session["auth_at"] = int(time.time())  # fresh sign-in (adding a passkey)
+            login_state.sign_in(row)
             return redirect(next_page)
         _record_attempt(ip)
         _record_attempt_user(username)
@@ -159,8 +169,13 @@ def login():
 @auth_bp.route("/logout")
 @login_required
 def logout():
+    db = get_db()
+    login_state.end(db, current_user)
+    db.close()
     logout_user()
-    return redirect(url_for("auth.login"))
+    r = redirect(url_for("auth.login"))
+    r.headers["Clear-Site-Data"] = '"cache"'    # the back button shows no page of this user any more
+    return r
 
 
 # ── TOTP Login ────────────────────────────────────────────────
@@ -170,43 +185,37 @@ def login_totp():
     uid = _pending_uid()
     if not uid:
         took_too_long = "pending_user_id" in session
-        _drop_pending()
+        drop_pending()
         if took_too_long:
             return render_template("login.html", step="password", error=_t()["login_step_expired"])
         return redirect(url_for("auth.login"))
     error = None
     if request.method == "POST":
-        totp_key = "totp:%s" % uid
-        # Brute-force protection for the second factor (unlike /login, previously
-        # entirely unprotected — valid_window=1 accepts 3 time windows). Too many
-        # attempts -> discard pending session, force password login.
-        if _is_rate_limited_user(totp_key):
-            _drop_pending()
-            _login_attempts_user.pop(_user_key(totp_key), None)
-            lang = get_language()
-            return render_template("login.html", step="password",
-                                   error=_translations.get(lang, _translations["DE"])["login_too_many_attempts_relogin"])
+        # Too many wrong codes: back to the password, and no code is checked until
+        # the lock is over, however often the password is given again.
+        wait = login_state.locked_for(uid)
+        if wait:
+            drop_pending()
+            return render_template("login.html", step="password", error=_t()["login_code_locked"].format(m=-(-wait // 60)))
         code = _clean_code(request.form.get("code"))
         db = get_db()
         row = db.execute("SELECT * FROM users WHERE id = ?", (uid,)).fetchone()
         verified = False
         if row and _TOTP_AVAILABLE:
             # Try TOTP code first (6 digits)
-            if row["totp_secret"] and pyotp.TOTP(row["totp_secret"]).verify(code, valid_window=1):
+            if login_state.take_code(db, row, code):
                 verified = True
             # Try recovery code (8 hex chars)
             elif len(code) == 8 and _consume_recovery_code(db, uid, code):
                 verified = True
         db.close()
         if verified:
-            _login_attempts_user.pop(_user_key(totp_key), None)  # Reset on success
-            user = _user_from_row(row)
-            login_user(user, remember=True)
-            session["auth_at"] = int(time.time())  # fresh sign-in (adding a passkey)
+            login_state.passed(uid)
+            login_state.sign_in(row)
             next_page = _safe_next(session.get("pending_user_next", "/"))
-            _drop_pending()
+            drop_pending()
             return redirect(next_page)
-        _record_attempt_user(totp_key)
+        login_state.failed(uid)
         lang = get_language()
         error = _translations.get(lang, _translations["DE"])["totp_invalid_code"]
     # Same page and form as the password step, user name still in a visible
@@ -262,8 +271,8 @@ def setup():
     # The database decides, not the flag alone: two setup requests at the same
     # moment must not both create an admin.
     created = db.execute(
-        "INSERT INTO users (username, password_hash, is_admin) "
-        "SELECT ?, ?, 1 WHERE NOT EXISTS (SELECT 1 FROM users)",
+        "INSERT INTO users (username, password_hash, is_admin, old_sessions_ended) "
+        "SELECT ?, ?, 1, 1 WHERE NOT EXISTS (SELECT 1 FROM users)",
         (username, generate_password_hash(password)),
     ).rowcount
     if not created:
@@ -279,10 +288,17 @@ def setup():
     row = db.execute("SELECT * FROM users WHERE username = ?", (username,)).fetchone()
     db.close()
     clear_setup_required()
-    user = _user_from_row(row)
-    login_user(user, remember=True)
-    session["auth_at"] = int(time.time())  # fresh sign-in (adding a passkey)
+    login_state.sign_in(row)
     return redirect(url_for("auth.setup_2fa"))
+
+
+def _page_2fa(secret, confirm, error=None):
+    session["pending_totp_secret"] = secret
+    uri = pyotp.TOTP(secret).provisioning_uri(name=current_user.username, issuer_name="IDmate")
+    buf = io.BytesIO()
+    qrcode.make(uri).save(buf, format="PNG")
+    return render_template("setup_2fa.html", qr_b64=base64.b64encode(buf.getvalue()).decode(), secret=secret,
+                           error=error, otpauth_uri=uri, confirm=confirm)
 
 
 @auth_bp.route("/setup/2fa", methods=["GET", "POST"])
@@ -291,56 +307,42 @@ def setup_2fa():
         return redirect(url_for("auth.login"))
     if not _TOTP_AVAILABLE:
         return redirect(url_for("dashboard"))
-
-    if request.method == "POST":
-        action = request.form.get("action", "")
-        if action == "skip":
+    db = get_db()
+    try:
+        row = db.execute("SELECT * FROM users WHERE id = ?", (current_user.id,)).fetchone()
+        # Replacing an active second factor needs the password or a current code,
+        # like switching it off: an open session alone must not be enough.
+        confirm = bool(row["totp_enabled"])
+        if request.method == "GET":
+            return _page_2fa(pyotp.random_base32(), confirm)
+        if request.form.get("action") == "skip":
             return redirect(url_for("dashboard"))
         code = _clean_code(request.form.get("code"))
         # Prefer hidden-field secret (works on iOS Safari where session cookies may be lost)
         secret = request.form.get("secret", "").strip() or session.get("pending_totp_secret")
+        if confirm:
+            typed = request.form.get("confirm", "")
+            refused = login_state.confirm(db, row, typed, _clean_code(typed))
+            if refused:
+                return _page_2fa(secret or pyotp.random_base32(), confirm, _t()[refused])
         if secret and pyotp.TOTP(secret).verify(code, valid_window=1):
-            db = get_db()
-            db.execute("UPDATE users SET totp_secret = ?, totp_enabled = 1 WHERE id = ?",
+            db.execute("UPDATE users SET totp_secret = ?, totp_enabled = 1, totp_last_step = NULL WHERE id = ?",
                        (secret, current_user.id))
-            # Generate and store recovery codes
             codes = _generate_recovery_codes()
             _store_recovery_codes(db, current_user.id, codes)
-            db.close()
             session.pop("pending_totp_secret", None)
-            session["show_recovery_codes"] = codes
+            login_state.keep_codes(codes)
             return redirect(url_for("auth.show_recovery_codes"))
         # Invalid code — keep same secret to avoid QR mismatch
-        lang = get_language()
-        error = _translations.get(lang, _translations["DE"])["totp_invalid_code"]
-        secret = (request.form.get("secret", "").strip()
-                  or session.get("pending_totp_secret")
-                  or pyotp.random_base32())
-        session["pending_totp_secret"] = secret
-        totp = pyotp.TOTP(secret)
-        uri = totp.provisioning_uri(name=current_user.username, issuer_name="IDmate")
-        img = qrcode.make(uri)
-        buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        qr_b64 = base64.b64encode(buf.getvalue()).decode()
-        return render_template("setup_2fa.html", qr_b64=qr_b64, secret=secret, error=error, otpauth_uri=uri)
-
-    # GET
-    secret = pyotp.random_base32()
-    session["pending_totp_secret"] = secret
-    totp = pyotp.TOTP(secret)
-    uri = totp.provisioning_uri(name=current_user.username, issuer_name="IDmate")
-    img = qrcode.make(uri)
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    qr_b64 = base64.b64encode(buf.getvalue()).decode()
-    return render_template("setup_2fa.html", qr_b64=qr_b64, secret=secret, error=None, otpauth_uri=uri)
+        return _page_2fa(secret or pyotp.random_base32(), confirm, _t()["totp_invalid_code"])
+    finally:
+        db.close()
 
 
 @auth_bp.route("/setup/recovery-codes")
 @login_required
 def show_recovery_codes():
-    codes = session.pop("show_recovery_codes", None)
+    codes = login_state.take_codes()
     if not codes:
         return redirect(url_for("dashboard"))
     return render_template("recovery_codes.html", codes=codes)
@@ -350,9 +352,12 @@ def show_recovery_codes():
 @login_required
 def disable_2fa():
     data = request.get_json(silent=True, force=True) or {}
-    uid = data.get("user_id", current_user.id)
     lang = get_language()
     _t = _translations.get(lang, _translations["DE"])
+    try:
+        uid = int(data.get("user_id", current_user.id))
+    except (TypeError, ValueError):
+        return jsonify({"error": _t["err_invalid_value"]}), 400
     # Only admin can disable for others
     if uid != current_user.id and not current_user.is_admin:
         return jsonify({"error": _t["err_no_permission"]}), 403
@@ -360,16 +365,12 @@ def disable_2fa():
     # code) — otherwise a hijacked session (or XSS) could silently remove the
     # second factor. An admin disabling it for others is exempt.
     if uid == current_user.id:
-        pw = data.get("password") or ""
-        code = _clean_code(data.get("code"))
         db = get_db()
         row = db.execute("SELECT * FROM users WHERE id = ?", (current_user.id,)).fetchone()
-        ok = bool(pw) and row is not None and check_password_hash(row["password_hash"], pw)
-        if (not ok) and code and _TOTP_AVAILABLE and row is not None and row["totp_secret"]:
-            ok = pyotp.TOTP(row["totp_secret"]).verify(code, valid_window=1)
+        refused = login_state.confirm(db, row, data.get("password") or "", _clean_code(data.get("code")))
         db.close()
-        if not ok:
-            return jsonify({"error": _t["reauth_pw_or_2fa_required"], "reauth": True}), 403
+        if refused:
+            return jsonify({"error": _t[refused], "reauth": True}), 403
     db = get_db()
     db.execute("UPDATE users SET totp_secret = NULL, totp_enabled = 0 WHERE id = ?", (uid,))
     db.commit()

@@ -14,8 +14,9 @@ from flask import Blueprint, jsonify, render_template, request
 from flask_login import current_user, login_required
 from werkzeug.utils import secure_filename
 
+import login_state
 from app import (MAP_STYLES, UI_THEMES, _MAX_ICON_BYTES, _USER_AVATAR_DIR,
-                 _translations, _validate_password, check_password_hash,
+                 _translations, _validate_password,
                  generate_password_hash, get_db, get_language, log)
 
 profile_bp = Blueprint("profile", __name__)
@@ -154,13 +155,26 @@ def change_own_password():
         return jsonify({"error": pw_err}), 400
 
     db = get_db()
-    row = db.execute("SELECT password_hash FROM users WHERE id = ?", (current_user.id,)).fetchone()
-    if not check_password_hash(row["password_hash"], old_pw):
+    row = db.execute("SELECT * FROM users WHERE id = ?", (current_user.id,)).fetchone()
+    refused = login_state.confirm(db, row, password=old_pw)
+    if refused:
         db.close()
-        return jsonify({"error": _t["profile_err_old_password_wrong"]}), 400
+        locked = refused != "reauth_pw_or_2fa_required"
+        return jsonify({"error": _t[refused if locked else "profile_err_old_password_wrong"]}), 400
 
     db.execute("UPDATE users SET password_hash = ? WHERE id = ?",
                (generate_password_hash(new_pw), current_user.id))
     db.commit()
+    login_state.end_others(db, current_user)
+    db.close()
+    return jsonify({"ok": True})
+
+
+@profile_bp.route("/api/user/sessions/end-others", methods=["POST"])
+@login_required
+def end_other_sessions():
+    """Sign out everywhere except on this browser."""
+    db = get_db()
+    login_state.end_others(db, current_user)
     db.close()
     return jsonify({"ok": True})

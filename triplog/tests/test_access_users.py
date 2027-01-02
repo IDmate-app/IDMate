@@ -41,10 +41,11 @@ def test_new_user_starts_without_a_vehicle(two):
     uid = db.execute("SELECT id FROM users WHERE username = 'new'").fetchone()[0]
     listed = [u for u in admin.get("/api/admin/users", base_url=tv.BASE).get_json() if u["id"] == uid][0]
     assert listed["all_vehicles"] == 0 and listed["vehicle_ids"] == []
-    assert _plates(app_module, uid) == []
+    c = app_module.app.test_client()
+    c.post("/login", base_url=tv.BASE, data={"username": "new", "password": "Sup3r!secret"})
+    assert c.get("/api/vehicles", base_url=tv.BASE).get_json() == []
     db.execute("INSERT INTO settings (key, value) VALUES ('language', 'EN')")
     db.commit()
-    c = tv.client(app_module, uid)
     for url in ("/", "/trips?from=2026-07-01&to=2026-07-31", "/charges?from=2026-07-01&to=2026-07-31", "/journeys", "/analysis", "/api/charge/stats",
                 "/charges/statement?year=2026&month=07", "/charges/print?year=2026&month=07", "/api/stats", "/api/trail", "/api/vehicle-state",
                 "/exports", "/compare", "/route", "/admin", "/api/admin/values", "/api/fahrtenbuch/options"):

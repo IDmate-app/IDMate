@@ -33,6 +33,7 @@ from app import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, _decrypt_setting, _encrypt
                  purpose_groups_follow, rebuild_charge_sessions)
 from input_checks import day, flux_str, hex_color
 from journey_sync import sync_journey_trips
+import login_state
 import tag_rights
 import trip_check
 
@@ -1924,7 +1925,7 @@ def create_user():
         return jsonify({"error": _t["admin_err_username_exists"]}), 400
 
     db.execute(
-        "INSERT INTO users (username, password_hash, is_admin) VALUES (?, ?, ?)",
+        "INSERT INTO users (username, password_hash, is_admin, old_sessions_ended) VALUES (?, ?, ?, 1)",
         (username, generate_password_hash(password), is_admin),
     )
     db.commit()
@@ -1958,6 +1959,10 @@ def change_password(user_id):
     db.execute("UPDATE users SET password_hash = ? WHERE id = ?",
                (generate_password_hash(password), user_id))
     db.commit()
+    if user_id == current_user.id:
+        login_state.end_others(db, current_user)
+    else:
+        login_state.end_all(db, user_id)
     db.close()
     return jsonify({"ok": True})
 

@@ -88,7 +88,7 @@ def charge_webhook():
     expected = f"Bearer {token}"
     # compare_digest avoids timing leaks; the ?token= query variant is gone
     # because proxies/access-logs love to capture URLs verbatim.
-    if not hmac.compare_digest(auth, expected):
+    if not hmac.compare_digest(auth.encode(), expected.encode()):
         log.warning("charge_webhook: 401 — Authorization header does not match (len got=%d, expected=%d, starts_with_Bearer=%s)",
                     len(auth), len(expected), auth.startswith("Bearer "))
         return jsonify({"error": "Unauthorized"}), 401
