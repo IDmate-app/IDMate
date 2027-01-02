@@ -207,6 +207,7 @@ def test_split_edges_and_deletions_survive_a_rescan(admin, db, monkeypatch):
     assert db.execute("SELECT count(*) FROM trips").fetchone()[0] == 0
     assert detector.save_trips(db, [dict(original)], insert_only=True) == 1
     assert db.execute("SELECT distance_km FROM trips").fetchone()[0] == 20
+    assert db.execute("SELECT count(*) FROM deleted_trip_windows").fetchone()[0] == 0
 
 
 def test_deleting_trip_of_inactive_vehicle_keeps_the_track(admin, db):

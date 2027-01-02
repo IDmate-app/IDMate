@@ -5171,7 +5171,7 @@ def _influx_soc_for_session(device, start_local, end_local, client=None):
     return result
 
 
-def session_soc(db, device, main_reads, start_time, end_time, odo, client=None):
+def session_soc(db, device, main_reads, start_time, end_time, odo, client=None, *, telemetry=None):
     """(odometer, soc_start, soc_end) of a charge; ``main_reads``: its visible window."""
     # SOC: first and last non-null soc value from the webhook readings…
     soc_vals = [r['soc'] for r in main_reads if r.get('soc') is not None]
@@ -5181,7 +5181,7 @@ def session_soc(db, device, main_reads, start_time, end_time, odo, client=None):
     # charge) when the vehicle has a device tag — catches charge starts the
     # webhook missed. Only soc_start/soc_end change; readings stay intact.
     if device:
-        inf_start, inf_end = _influx_soc_for_session(
+        inf_start, inf_end = telemetry if telemetry is not None else _influx_soc_for_session(
             device, main_reads[0]['timestamp'], main_reads[-1]['timestamp'],
             client=False if db.in_transaction else client)
         if inf_start is not None:
@@ -5498,8 +5498,9 @@ def _rebuild_charge_sessions_impl(db, since=None, prepared=None):
                 main = row["main"]
                 device = plate_device.get(plate)
                 key = (device, main[0]["timestamp"], main[-1]["timestamp"])
-                prepared[key] = session_soc(db, device, main, row["start_time"], row["end_time"],
-                                            row["odometer"], client or False)
+                # Only external telemetry is safe to reuse. Meter values, odometer
+                # and fallback trips must come from the final database snapshot.
+                prepared[key] = _influx_soc_for_session(*key, client=client or False)
         finally:
             if client:
                 client.close()
@@ -5517,8 +5518,9 @@ def _rebuild_charge_sessions_impl(db, since=None, prepared=None):
         main = row.pop("main")
         device = plate_device.get(plate)
         key = (device, main[0]["timestamp"], main[-1]["timestamp"])
-        row["odometer"], row["soc_start"], row["soc_end"] = prepared.get(key) or session_soc(
-            db, device, main, row["start_time"], row["end_time"], row["odometer"], False)
+        row["odometer"], row["soc_start"], row["soc_end"] = session_soc(
+            db, device, main, row["start_time"], row["end_time"], row["odometer"],
+            telemetry=prepared.get(key, (None, None)))
         row = {"vehicle_plate": plate, **row}
         cur = db.execute(f"INSERT INTO charge_sessions ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                          list(row.values()))

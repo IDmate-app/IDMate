@@ -944,10 +944,10 @@ def save_trips(db, trips, *, insert_only=False, commit=True):
     new = 0
     for t in trips:
         # Only an explicit administrator rescan may restore a deleted trip.
-        if not insert_only and db.execute(
-            "SELECT 1 FROM deleted_trip_windows WHERE device = ? AND start_time < ? AND end_time > ?",
-            (t["device"], t["end_time"], t["start_time"]),
-        ).fetchone():
+        excluded = ("FROM deleted_trip_windows WHERE device = ? AND datetime(start_time) < datetime(?) "
+                    "AND datetime(end_time) > datetime(?)")
+        interval = (t["device"], t["end_time"], t["start_time"])
+        if not insert_only and db.execute("SELECT 1 " + excluded, interval).fetchone():
             continue
         # Duplicate check: overlap with existing trip in same time window
         # (exact start_time match is not enough — timestamps may slightly differ)
@@ -964,6 +964,8 @@ def save_trips(db, trips, *, insert_only=False, commit=True):
         existing = overlaps[0] if overlaps else None
         if existing and insert_only:
             continue
+        if insert_only:
+            db.execute("DELETE " + excluded, interval)
         if existing:
             # Start/end set by hand in the gap editor (or a trip filled in by
             # hand) is authoritative: the scan must not move that side again.
