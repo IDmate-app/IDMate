@@ -277,9 +277,9 @@
 
 {% include "_map_scripts.html" %}
   <script src="{{ url_for('static', filename='vendor/html2pdf.bundle.min.js') }}"></script>
-  <script src="https://cdn.jsdelivr.net/npm/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/topojson-client@3/dist/topojson-client.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="{{ url_for('static', filename='vendor/leaflet-heat.js') }}"></script>
+  <script src="{{ url_for('static', filename='vendor/topojson-client.js') }}"></script>
+  <script src="{{ url_for('static', filename='vendor/chart.js') }}"></script>
   <script nonce="{{ csp_nonce }}">
   // CSP wrapper (7.2)
   function retryBatterie(){ _tabDirty.batterie=true; renderTab('batterie'); }
@@ -971,7 +971,7 @@
           opLabels.forEach((name, i) => {
             const color = opColors[i % opColors.length];
             const id = `opCb${i}`;
-            filtersEl.innerHTML += `<label style="display:flex;align-items:center;gap:0.2rem;cursor:pointer;color:var(--text-1)"><input type="checkbox" id="${id}" checked data-onchange="updateOpChart" style="accent-color:${color}">${name} <span style="color:var(--text-2)">(${opData[i]})</span></label>`;
+            filtersEl.innerHTML += `<label style="display:flex;align-items:center;gap:0.2rem;cursor:pointer;color:var(--text-1)"><input type="checkbox" id="${id}" checked data-onchange="updateOpChart" style="accent-color:${esc(color)}">${esc(name)} <span style="color:var(--text-2)">(${opData[i]})</span></label>`;
           });
           window._opAllLabels = opLabels;
           window._opAllData = opData;
@@ -1179,7 +1179,7 @@
         <div class="stat-card"><div class="val">${totalTrips}</div><div class="lbl">{{ t.analysis_trips }}</div></div>
         <div class="stat-card"><div class="val">${totalKm.toFixed(0)}</div><div class="lbl">km {{ t.common_total }}</div></div>
         ${Object.entries(byPurpose).map(([p, d]) =>
-          `<div class="stat-card"><div class="val" style="color:${purposeColors[p] || TC.text2}">${d.km.toFixed(0)} km</div><div class="lbl">${p} (${d.count}x)</div></div>`
+          `<div class="stat-card"><div class="val" style="color:${esc(purposeColors[p] || TC.text2)}">${d.km.toFixed(0)} km</div><div class="lbl">${esc(p)} (${d.count}x)</div></div>`
         ).join('')}
       `;
 
@@ -1281,7 +1281,7 @@
       const total = rows.reduce((a, r) => a + r[key], 0);
       if (!(total > 0)) return '';
       return `<div class="ye-bar">${rows.filter(r => r[key] > 0).map(r =>
-        `<span style="flex:${r[key]} 1 0;background:${yeColor(r.purpose)}" title="${escapeHtml(yeLabel(r.purpose))}: ${Math.round(r[key] / total * 100)} %"></span>`
+        `<span style="flex:${r[key]} 1 0;background:${esc(yeColor(r.purpose))}" title="${escapeHtml(yeLabel(r.purpose))}: ${Math.round(r[key] / total * 100)} %"></span>`
       ).join('')}</div>`;
     }
     // Print options of the vehicle (what the printout leaves out); the screen
@@ -1297,7 +1297,7 @@
       const base = showEst ? total : ytd;
       const pct = v => base > 0 ? Math.round(v / base * 100) + ' %' : '';
       const share = r => showEst ? r.est : r.km;
-      const lbl = p => `<span class="ye-lbl"><span class="ye-sw" style="background:${yeColor(p)}"></span><span>${esc(yeLabel(p))}</span></span>`;
+      const lbl = p => `<span class="ye-lbl"><span class="ye-sw" style="background:${esc(yeColor(p))}"></span><span>${esc(yeLabel(p))}</span></span>`;
       const cells = (km, est, p, kmCls, estCls, pctCls) =>
         `<td class="num ${kmCls}">${fmtKm(km)}</td>` +
         (showEst ? `<td class="num ${estCls}">${fmtKm(est)}</td>` : '') +
@@ -1355,7 +1355,7 @@
           : `<label class="ye-chk"><input type="checkbox" data-onchange="yeSetDest" ${attr}${(d.dest_list || []).includes(p) ? ' checked' : ''}>{{ t.analysis_ye_list_dest }}</label>`;
         return `
           <div class="ye-edit-row">
-            <span class="ye-name"><span class="ye-sw" style="background:${yeColor(p)}"></span>${esc(yeLabel(p))}</span>
+            <span class="ye-name"><span class="ye-sw" style="background:${esc(yeColor(p))}"></span>${esc(yeLabel(p))}</span>
             <span class="ye-edit-ctl">
               <label>{{ t.analysis_group_counts_as }}
                 <select data-onchange="yeSetGroup" ${attr}><option value="">{{ t.analysis_group_own_row }}</option>${opts}</select>
@@ -1403,7 +1403,7 @@
         ${yeTableHtml(d, rows, false)}
         ${rows.some(yeHasMembers) ? '<div class="ye-hint">{{ t.analysis_group_screen_only }}</div>' : ''}
         <div class="ye-hint">
-          {{ t.analysis_yearly_hint|replace('{0}', '${d.days_elapsed}')|replace('{1}', '${d.days_available}')|replace('{2}', "${d.first_trip_date || '–'}")|replace('{3}', '${d.factor.toFixed(2)}')|safe }}
+          {{ t.analysis_yearly_hint|replace('{0}', '${d.days_elapsed}')|replace('{1}', '${d.days_available}')|replace('{2}', "${esc(d.first_trip_date || '–')}")|replace('{3}', '${d.factor.toFixed(2)}')|safe }}
         </div>
       `;
     }
@@ -1791,10 +1791,6 @@
     function fmtKm(v) {
       return Math.round(v).toLocaleString(_LOCALE) + ' km';
     }
-    function esc(s) {
-      return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    }
-
     function movingAverage(data, window) {
       return data.map((v, i) => {
         const start = Math.max(0, i - Math.floor(window / 2));
@@ -2259,15 +2255,15 @@
 
     // Load Topojson World-Atlas — 50m resolution (Natural Earth 1:50M) for
     // detailed coastlines and border lines; the coarse 110m file stays as
-    // fallback if the CDN fetch fails (same structure, same ISO numeric ids).
+    // fallback if that fetch fails (same structure, same ISO numeric ids).
     let world = null;
     try {
-      const topoRes = await fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json');
+      const topoRes = await fetch('/static/vendor/countries-50m.json');
       if (!topoRes.ok) throw new Error('HTTP ' + topoRes.status);
       world = await topoRes.json();
     } catch (e) {
       console.warn('scratch map: 50m atlas failed, falling back to 110m', e);
-      const topoRes = await fetch('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json');
+      const topoRes = await fetch('/static/vendor/countries-110m.json');
       world = await topoRes.json();
     }
     const features = topojson.feature(world, world.objects.countries).features;
@@ -2335,7 +2331,7 @@
         if (visitedNums.has(num)) {
           // Reverse lookup ISO-2 code
           const cc = Object.keys(ISO2_NUM).find(k => ISO2_NUM[k] === num) || '';
-          layer.bindTooltip(cc, { permanent: false, className: 'scratch-tip' });
+          layer.bindTooltip(esc(cc), { permanent: false, className: 'scratch-tip' });
           try {
             const b = layer.getBounds();
             if (b.isValid()) bounds.push(b);

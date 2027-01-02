@@ -133,10 +133,6 @@
       if (e.key === 'Escape' && document.getElementById('createModal').classList.contains('open')) closeCreate();
     });
 
-    function esc(s) {
-      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    }
-
     let _loadTripsCtrl = null;
     async function loadTrips() {
       const from = document.getElementById('fFrom').value;
@@ -162,7 +158,7 @@
       el.innerHTML = trips.map(t => `
         <label class="trip-item">
           <input type="checkbox" value="${t.id}" checked>
-          <span class="trip-date">${t.start_time.slice(5,10)}</span>
+          <span class="trip-date">${esc(t.start_time.slice(5,10))}</span>
           <span class="trip-route">${esc(t.start_address || '?')} <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;opacity:0.6"><path d="M3 6h6m-2.5-2.5L9 6 6.5 8.5"/></svg> ${esc(t.end_address || '?')}</span>
           <span class="trip-km">${Number.isFinite(t.distance_km) ? t.distance_km.toFixed(0) + 'km' : '--'}</span>
         </label>

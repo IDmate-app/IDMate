@@ -103,7 +103,7 @@
 </div><!-- /printRoot -->
 
 {% if (show_stats or show_ext_stats) and stats_data and stats_data.monthly %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+<script src="{{ url_for('static', filename='vendor/chart.js') }}"></script>
 <script nonce="{{ csp_nonce }}">
 window.STATEMENT_STATS = (() => {
   const labels = {{ stats_data.monthly | map(attribute='label') | list | tojson }};

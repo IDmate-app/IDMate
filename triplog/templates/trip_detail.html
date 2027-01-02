@@ -206,24 +206,20 @@
   </div>
 
 {% include "_map_scripts.html" %}
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script src="{{ url_for('static', filename='vendor/chart.js') }}"></script>
+  <script src="{{ url_for('static', filename='vendor/chartjs-adapter-date-fns.js') }}"></script>
   <script nonce="{{ csp_nonce }}">
   // CSP wrapper (7.2): formerly inline handler expressions
   function saveFieldEv(field){ saveField(field, this); }
   function onSplitRangeEv(){ onSplitRange(this.value); }
 
     const TRIP_ID = {{ trip.id }};
-    const T0 = '{{ trip.start_time }}';
-    const T1 = '{{ trip.end_time }}';
+    const T0 = {{ trip.start_time|tojson }};
+    const T1 = {{ trip.end_time|tojson }};
 
     function parseLocal(s) {
       const n = s.trim().replace(' ', 'T').replace(/\+00:00$/, '').replace(/Z$/, '');
       return new Date(n);
-    }
-
-    function esc(s) {
-      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
     // Time display
@@ -240,10 +236,10 @@
       document.title = 'IDmate — {{ t.trip_detail_trip }} ' + date;
     })();
 
-    const SLAT = {{ trip.start_lat or 'null' }};
-    const SLON = {{ trip.start_lon or 'null' }};
-    const ELAT = {{ trip.end_lat or 'null' }};
-    const ELON = {{ trip.end_lon or 'null' }};
+    const SLAT = {{ (trip.start_lat or none)|tojson }};
+    const SLON = {{ (trip.start_lon or none)|tojson }};
+    const ELAT = {{ (trip.end_lat or none)|tojson }};
+    const ELON = {{ (trip.end_lon or none)|tojson }};
 
     // Duration
     (function() {
@@ -282,8 +278,8 @@
           const fill = iconColor || 'white';
           return L.divIcon({
             className: '',
-            html: `<div class="map-icon-badge" style="background:${bg}">
-              <svg viewBox="0 0 24 24" width="10" height="10"><path d="${ico.path}" fill="${fill}"/></svg>
+            html: `<div class="map-icon-badge" style="background:${esc(bg)}">
+              <svg viewBox="0 0 24 24" width="10" height="10"><path d="${ico.path}" fill="${esc(fill)}"/></svg>
             </div>`,
             iconSize: [15, 15], iconAnchor: [7, 7], popupAnchor: [0, -8]
           });
@@ -329,7 +325,7 @@
         if (SLAT && SLON) {
           if (startGeo) {
             const ico = createLocIcon(startGeo.icon || 'pin', startGeo.color, startGeo.icon_color);
-            clusterGroup.addLayer(L.marker([SLAT, SLON], { icon: ico }).bindTooltip(startGeo.name, {permanent: false, direction: 'top'}));
+            clusterGroup.addLayer(L.marker([SLAT, SLON], { icon: ico }).bindTooltip(esc(startGeo.name), {permanent: false, direction: 'top'}));
           } else {
             L.circleMarker([SLAT, SLON], { radius: 7, color: TC.accent, fillColor: TC.accent, fillOpacity: 1, weight: 2 }).addTo(map);
           }
@@ -337,7 +333,7 @@
         if (ELAT && ELON) {
           if (endGeo) {
             const ico = createLocIcon(endGeo.icon || 'pin', endGeo.color, endGeo.icon_color);
-            clusterGroup.addLayer(L.marker([ELAT, ELON], { icon: ico }).bindTooltip(endGeo.name, {permanent: false, direction: 'top'}));
+            clusterGroup.addLayer(L.marker([ELAT, ELON], { icon: ico }).bindTooltip(esc(endGeo.name), {permanent: false, direction: 'top'}));
           } else {
             L.circleMarker([ELAT, ELON], { radius: 7, color: TC.accent, fillColor: TC.bg, fillOpacity: 1, weight: 2.5 }).addTo(map);
           }
@@ -367,10 +363,10 @@
             if (cl.shape === 'rect' && cl.lat2 && cl.lon2) { clat = (cl.lat+cl.lat2)/2; clon = (cl.lon+cl.lon2)/2; }
             const color = cl.op_color || cl.color || TC.text2;
             const inner = cl.icon_url
-              ? `<img src="${cl.icon_url}" style="width:12px;height:12px;display:block;object-fit:contain">`
+              ? `<img src="${esc(cl.icon_url)}" style="width:12px;height:12px;display:block;object-fit:contain">`
               : `<svg viewBox="0 0 24 24" width="10" height="10"><path d="M11,21h-1l1-7H7.5c-0.88,0-0.33-0.75-0.31-0.78C8.48,10.94,10.42,7.54,13.01,3h1l-1,7h3.51c0.4,0,0.62,0.19,0.4,0.66C12.97,17.55,11,21,11,21z" fill="white"/></svg>`;
-            const ico = L.divIcon({ className: '', html: `<div class="map-icon-badge" style="background:${color};width:15px;height:15px;border-radius:4px">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
-            clusterGroup.addLayer(L.marker([clat, clon], { icon: ico }).bindTooltip(cl.op_name || cl.name, { permanent: false, direction: 'top' }));
+            const ico = L.divIcon({ className: '', html: `<div class="map-icon-badge" style="background:${esc(color)};width:15px;height:15px;border-radius:4px">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
+            clusterGroup.addLayer(L.marker([clat, clon], { icon: ico }).bindTooltip(esc(cl.op_name || cl.name), { permanent: false, direction: 'top' }));
             shown.add(cl.id);
           }
         });

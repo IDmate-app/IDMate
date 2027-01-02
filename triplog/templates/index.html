@@ -1167,8 +1167,8 @@
       const fill = iconColor || 'white';
       return L.divIcon({
         className: '',
-        html: `<div class="map-icon-badge" style="background:${bg}">
-          <svg viewBox="0 0 24 24" width="10" height="10"><path d="${ico.path}" fill="${fill}"/></svg>
+        html: `<div class="map-icon-badge" style="background:${esc(bg)}">
+          <svg viewBox="0 0 24 24" width="10" height="10"><path d="${esc(ico.path)}" fill="${esc(fill)}"/></svg>
         </div>`,
         iconSize: [15, 15],
         iconAnchor: [7, 7],
@@ -1246,18 +1246,13 @@
         const inner = loc.icon_url
           ? `<img src="${esc(loc.icon_url)}" style="width:12px;height:12px;display:block;object-fit:contain">`
           : `<svg viewBox="0 0 24 24" width="10" height="10"><path d="M11,21h-1l1-7H7.5c-0.88,0-0.33-0.75-0.31-0.78C8.48,10.94,10.42,7.54,13.01,3h1l-1,7h3.51c0.4,0,0.62,0.19,0.4,0.66C12.97,17.55,11,21,11,21z" fill="white"/></svg>`;
-        const ico = L.divIcon({ className: '', html: `<div class="map-icon-badge" style="background:${color};width:15px;height:15px;border-radius:4px">${inner}</div>`, iconSize: [15, 15], iconAnchor: [7, 7] });
+        const ico = L.divIcon({ className: '', html: `<div class="map-icon-badge" style="background:${esc(color)};width:15px;height:15px;border-radius:4px">${inner}</div>`, iconSize: [15, 15], iconAnchor: [7, 7] });
         const m = L.marker([clat, clon], { icon: ico });
         const sessions = loc.charge_count ? `<br><span style="color:var(--text-2);font-size:11px">${loc.charge_count} ${loc.charge_count !== 1 ? {{ t.dash_charge_session_plural | tojson }} : {{ t.dash_charge_session_singular | tojson }}}</span>` : '';
         m.bindPopup(`<div style="font-family:sans-serif;font-size:13px"><strong>${esc(loc.name)}</strong>${sessions}</div>`, { maxWidth: 200 });
         chargeLocMarkers.push(m);
       });
       clusterGroup.addLayers(chargeLocMarkers);
-    }
-
-    function esc(s) {
-      if (!s) return '';
-      return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
     }
 
     // ── Vehicle state ──
@@ -1421,7 +1416,7 @@
           `<rect x="${b.x}" y="${b.y}" width="4" height="${b.h}" rx="1" fill="${i < n ? color : dim}"/>`
         ).join('');
         const opName = d.operator || '';
-        const opSpan = opName ? ` <span style="font-size:0.7rem;color:var(--text-2);margin-left:0.15rem">${opName}</span>` : '';
+        const opSpan = opName ? ` <span style="font-size:0.7rem;color:var(--text-2);margin-left:0.15rem">${esc(opName)}</span>` : '';
         return `<svg width="22" height="17" viewBox="0 0 21 17" style="vertical-align:middle">${rects}</svg>${opSpan}`;
       }, true);
 

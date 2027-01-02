@@ -29,7 +29,7 @@
       danger:g('--danger'),dangerBtn:g('--danger-btn'),purple:g('--purple'),purpleBright:g('--purple-bright'),teal:g('--teal')};
   })();
   </script>
-  <script defer src="{{ url_for('static', filename='idmate.js') }}?v={{ app_version }}"></script>
+  <script src="{{ url_for('static', filename='idmate.js') }}?v={{ app_version }}"></script>
   <script defer src="{{ url_for('static', filename='daterange.js') }}"></script>
   {% block extra_head %}{% endblock %}
   <style>
@@ -95,7 +95,7 @@
       const vehicles = await res.json();
       if (vehicles.length <= 1) { picker.style.cursor = 'default'; return; }
       document.getElementById('vehDropdown').innerHTML = vehicles.map(v =>
-        `<button type="button" role="menuitem" class="veh-opt ${v.id === ACTIVE_ID ? 'active' : ''}" data-onclick="switchVehicle" data-args='[${v.id}]'>${v.name || v.plate}</button>`
+        `<button type="button" role="menuitem" class="veh-opt ${v.id === ACTIVE_ID ? 'active' : ''}" data-onclick="switchVehicle" data-args='[${v.id}]'>${esc(v.name || v.plate)}</button>`
       ).join('');
     }
     function setVehOpen(open){

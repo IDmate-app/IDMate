@@ -1,16 +1,15 @@
 // idmate.js — shared UI helpers (FIXES 6.6, foundation for 12.7)
-// Globally available on all pages via _base.html (<script defer>).
-// Deliberately NO IIFE/module encapsulation: simple global function declarations
-// are idempotent — if the file (or a page with a local copy) defines them twice,
-// the last declaration wins, without runtime errors. Since this file runs via
-// defer AFTER the inline scripts, it overrides any local copies identically
-// (same semantics) — no behavior changes.
+// Globally available on all pages via _base.html, loaded before every inline
+// script: pages use esc() while they are still being built.
+// Deliberately NO IIFE/module encapsulation: simple global function declarations.
 
 // ── HTML escaper ──────────────────────────────────────────────
-// Converts & < > " ' into HTML entities; non-string/empty input -> ''.
-function escapeHtml(s) {
-  if (!s) return '';
-  return String(s)
+// Every value that goes into innerHTML, a popup or a tooltip passes through
+// this one function: & < > " ' become entities, so it is safe between tags and
+// inside a quoted attribute. Numbers stay as they are (0 too), null and
+// undefined become ''.
+function esc(s) {
+  return String(s == null ? '' : s)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -18,10 +17,8 @@ function escapeHtml(s) {
     .replace(/'/g, '&#39;');
 }
 
-// Alias so that pages already using esc() stay compatible.
-function esc(s) {
-  return escapeHtml(s);
-}
+// Older name of the same function.
+function escapeHtml(s) { return esc(s); }
 
 // ── Toast CSS (self-injecting, idempotent) ────────────────────
 // Injects the toast styling ONCE so that toast() works on every page without

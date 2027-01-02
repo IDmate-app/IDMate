@@ -1424,8 +1424,8 @@
   </div>
 
 {% include "_map_scripts.html" %}
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+  <script src="{{ url_for('static', filename='vendor/chart.js') }}"></script>
+  <script src="{{ url_for('static', filename='vendor/chartjs-adapter-date-fns.js') }}"></script>
   <script nonce="{{ csp_nonce }}">
   // CSP-Wrapper (7.2): ehemals Inline-Handler-Ausdruecke in JS-generiertem Markup
   function clickNextSibling(){ this.nextElementSibling.click(); }
@@ -1750,12 +1750,12 @@
 
     function iconSvgHtml(key, size, color) {
       const p = iconPaths[key] || iconPaths.pin;
-      return `<svg viewBox="0 0 24 24" width="${size}" height="${size}"><path d="${p}" fill="${color}"/></svg>`;
+      return `<svg viewBox="0 0 24 24" width="${size}" height="${size}"><path d="${p}" fill="${esc(color)}"/></svg>`;
     }
 
     function mkPinIcon(color, iconKey, iconColor) {
       const inner = iconSvgHtml(iconKey || 'pin', 10, iconColor || 'white');
-      return L.divIcon({ className: '', html: `<div style="width:15px;height:15px;border-radius:4px;background:${color};display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.7)">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
+      return L.divIcon({ className: '', html: `<div style="width:15px;height:15px;border-radius:4px;background:${esc(color)};display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.7)">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
     }
 
     let data = {};
@@ -1784,7 +1784,7 @@
     function iconBadgeStyle(bg) {
       return `display:inline-flex;width:24px;height:24px;border-radius:5px;`
            + `align-items:center;justify-content:center;vertical-align:middle;`
-           + `box-shadow:0 1px 3px rgba(0,0,0,.5);background:${bg || TC.borderSoft}`;
+           + `box-shadow:0 1px 3px rgba(0,0,0,.5);background:${esc(bg || TC.borderSoft)}`;
     }
 
     function updateIconPreview() {
@@ -2122,10 +2122,10 @@
       el.innerHTML = all.map((m, idx) => {
         const count = usage[m.name] || 0;
         return `<div class="item item-purpose">
-          <span class="color-swatch" style="background:${m.color}" data-onclick="clickNextSibling" title="${T.change_color}"></span>
-          <input type="color" value="${m.color}" style="position:absolute;opacity:0;width:0;height:0;pointer-events:none"
+          <span class="color-swatch" style="background:${esc(m.color)}" data-onclick="clickNextSibling" title="${T.change_color}"></span>
+          <input type="color" value="${esc(m.color)}" style="position:absolute;opacity:0;width:0;height:0;pointer-events:none"
                  data-onchange="purposeColorEv" data-args='[${esc(JSON.stringify(m.name))}, ${m.is_private}, ${m.is_main}]'>
-          <span class="name" style="color:${m.color}">${esc(m.name)}</span>
+          <span class="name" style="color:${esc(m.color)}">${esc(m.name)}</span>
           <label class="chk-lbl">
             <input type="checkbox" ${m.is_private ? 'checked' : ''}
                    data-onchange="purposePrivateEv" data-args='[${esc(JSON.stringify(m.name))}, ${esc(JSON.stringify(m.color))}, ${m.is_main}]'> ${T.private}
@@ -2291,7 +2291,7 @@
       el.innerHTML = sorted.map(loc => `
         <div style="padding:0.4rem 0.3rem;border-bottom:1px solid var(--border-soft);cursor:pointer;font-size:0.85rem" data-onclick="showLocation" data-args='[${loc.id}]'>
           <div style="display:flex;align-items:center;gap:0.4rem">
-            <span style="flex:1;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:0.35rem"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:4px;background:${loc.color||TC.accent};flex-shrink:0">${iconSvgHtml(loc.icon||'pin',14,loc.icon_color||'white')}</span> ${esc(loc.name)}</span>
+            <span style="flex:1;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:0.35rem"><span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:4px;background:${esc(loc.color||TC.accent)};flex-shrink:0">${iconSvgHtml(loc.icon||'pin',14,loc.icon_color||'white')}</span> ${esc(loc.name)}</span>
             <button class="btn-sm danger" data-onclick="openDeleteStop" data-args='["destination", ${esc(JSON.stringify(loc.name))}]'>${T.delete_btn}</button>
           </div>
           <div style="font-size:0.72rem;color:var(--text-2);margin-top:0.2rem">
@@ -2606,7 +2606,7 @@
     // Corner of a geofence polygon, also after closing: dragging it moves the
     // corner, onMove(i, [lat, lon], done) updates the shape (done on release).
     function polyVertex(map, latlng, color, i, onMove, onTap) {
-      const icon = L.divIcon({ className: 'poly-vertex', html: `<span style="background:${color}"></span>`,
+      const icon = L.divIcon({ className: 'poly-vertex', html: `<span style="background:${esc(color)}"></span>`,
                                iconSize: [28, 28], iconAnchor: [14, 14] });
       const m = L.marker(latlng, { icon, draggable: true, keyboard: false, autoPan: true }).addTo(map);
       const at = () => { const ll = m.getLatLng(); return [ll.lat, ll.lng]; };
@@ -2863,15 +2863,15 @@
             </div>
             <div class="loc-field">
               <label>${T.bg_color}</label>
-              <input id="locColor" type="color" value="${loc.color || TC.borderSoft}" data-oninput="updateIconPreview" style="width:100%;height:2rem;padding:0.1rem;border-radius:4px;border:1px solid var(--border);background:var(--bg);cursor:pointer">
+              <input id="locColor" type="color" value="${esc(loc.color || TC.borderSoft)}" data-oninput="updateIconPreview" style="width:100%;height:2rem;padding:0.1rem;border-radius:4px;border:1px solid var(--border);background:var(--bg);cursor:pointer">
             </div>
             <div class="loc-field">
               <label>${T.icon_color}</label>
-              <input id="locIconColor" type="color" value="${loc.icon_color || '#ffffff'}" data-oninput="updateIconPreview" style="width:100%;height:2rem;padding:0.1rem;border-radius:4px;border:1px solid var(--border);background:var(--bg);cursor:pointer">
+              <input id="locIconColor" type="color" value="${esc(loc.icon_color || '#ffffff')}" data-oninput="updateIconPreview" style="width:100%;height:2rem;padding:0.1rem;border-radius:4px;border:1px solid var(--border);background:var(--bg);cursor:pointer">
             </div>
             <div class="loc-field" id="locRadiusWrap" style="${isPoly ? 'display:none' : ''}">
               <label>${T.radius}</label>
-              <input id="locRadius" type="number" value="${loc.radius_m}" min="50" max="2000" step="50">
+              <input id="locRadius" type="number" value="${esc(loc.radius_m)}" min="50" max="2000" step="50">
             </div>
             ${locDefaultFields(loc)}
             <div class="loc-field">
@@ -2884,11 +2884,11 @@
             </div>
             <div class="loc-field">
               <label>${T.latitude}</label>
-              <input id="locLat" type="number" value="${loc.lat}" step="0.000001" readonly style="opacity:.6">
+              <input id="locLat" type="number" value="${esc(loc.lat)}" step="0.000001" readonly style="opacity:.6">
             </div>
             <div class="loc-field">
               <label>${T.longitude}</label>
-              <input id="locLon" type="number" value="${loc.lon}" step="0.000001" readonly style="opacity:.6">
+              <input id="locLon" type="number" value="${esc(loc.lon)}" step="0.000001" readonly style="opacity:.6">
             </div>
           </div>
           <p style="font-size:0.75rem;color:var(--text-2);margin-top:0.4rem">${T.visits_count.replace('{0}', data.location_visits[loc.id] || 0)}</p>
@@ -3217,7 +3217,7 @@
     // ── Delete ──
     function openDelete(field, name) {
       pendingAction = { field, name };
-      document.getElementById('delConfirmText').innerHTML = T.delete_confirm_text.replace('{0}', esc(name));
+      document.getElementById('delConfirmText').innerHTML = T.delete_confirm_text.replace('{0}', () => esc(name));
       document.getElementById('delConfirm').value = '';
       document.getElementById('delConfirm').placeholder = name;
       document.getElementById('delBtn').disabled = true;
@@ -3244,11 +3244,6 @@
     // ── Helpers ──
     function closeModal(id) {
       document.getElementById(id).classList.remove('open');
-    }
-
-    function esc(s) {
-      if (!s) return '';
-      return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
     }
 
     // Inline arrow SVGs (project rule: no glyphs) — currentColor, aria-hidden
@@ -3463,7 +3458,7 @@
             ? ` <span class="c-warn" title="Stuck-SoC korrigiert">(korr. ${s.soc_end_corrected})</span>` : '';
           const status = s.used
             ? '<span style="color:var(--success);font-weight:500">{{ t.admin_capacity_status_used }}</span>'
-            : `<span class="c-muted">${reasonLabel[s.reason] || s.reason}</span>`;
+            : `<span class="c-muted">${esc(reasonLabel[s.reason] || s.reason)}</span>`;
           const srcBadge = s.source === 'tm'
             ? '<span style="color:var(--teal)">TM</span>'
             : (s.source === 'extern'
@@ -3473,7 +3468,7 @@
             ? `${s.total_kwh ?? '–'}<span class="c-warn" title="netto Batterie (Ladeverlust abgezogen)"> <svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" class="vam"><path d="M3 6h6m-2.5-2.5L9 6 6.5 8.5"/></svg>${s.battery_kwh}</span>`
             : `${s.total_kwh ?? '–'}`;
           return `<tr style="border-bottom:1px solid var(--border-soft);${s.used ? '' : 'opacity:0.55'}">
-            <td style="padding:0.3rem 0.5rem;white-space:nowrap;color:var(--text-1)">${(s.date || '').slice(0,16)}</td>
+            <td style="padding:0.3rem 0.5rem;white-space:nowrap;color:var(--text-1)">${esc((s.date || '').slice(0,16))}</td>
             <td style="padding:0.3rem 0.5rem;font-size:0.72rem">${srcBadge}</td>
             <td style="padding:0.3rem 0.5rem;text-align:right;color:var(--text-2)">${s.soc_start ?? '–'} - ${s.soc_end ?? '–'}${corr}</td>
             <td style="padding:0.3rem 0.5rem;text-align:right;color:var(--text-2)">${kwhCell}</td>
@@ -3561,7 +3556,7 @@
           ${devInput(v.id, v.device)}
           <select aria-label="${T.plate}" style="width:120px;padding:0.25rem 0.3rem;border-radius:4px;border:1px solid var(--border);background:var(--bg);color:var(--text-1);font-size:0.8rem" data-onchange="updateVehicleEv" data-args='[${v.id}, "plate"]'>${plateOpts(v.plate)}</select>
           <input value="${esc(v.vin || '')}" placeholder="VIN" aria-label="VIN" style="width:120px;padding:0.25rem 0.4rem;border-radius:4px;border:1px solid var(--border);background:var(--bg);color:var(--text-2);font-size:0.7rem" data-onchange="updateVehicleEv" data-args='[${v.id}, "vin"]'>
-          <input id="batKwh-${v.id}" type="number" step="0.1" min="1" max="200" value="${v.battery_capacity_kwh || ''}" placeholder="kWh" title="${T.vehicle_bat_kwh}" aria-label="${T.vehicle_bat_kwh}" style="width:60px;padding:0.25rem 0.4rem;border-radius:4px;border:1px solid var(--border);background:var(--bg);color:var(--text-1);font-size:0.8rem" data-onchange="updateVehicleNullEv" data-args='[${v.id}, "battery_capacity_kwh"]'>
+          <input id="batKwh-${v.id}" type="number" step="0.1" min="1" max="200" value="${esc(v.battery_capacity_kwh || '')}" placeholder="kWh" title="${T.vehicle_bat_kwh}" aria-label="${T.vehicle_bat_kwh}" style="width:60px;padding:0.25rem 0.4rem;border-radius:4px;border:1px solid var(--border);background:var(--bg);color:var(--text-1);font-size:0.8rem" data-onchange="updateVehicleNullEv" data-args='[${v.id}, "battery_capacity_kwh"]'>
           ${_capEstimateBadge(v)}
           <select aria-label="${T.vehicle_body}" title="${T.vehicle_body}" style="width:120px;padding:0.25rem 0.3rem;border-radius:4px;border:1px solid var(--border);background:var(--bg);color:var(--text-1);font-size:0.8rem" data-onchange="updateVehicleNullEv" data-args='[${v.id}, "body_style"]'>
             <option value="" ${!v.body_style ? 'selected' : ''}>${T.body_none}</option>
@@ -3847,7 +3842,7 @@
       if (d.ok) {
         el.innerHTML = `<span class="c-ok">${T.import_trips_result.replace('{0}', d.imported).replace('{1}', d.skipped)}</span>`;
       } else {
-        el.innerHTML = `<span class="c-danger">${d.error || T.import_error}</span>`;
+        el.innerHTML = `<span class="c-danger">${esc(d.error || T.import_error)}</span>`;
       }
     }
 
@@ -3867,7 +3862,7 @@
       if (d.ok) {
         el.innerHTML = `<span class="c-ok">${T.import_charges_result.replace('{0}', d.imported).replace('{1}', d.skipped)}</span>`;
       } else {
-        el.innerHTML = `<span class="c-danger">${d.error || T.import_error}</span>`;
+        el.innerHTML = `<span class="c-danger">${esc(d.error || T.import_error)}</span>`;
       }
     }
 
@@ -3890,7 +3885,7 @@
       if (d.ok) {
         el.innerHTML = `<span class="c-ok">${T.import_gpx_result.replace('{0}', d.imported)}</span>`;
       } else {
-        el.innerHTML = `<span class="c-danger">${d.error || T.import_error}</span>`;
+        el.innerHTML = `<span class="c-danger">${esc(d.error || T.import_error)}</span>`;
       }
     }
 
@@ -3909,7 +3904,7 @@
       if (d.ok) {
         el.innerHTML = `<span class="c-ok">${T.trips_deleted.replace('{0}', d.deleted)}</span>`;
       } else {
-        el.innerHTML = `<span class="c-danger">${d.error || T.error}</span>`;
+        el.innerHTML = `<span class="c-danger">${esc(d.error || T.error)}</span>`;
       }
     }
 
@@ -3928,7 +3923,7 @@
       if (d.ok) {
         el.innerHTML = `<span class="c-ok">${T.readings_deleted.replace('{0}', d.deleted)}</span>`;
       } else {
-        el.innerHTML = `<span class="c-danger">${d.error || T.error}</span>`;
+        el.innerHTML = `<span class="c-danger">${esc(d.error || T.error)}</span>`;
       }
     }
 
@@ -4147,7 +4142,7 @@
         const vehicles = await (await fetch('/api/vehicles')).json();
         sel.innerHTML = vehicles
           .filter(v => v.plate && v.battery_capacity_kwh)
-          .map(v => `<option value="${esc(v.plate)}">${esc(v.name || v.plate)} (${v.battery_capacity_kwh} kWh)</option>`).join('');
+          .map(v => `<option value="${esc(v.plate)}">${esc(v.name || v.plate)} (${esc(v.battery_capacity_kwh)} kWh)</option>`).join('');
       } catch (e) { /* ignore */ }
     }
 
@@ -4311,8 +4306,8 @@
             <th style="text-align:right;padding:0.3rem;color:var(--text-2)">kWh</th>
           </tr></thead>
           <tbody>${d.gaps.map(g => `<tr style="border-bottom:1px solid var(--border-soft)">
-            <td style="padding:0.3rem;white-space:nowrap">${(g.from||'').slice(0,16)}</td>
-            <td style="padding:0.3rem;white-space:nowrap">${(g.to||'').slice(0,16)}</td>
+            <td style="padding:0.3rem;white-space:nowrap">${esc((g.from||'').slice(0,16))}</td>
+            <td style="padding:0.3rem;white-space:nowrap">${esc((g.to||'').slice(0,16))}</td>
             <td style="padding:0.3rem">${g.between}</td>
             <td style="padding:0.3rem;text-align:right;color:var(--danger);font-variant-numeric:tabular-nums">${g.kwh_missing.toFixed(3)}</td>
           </tr>`).join('')}</tbody></table>`;
@@ -4507,9 +4502,9 @@
             <td>--</td>
           </tr>`;
         }
-        html += sessions.map(s => `<tr style="border-bottom:1px solid var(--border-soft);cursor:pointer" data-onclick="loadRdReadings" data-args='[${s.id}, "${s.session_number || s.id}"]'>
-          <td style="padding:0.3rem">${s.session_number || s.id}</td>
-          <td style="padding:0.3rem;white-space:nowrap">${(s.start_time||'').slice(0,16)}</td>
+        html += sessions.map(s => `<tr style="border-bottom:1px solid var(--border-soft);cursor:pointer" data-onclick="loadRdReadings" data-args='[${s.id}, "${esc(s.session_number || s.id)}"]'>
+          <td style="padding:0.3rem">${esc(s.session_number || s.id)}</td>
+          <td style="padding:0.3rem;white-space:nowrap">${esc((s.start_time||'').slice(0,16))}</td>
           <td style="padding:0.3rem">${esc(vMap[s.vehicle_plate] || s.vehicle_plate)}</td>
           <td style="padding:0.3rem;text-align:right">${Number.isFinite(s.total_kwh) ? s.total_kwh.toFixed(2) : '--'}</td>
           <td style="padding:0.3rem;white-space:nowrap;max-width:150px;overflow:hidden;text-overflow:ellipsis">${esc(s.location_name || '--')}</td>
@@ -4875,8 +4870,8 @@
             ${sorted.map(l => {
               const clColor = l.op_color || l.color || TC.text2;
               const iconHtml = l.icon_url
-                ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:3px;background:${clColor};overflow:hidden"><img src="${l.icon_url}" style="width:16px;height:16px;object-fit:contain"></span>`
-                : `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:${clColor}"></span>`;
+                ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:3px;background:${esc(clColor)};overflow:hidden"><img src="${esc(l.icon_url)}" style="width:16px;height:16px;object-fit:contain"></span>`
+                : `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:${esc(clColor)}"></span>`;
               return `<tr class="row-hover" style="border-bottom:1px solid var(--bg-card);cursor:pointer" data-onclick="editChargeLoc" data-args='[${l.id}]'>
                 <td style="padding:0.3rem 0.4rem">${iconHtml}</td>
                 <td style="padding:0.3rem 0.4rem;color:var(--text-2);font-size:0.75rem;white-space:nowrap">${esc(l.country_code || 'DE')}</td>
@@ -4942,15 +4937,15 @@
             </div>
             <div class="loc-field">
               <label>Latitude</label>
-              <input id="clLat" type="number" step="0.000001" value="${loc.lat || ''}" readonly style="opacity:.6">
+              <input id="clLat" type="number" step="0.000001" value="${esc(loc.lat || '')}" readonly style="opacity:.6">
             </div>
             <div class="loc-field">
               <label>Longitude</label>
-              <input id="clLon" type="number" step="0.000001" value="${loc.lon || ''}" readonly style="opacity:.6">
+              <input id="clLon" type="number" step="0.000001" value="${esc(loc.lon || '')}" readonly style="opacity:.6">
             </div>
             <div class="loc-field" id="clRadiusWrap" style="${isPoly ? 'display:none' : ''}">
               <label>${T.radius}</label>
-              <input id="clRadius" type="number" value="${loc.radius_m || 200}" min="50" max="2000" step="50">
+              <input id="clRadius" type="number" value="${esc(loc.radius_m || 200)}" min="50" max="2000" step="50">
             </div>
             <input type="hidden" id="clPolyCoords" value="${esc(loc.polygon_coords || '')}">
             <div class="loc-field">
@@ -5058,10 +5053,10 @@
     function clOperatorIcon(loc) {
       const color = (loc && (loc.op_color || loc.color)) || TC.warn;
       if (loc && loc.icon_url) {
-        return L.divIcon({ className: '', html: `<div style="width:15px;height:15px;border-radius:4px;background:${color};display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.7)"><img src="${loc.icon_url}" style="width:12px;height:12px;object-fit:contain"></div>`, iconSize:[15,15], iconAnchor:[7,7] });
+        return L.divIcon({ className: '', html: `<div style="width:15px;height:15px;border-radius:4px;background:${esc(color)};display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.7)"><img src="${esc(loc.icon_url)}" style="width:12px;height:12px;object-fit:contain"></div>`, iconSize:[15,15], iconAnchor:[7,7] });
       }
       const inner = iconSvgHtml('bolt', 10, 'white');
-      return L.divIcon({ className: '', html: `<div style="width:15px;height:15px;border-radius:4px;background:${color};display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.7)">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
+      return L.divIcon({ className: '', html: `<div style="width:15px;height:15px;border-radius:4px;background:${esc(color)};display:flex;align-items:center;justify-content:center;box-shadow:0 1px 4px rgba(0,0,0,.7)">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
     }
 
     function initClMap(loc) {
@@ -5108,11 +5103,11 @@
             L.circle([other.lat,other.lon], { radius: other.radius_m||200, color:TC.accent, fillColor:TC.accent, fillOpacity:0.08, weight:1.5, dashArray:'4 3' }).addTo(clMap);
           }
           const inner = other.icon_url
-            ? `<img src="${other.icon_url}" style="width:12px;height:12px;object-fit:contain">`
+            ? `<img src="${esc(other.icon_url)}" style="width:12px;height:12px;object-fit:contain">`
             : `<svg viewBox="0 0 24 24" width="10" height="10"><path d="M11,21h-1l1-7H7.5c-0.88,0-0.33-0.75-0.31-0.78C8.48,10.94,10.42,7.54,13.01,3h1l-1,7h3.51c0.4,0,0.62,0.19,0.4,0.66C12.97,17.55,11,21,11,21z" fill="white"/></svg>`;
           const ctxColor = other.op_color || other.color || TC.accent;
-          const ctxIco = L.divIcon({ className: '', html: `<div style="width:15px;height:15px;border-radius:4px;background:${ctxColor};display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.7);opacity:0.75">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
-          L.marker([clat, clon], { icon: ctxIco }).bindTooltip(other.op_name || other.name, { direction:'top' }).addTo(clMap);
+          const ctxIco = L.divIcon({ className: '', html: `<div style="width:15px;height:15px;border-radius:4px;background:${esc(ctxColor)};display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.7);opacity:0.75">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
+          L.marker([clat, clon], { icon: ctxIco }).bindTooltip(esc(other.op_name || other.name), { direction:'top' }).addTo(clMap);
         });
 
         function placeCircle(latlng, radius) {
@@ -5244,8 +5239,8 @@
           <tbody>
             ${sortedOps.map(op => {
               const iconHtml = op.icon_url
-                ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:3px;background:${op.color};overflow:hidden"><img src="${op.icon_url}" style="width:16px;height:16px;object-fit:contain"></span>`
-                : `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:${op.color}"></span>`;
+                ? `<span style="display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:3px;background:${esc(op.color)};overflow:hidden"><img src="${esc(op.icon_url)}" style="width:16px;height:16px;object-fit:contain"></span>`
+                : `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;background:${esc(op.color)}"></span>`;
               return `<tr class="row-hover" style="border-bottom:1px solid var(--bg-card);cursor:pointer" data-onclick="editOperator" data-args='[${op.id}]'>
                 <td style="padding:0.3rem 0.4rem">${iconHtml}</td>
                 <td style="padding:0.3rem 0.4rem;font-weight:500">${esc(op.name)}</td>
@@ -5277,14 +5272,14 @@
               <input id="opName" value="${esc(op.name || '')}" placeholder="${T.operator_name_hint}">
             </div>
             <div class="loc-field">
-              <label>${T.color} <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${op.color || TC.text2};vertical-align:middle" id="opColorPreview"></span></label>
-              <input id="opColor" type="color" value="${op.color || TC.text2}" style="width:100%;height:28px;padding:0;cursor:pointer" data-onchange="opColorPreviewEv">
+              <label>${T.color} <span style="display:inline-block;width:10px;height:10px;border-radius:2px;background:${esc(op.color || TC.text2)};vertical-align:middle" id="opColorPreview"></span></label>
+              <input id="opColor" type="color" value="${esc(op.color || TC.text2)}" style="width:100%;height:28px;padding:0;cursor:pointer" data-onchange="opColorPreviewEv">
             </div>
             <div class="loc-field">
               <label>${T.icon}</label>
               <div style="display:flex;align-items:center;gap:0.5rem;flex-wrap:wrap">
-                <div id="opIconPreview" style="width:36px;height:36px;border-radius:4px;background:${op.color || TC.text2};display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0">
-                  ${op.icon_url ? `<img src="${op.icon_url}" style="width:28px;height:28px;object-fit:contain">` : '<span style="color:var(--text-2);font-size:1.1rem">?</span>'}
+                <div id="opIconPreview" style="width:36px;height:36px;border-radius:4px;background:${esc(op.color || TC.text2)};display:flex;align-items:center;justify-content:center;overflow:hidden;flex-shrink:0">
+                  ${op.icon_url ? `<img src="${esc(op.icon_url)}" style="width:28px;height:28px;object-fit:contain">` : '<span style="color:var(--text-2);font-size:1.1rem">?</span>'}
                 </div>
                 <input type="file" id="opIconFile" accept="image/png,image/jpeg,image/webp,image/svg+xml,image/gif" aria-label="${T.icon}" style="font-size:0.75rem;flex:1;min-width:0" data-onchange="previewOpIconEv">
                 ${op.id ? `<button class="btn-sm" data-onclick="uploadOpIcon" data-args='[${op.id}]' style="white-space:nowrap">${T.icon_upload}</button>` : '<span style="font-size:0.72rem;color:var(--text-2)">' + T.icon_save_first + '</span>'}
@@ -5383,7 +5378,7 @@
         }));
         const legend = document.getElementById('stickBatteryLegend');
         legend.innerHTML = (d.devices || []).map(dev =>
-          `<span><span style="display:inline-block;width:10px;height:10px;background:${dev.color};border-radius:2px;vertical-align:middle"></span> ${esc(dev.name)} (${dev.data.length} pts)</span>`
+          `<span><span style="display:inline-block;width:10px;height:10px;background:${esc(dev.color)};border-radius:2px;vertical-align:middle"></span> ${esc(dev.name)} (${dev.data.length} pts)</span>`
         ).join('');
         if (stickBatteryChart) stickBatteryChart.destroy();
         const ctx = document.getElementById('stickBatteryChart');
@@ -5434,7 +5429,7 @@
         legend.innerHTML = (d.devices || []).map(dev => {
           const total = dev.data.reduce((a, b) => a + b, 0);
           const totalStr = total >= 1024 ? (total / 1024).toFixed(1) + ' MB' : total.toFixed(0) + ' KB';
-          return `<span><span style="display:inline-block;width:10px;height:10px;background:${dev.color};border-radius:2px;vertical-align:middle"></span> ${esc(dev.name)} (${totalStr})</span>`;
+          return `<span><span style="display:inline-block;width:10px;height:10px;background:${esc(dev.color)};border-radius:2px;vertical-align:middle"></span> ${esc(dev.name)} (${totalStr})</span>`;
         }).join('');
         if (dataVolumeChart) dataVolumeChart.destroy();
         const ctx = document.getElementById('dataVolumeChart');
@@ -5529,7 +5524,7 @@
         const marker = L.circleMarker([p.lat, p.lon], {
           radius, color: rim || c.color, fillColor: c.color,
           fillOpacity: opacity, weight: rim ? 1 : 0, opacity: rim ? Math.max(0.35, opacity) : 1,
-        }).bindTooltip(`${c.name}<br>CSQ: ${p.csq}<br>${p.n} pts`, { sticky: true });
+        }).bindTooltip(`${esc(c.name)}<br>CSQ: ${p.csq}<br>${p.n} pts`, { sticky: true });
         marker.addTo(carrierMap);
         carrierLayers.push(marker);
         fitPts.push([p.lat, p.lon]);
@@ -5670,7 +5665,7 @@
         const active = !activeCarrierKeys || activeCarrierKeys.has(c.key);
         const keyAttr = encodeURIComponent(c.key);
         return `<span class="carrier-toggle" data-key="${keyAttr}" style="cursor:pointer;opacity:${active ? '1' : '0.3'};user-select:none;transition:opacity .15s">
-          <span style="display:inline-block;width:10px;height:10px;background:${c.color};border-radius:50%;vertical-align:middle${carrierRim(c.color) ? ';box-shadow:0 0 0 1px ' + carrierRim(c.color) : ''}"></span> ${esc(c.name)} (${c.total_n} pts)
+          <span style="display:inline-block;width:10px;height:10px;background:${esc(c.color)};border-radius:50%;vertical-align:middle${carrierRim(c.color) ? ';box-shadow:0 0 0 1px ' + carrierRim(c.color) : ''}"></span> ${esc(c.name)} (${c.total_n} pts)
         </span>`;
       }).join('');
       legend.querySelectorAll('.carrier-toggle').forEach(el => {
@@ -5850,6 +5845,7 @@
     async function dgAck(body) {
       return fetch('/api/admin/diagnostics/ack', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     }
+    {% if current_user.is_admin %}
     document.getElementById('dgEditSave').addEventListener('click', dgSaveEdit);
     document.getElementById('dgEditDel').addEventListener('click', dgDeleteEdit);
     document.getElementById('dgEditAck').addEventListener('click', async () => _dgAfter(await dgAck({ key: _dgEdit.key, id: _dgEdit.id })));
@@ -5865,6 +5861,7 @@
       await dgAck({ reset: true });
       loadDiagChecks();
     });
+    {% endif %}
     async function loadDiagChecks() {
       const box = document.getElementById('dgChecks'), btn = document.getElementById('dgRunBtn');
       btn.disabled = true; btn.textContent = DG.running;
@@ -5879,7 +5876,7 @@
         const order = { error: 0, warn: 1, info: 2, ok: 3 };
         const rows = (d.checks || []).slice().sort((a, b) => order[a.level] - order[b.level]);
         box.innerHTML = rows.map(c => `<div class="dg-row">
-            <span class="dg-badge dg-${c.level}">${esc(DG.levels[c.level] || c.level)}</span>
+            <span class="dg-badge dg-${esc(c.level)}">${esc(DG.levels[c.level] || c.level)}</span>
             <span class="dg-title">${esc(DG.titles[c.key] || c.key)}${c.vehicle ? `<small>${esc(c.vehicle)}</small>` : ''}${c.detail ? `<small>${esc(c.detail)}</small>` : ''}</span>
             <span class="dg-val">${c.value == null ? '' : esc(String(c.value))}</span>
             ${c.samples && c.samples.length && c.level !== 'ok' ? `<span class="dg-samples">${c.samples.map(id => _dgSampleLink(c.key, id)).join('')}</span>` : ''}
@@ -5984,7 +5981,7 @@
           </div>`;
         const tblGrid = Object.entries(s.tables || {}).map(([k, v]) =>
           `<div style="display:flex;justify-content:space-between;padding:0.18rem 0.5rem;border-radius:4px;background:var(--bg);font-size:0.78rem">
-            <span class="c-muted">${TABLE_LABELS[k] || k}</span>
+            <span class="c-muted">${esc(TABLE_LABELS[k] || k)}</span>
             <span style="color:var(--text-1);font-weight:600">${v != null ? v.toLocaleString() : '–'}</span>
           </div>`
         ).join('');
@@ -6005,24 +6002,24 @@
             </div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.25rem">${tblGrid}</div>
-          ${s.integrity_issues && s.integrity_issues.length ? `<div style="margin-top:0.6rem;padding:0.5rem;background:color-mix(in srgb,var(--danger) 13%,transparent);border:1px solid var(--danger);border-radius:6px;font-size:0.78rem;color:var(--danger)">${s.integrity_issues.join('<br>')}</div>` : ''}`;
+          ${s.integrity_issues && s.integrity_issues.length ? `<div style="margin-top:0.6rem;padding:0.5rem;background:color-mix(in srgb,var(--danger) 13%,transparent);border:1px solid var(--danger);border-radius:6px;font-size:0.78rem;color:var(--danger)">${s.integrity_issues.map(esc).join('<br>')}</div>` : ''}`;
 
         const inf = d.influx;
         if (inf.status === 'not_configured') {
           inflEl.innerHTML = '<span class="c-muted">' + T.db_not_configured + '</span>';
         } else if (inf.status === 'error') {
-          inflEl.innerHTML = `<div class="c-danger">${_svgCross} ${inf.error || T.error}</div>`;
+          inflEl.innerHTML = `<div class="c-danger">${_svgCross} ${esc(inf.error || T.error)}</div>`;
         } else {
           const ok = inf.status === 'pass';
           const stColor = ok ? TC.success : TC.danger;
           const pingColor = inf.ping_ms < 100 ? TC.success : inf.ping_ms < 500 ? TC.warn : TC.danger;
           const qColor = (inf.count_query_ms || 0) < 500 ? TC.success : (inf.count_query_ms || 0) < 2000 ? TC.warn : TC.danger;
           const latest = inf.latest_record ? new Date(inf.latest_record).toLocaleString() : '–';
-          const ver = inf.version ? `<span style="font-size:0.7rem;font-weight:400;color:var(--text-2);margin-left:0.4rem">v${inf.version}</span>` : '';
+          const ver = inf.version ? `<span style="font-size:0.7rem;font-weight:400;color:var(--text-2);margin-left:0.4rem">v${esc(inf.version)}</span>` : '';
           const diskVal = inf.disk_bytes != null ? fmtBytes(inf.disk_bytes) : '–';
           inflEl.innerHTML =
             `<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:0.4rem;margin-bottom:0.4rem">
-              ${card('Status', (ok ? _svgCheck + ' pass' : _svgCross + ' ' + inf.status) + ver, stColor)}
+              ${card('Status', (ok ? _svgCheck + ' pass' : _svgCross + ' ' + esc(inf.status)) + ver, stColor)}
               ${card('Ping', inf.ping_ms + 'ms', pingColor)}
               ${card(T.db_storage_size, diskVal)}
             </div>
@@ -6040,10 +6037,10 @@
 
     // Prefill from query params (e.g. from trip detail or charge detail geofence link)
     (function() {
-      const prefillLat = '{{ prefill_lat|default("", true) }}';
-      const prefillLon = '{{ prefill_lon|default("", true) }}';
-      const prefillTab = '{{ prefill_tab|default("", true) }}';
-      const prefillName = '{{ prefill_name|default("", true) }}';
+      const prefillLat = {{ prefill_lat|default("", true)|tojson }};
+      const prefillLon = {{ prefill_lon|default("", true)|tojson }};
+      const prefillTab = {{ prefill_tab|default("", true)|tojson }};
+      const prefillName = {{ prefill_name|default("", true)|tojson }};
       if (prefillTab) switchTab(prefillTab);
 
       // Charge locations prefill
@@ -6096,7 +6093,7 @@
           `<option value="${esc(v.plate)}">${esc(v.name || v.plate)} (${esc(v.plate)})</option>`
         ).join('');
         // Preselect active vehicle if present
-        const active = '{{ active_vehicle.plate if active_vehicle else "" }}';
+        const active = {{ (active_vehicle.plate if active_vehicle else "")|tojson }};
         if (active) sel.value = active;
       }
       loadGaps();
@@ -6911,7 +6908,7 @@
             <span class="c-fg">${d.drives_total.toLocaleString('de-DE')}</span> {{ t.admin_teslamate_drives }} &middot;
             <span class="c-fg">${d.charges_total.toLocaleString('de-DE')}</span> {{ t.admin_teslamate_charges_label }}
           </div>
-          <div style="margin-top:0.2rem;color:var(--text-2);font-size:0.75rem">${d.first_date || '–'} &middot; ${d.last_date || '–'}</div>
+          <div style="margin-top:0.2rem;color:var(--text-2);font-size:0.75rem">${esc(d.first_date || '–')} &middot; ${esc(d.last_date || '–')}</div>
         `;
         if (!d.cars || !d.cars.length) {
           cars.innerHTML = '<div style="padding:0.8rem;color:var(--text-2);font-size:0.85rem">{{ t.admin_teslamate_no_cars }}</div>';
@@ -7081,7 +7078,7 @@
         </div>`);
         if (d.total_days) {
           lines.push(`<div style="background:var(--bg);height:6px;border-radius:3px;overflow:hidden;margin-bottom:0.6rem">
-            <div style="background:${color};height:100%;width:${d.progress_pct || 0}%"></div>
+            <div style="background:${esc(color)};height:100%;width:${d.progress_pct || 0}%"></div>
           </div>`);
           lines.push(`<div style="font-size:0.78rem;color:var(--text-2)">
             {{ t.admin_teslamate_import_day_progress }}: <strong>${d.done_days || 0} / ${d.total_days}</strong>
@@ -7091,12 +7088,12 @@
         }
         if (d.last_day) {
           lines.push(`<div style="font-size:0.72rem;color:var(--text-2);margin-top:0.4rem">
-            {{ t.admin_teslamate_import_last_day }}: ${d.last_day} (${d.last_day_written || 0} {{ t.admin_teslamate_import_written }}, ${d.last_day_skipped || 0} {{ t.admin_teslamate_import_skipped }})
-            &middot; {{ t.admin_teslamate_import_cursor }}: ${d.cursor || '-'}
+            {{ t.admin_teslamate_import_last_day }}: ${esc(d.last_day)} (${d.last_day_written || 0} {{ t.admin_teslamate_import_written }}, ${d.last_day_skipped || 0} {{ t.admin_teslamate_import_skipped }})
+            &middot; {{ t.admin_teslamate_import_cursor }}: ${esc(d.cursor || '-')}
           </div>`);
         }
         if (d.error) {
-          lines.push(`<div style="font-size:0.78rem;color:var(--danger);margin-top:0.6rem">${d.error}</div>`);
+          lines.push(`<div style="font-size:0.78rem;color:var(--danger);margin-top:0.6rem">${esc(d.error)}</div>`);
         }
         if (status === 'paused' && d.pause_reason === 'restart') {
           lines.push(`<div style="font-size:0.72rem;color:var(--warn);margin-top:0.4rem">{{ t.admin_teslamate_import_restart_paused }}</div>`);
@@ -7148,7 +7145,7 @@
           })
         });
         const d = await r.json();
-        if (!r.ok || d.error) { summary.innerHTML = `<span class="c-danger">${d.error || 'error'}</span>`; return; }
+        if (!r.ok || d.error) { summary.innerHTML = `<span class="c-danger">${esc(d.error || 'error')}</span>`; return; }
         const s = d.summary || {};
         summary.innerHTML = `
           <strong class="c-fg">${(s.days || 0).toLocaleString('de-DE')}</strong> {{ t.admin_teslamate_days }}
@@ -7159,8 +7156,8 @@
         `;
         const rows = (d.days || []).map(r => `
           <tr style="border-bottom:1px solid var(--border-soft)">
-            <td style="padding:0.4rem 0.6rem;color:var(--text-1)">${r.date}</td>
-            <td style="padding:0.4rem 0.6rem;color:var(--text-2)">${r.plate || '-'}</td>
+            <td style="padding:0.4rem 0.6rem;color:var(--text-1)">${esc(r.date)}</td>
+            <td style="padding:0.4rem 0.6rem;color:var(--text-2)">${esc(r.plate || '-')}</td>
             <td style="padding:0.4rem 0.6rem;color:var(--teal);text-align:right">${r.tm_count}</td>
             <td style="padding:0.4rem 0.6rem;color:var(--accent);text-align:right">${r.idmate_count}</td>
             <td style="padding:0.4rem 0.6rem;color:var(--success);text-align:right">+${r.est_new}</td>
@@ -7199,22 +7196,22 @@
           })
         });
         const d = await r.json();
-        if (!r.ok || d.error) { body.innerHTML = `<div style="padding:0.6rem;color:var(--danger)">${d.error || 'error'}</div>`; return; }
+        if (!r.ok || d.error) { body.innerHTML = `<div style="padding:0.6rem;color:var(--danger)">${esc(d.error || 'error')}</div>`; return; }
         const items = d.items || [];
         if (!items.length) { body.innerHTML = `<div style="padding:0.6rem;color:var(--text-2)">{{ t.common_no_data }}</div>`; return; }
         const fmt = (n, dig=1) => (n === null || n === undefined) ? '-' : Number(n).toFixed(dig);
         const rows = items.map(it => {
-          const dup = it.duplicate_of ? `<span style="background:#1f2937;color:var(--warn);border-radius:4px;padding:0.1rem 0.4rem;font-size:0.7rem">dup #${it.duplicate_of}</span>` : `<span style="color:var(--success);font-size:0.7rem">{{ t.admin_teslamate_charges_new }}</span>`;
+          const dup = it.duplicate_of ? `<span style="background:#1f2937;color:var(--warn);border-radius:4px;padding:0.1rem 0.4rem;font-size:0.7rem">dup #${esc(it.duplicate_of)}</span>` : `<span style="color:var(--success);font-size:0.7rem">{{ t.admin_teslamate_charges_new }}</span>`;
           return `<tr style="border-bottom:1px solid var(--border-soft);${it.duplicate_of ? 'opacity:0.55' : ''}">
-            <td style="padding:0.3rem 0.5rem;color:var(--text-1);white-space:nowrap">${it.start_time || ''}</td>
-            <td style="padding:0.3rem 0.5rem;color:var(--text-2);white-space:nowrap">${it.end_time || ''}</td>
-            <td style="padding:0.3rem 0.5rem;color:var(--text-2);text-align:right">${it.duration_minutes || '-'}</td>
+            <td style="padding:0.3rem 0.5rem;color:var(--text-1);white-space:nowrap">${esc(it.start_time || '')}</td>
+            <td style="padding:0.3rem 0.5rem;color:var(--text-2);white-space:nowrap">${esc(it.end_time || '')}</td>
+            <td style="padding:0.3rem 0.5rem;color:var(--text-2);text-align:right">${esc(it.duration_minutes || '-')}</td>
             <td style="padding:0.3rem 0.5rem;color:var(--accent);text-align:right">${fmt(it.total_kwh, 2)}</td>
             <td style="padding:0.3rem 0.5rem;color:var(--text-2);text-align:right">${fmt(it.avg_kw, 1)}</td>
             <td style="padding:0.3rem 0.5rem;color:var(--text-2);text-align:right">${fmt(it.max_kw, 1)}</td>
             <td style="padding:0.3rem 0.5rem;color:var(--text-2);text-align:right">${it.soc_start ?? '-'}<svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;margin:0 0.1rem;opacity:0.6"><path d="M3 6h6m-2.5-2.5L9 6 6.5 8.5"/></svg>${it.soc_end ?? '-'}</td>
             <td style="padding:0.3rem 0.5rem;color:var(--text-2);text-align:right">${fmt(it.cost_total, 2)}</td>
-            <td style="padding:0.3rem 0.5rem;color:var(--text-2)">${(it.location_name || '').slice(0, 28)}</td>
+            <td style="padding:0.3rem 0.5rem;color:var(--text-2)">${esc((it.location_name || '').slice(0, 28))}</td>
             <td style="padding:0.3rem 0.5rem;text-align:center">${dup}</td>
           </tr>`;
         }).join('');
@@ -7236,7 +7233,7 @@
           </table>`;
       } catch (e) {
         console.error('charges list', e);
-        body.innerHTML = `<div style="padding:0.6rem;color:var(--danger)">${e.message || e}</div>`;
+        body.innerHTML = `<div style="padding:0.6rem;color:var(--danger)">${esc(e.message || e)}</div>`;
       }
     }
 
@@ -7279,7 +7276,7 @@
         </div>`];
         if (d.total_sessions) {
           lines.push(`<div style="background:var(--bg);height:6px;border-radius:3px;overflow:hidden;margin-bottom:0.6rem">
-            <div style="background:${color};height:100%;width:${d.progress_pct || 0}%"></div>
+            <div style="background:${esc(color)};height:100%;width:${d.progress_pct || 0}%"></div>
           </div>`);
           lines.push(`<div style="font-size:0.78rem;color:var(--text-2)">
             {{ t.admin_teslamate_charges_processed }}: <strong>${d.processed || 0} / ${d.total_sessions}</strong>
@@ -7289,9 +7286,9 @@
           </div>`);
         }
         if (d.last_session) {
-          lines.push(`<div style="font-size:0.72rem;color:var(--text-2);margin-top:0.4rem">{{ t.admin_teslamate_charges_last_session }}: ${d.last_session}</div>`);
+          lines.push(`<div style="font-size:0.72rem;color:var(--text-2);margin-top:0.4rem">{{ t.admin_teslamate_charges_last_session }}: ${esc(d.last_session)}</div>`);
         }
-        if (d.error) lines.push(`<div style="font-size:0.78rem;color:var(--danger);margin-top:0.6rem">${d.error}</div>`);
+        if (d.error) lines.push(`<div style="font-size:0.78rem;color:var(--danger);margin-top:0.6rem">${esc(d.error)}</div>`);
         if (status === 'paused' && d.pause_reason === 'restart') {
           lines.push(`<div style="font-size:0.72rem;color:var(--warn);margin-top:0.4rem">{{ t.admin_teslamate_import_restart_paused }}</div>`);
         }
@@ -7384,7 +7381,7 @@
           ).join('');
           const issuesList = (side.issues || []).slice(0, 5).map(i => {
             if (i.kind === 'range') {
-              return `<li class="c-warn">${esc(i.field)}: ${i.value} ∉ [${i.expected[0]}, ${i.expected[1]}]</li>`;
+              return `<li class="c-warn">${esc(i.field)}: ${esc(i.value)} ∉ [${esc(i.expected[0])}, ${esc(i.expected[1])}]</li>`;
             }
             return `<li class="c-warn">${esc(i.field)}: type ${esc(i.got)} (${esc(i.example)})</li>`;
           }).join('');

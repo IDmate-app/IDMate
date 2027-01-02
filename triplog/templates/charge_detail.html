@@ -345,13 +345,14 @@
 {% include "_map_scripts.html" %}
   <script nonce="{{ csp_nonce }}">
     (function() {
-      const lat = {{ session.lat }}, lon = {{ session.lon }};
+      const lat = {{ session.lat|tojson }}, lon = {{ session.lon|tojson }};
       const map = L.map('detailMap', { zoomControl: false, attributionControl: false, dragging: false, scrollWheelZoom: false }).setView([lat, lon], 15);
       IDmateMap.baseLayer('{{ map_tile_url }}', { maxZoom: 19 }).addTo(map);
+      const OP = {{ (session_op_info or {})|tojson }};
       {% if session_op_info and session_op_info.icon_url %}
-      const _iconHtml = '<div style="width:15px;height:15px;border-radius:4px;background:{{ session_op_info.color }};display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.7)"><img src="{{ session_op_info.icon_url }}" style="width:12px;height:12px;object-fit:contain"></div>';
+      const _iconHtml = '<div style="width:15px;height:15px;border-radius:4px;background:' + esc(OP.color) + ';display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.7)"><img src="' + esc(OP.icon_url) + '" style="width:12px;height:12px;object-fit:contain"></div>';
       {% elif session_op_info %}
-      const _iconHtml = '<div style="width:15px;height:15px;border-radius:4px;background:{{ session_op_info.color }};display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.7)"><svg viewBox="0 0 24 24" width="10" height="10"><path d="M11,21h-1l1-7H7.5c-0.88,0-0.33-0.75-0.31-0.78C8.48,10.94,10.42,7.54,13.01,3h1l-1,7h3.51c0.4,0,0.62,0.19,0.4,0.66C12.97,17.55,11,21,11,21z" fill="white"/></svg></div>';
+      const _iconHtml = '<div style="width:15px;height:15px;border-radius:4px;background:' + esc(OP.color) + ';display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.7)"><svg viewBox="0 0 24 24" width="10" height="10"><path d="M11,21h-1l1-7H7.5c-0.88,0-0.33-0.75-0.31-0.78C8.48,10.94,10.42,7.54,13.01,3h1l-1,7h3.51c0.4,0,0.62,0.19,0.4,0.66C12.97,17.55,11,21,11,21z" fill="white"/></svg></div>';
       {% else %}
       const _iconHtml = '<div style="width:15px;height:15px;border-radius:4px;background:var(--accent);display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 1px 4px rgba(0,0,0,.7)"><svg viewBox="0 0 24 24" width="10" height="10"><path d="M11,21h-1l1-7H7.5c-0.88,0-0.33-0.75-0.31-0.78C8.48,10.94,10.42,7.54,13.01,3h1l-1,7h3.51c0.4,0,0.62,0.19,0.4,0.66C12.97,17.55,11,21,11,21z" fill="white"/></svg></div>';
       {% endif %}
@@ -361,7 +362,7 @@
   </script>
   {% endif %}
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="{{ url_for('static', filename='vendor/chart.js') }}"></script>
   <script nonce="{{ csp_nonce }}">
     // ── Charging curve from the stick ──
     (function() {
@@ -422,9 +423,9 @@
   <script nonce="{{ csp_nonce }}">
     // ── Charts ──
     (function() {
-      const labels = [{% for r in readings %}'{{ r.timestamp[11:16] }}',{% endfor %}];
-      const kwhs = [{% for r in readings %}{{ r.kwh if r.kwh else 0 }},{% endfor %}];
-      const tibber = [{% for r in readings %}{{ r.tibber_price * 100 if r.tibber_price is not none else 'null' }},{% endfor %}];
+      const labels = [{% for r in readings %}{{ r.timestamp[11:16]|tojson }},{% endfor %}];
+      const kwhs = [{% for r in readings %}{{ (r.kwh or 0)|tojson }},{% endfor %}];
+      const tibber = [{% for r in readings %}{{ (r.tibber_price * 100 if r.tibber_price is not none else none)|tojson }},{% endfor %}];
       const pauschale = {{ pauschale * 100 }};
 
       if (labels.length > 1) {

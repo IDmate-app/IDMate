@@ -289,14 +289,15 @@ def set_security_headers(response):
     response.headers["Strict-Transport-Security"] = "max-age=63072000; includeSubDomains"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
-        f"script-src 'self' 'unsafe-inline' 'nonce-{g.get('csp_nonce', '')}' https://cdn.jsdelivr.net https://unpkg.com; "
-        "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; "
+        f"script-src 'self' 'unsafe-inline' 'nonce-{g.get('csp_nonce', '')}'; "
+        "style-src 'self' 'unsafe-inline'; "
         "img-src 'self' data: blob: https://tile.openstreetmap.org "
         "https://tile.openstreetmap.de https://*.tile.openstreetmap.fr "
         "https://maps.wikimedia.org "
         "https://*.basemaps.cartocdn.com https://server.arcgisonline.com; "
-        "connect-src 'self' https://nominatim.openstreetmap.org https://cdn.jsdelivr.net https://unpkg.com; "
-        "font-src 'self' https://cdn.jsdelivr.net https://unpkg.com; "
+        "connect-src 'self' https://nominatim.openstreetmap.org; "
+        "font-src 'self'; "
+        "object-src 'none'; base-uri 'none'; form-action 'self'; "
         # only the charging statement is shown in a frame, by its own editor
         + ("frame-ancestors 'self'" if g.get("frame_self") else "frame-ancestors 'none'")
     )

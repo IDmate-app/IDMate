@@ -300,7 +300,7 @@
   </div>
 
 {% include "_map_scripts.html" %}
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="{{ url_for('static', filename='vendor/chart.js') }}"></script>
   <script nonce="{{ csp_nonce }}">
     const JID = {{ journey.id }};
     // Trips removed by hand: unticked in the edit dialog, everything else in
@@ -381,8 +381,8 @@
         const fill = iconColor || 'white';
         return L.divIcon({
           className: '',
-          html: `<div class="map-icon-badge" style="background:${bg}">
-            <svg viewBox="0 0 24 24" width="10" height="10"><path d="${ico.path}" fill="${fill}"/></svg>
+          html: `<div class="map-icon-badge" style="background:${esc(bg)}">
+            <svg viewBox="0 0 24 24" width="10" height="10"><path d="${ico.path}" fill="${esc(fill)}"/></svg>
           </div>`,
           iconSize: [15, 15], iconAnchor: [7, 7], popupAnchor: [0, -8]
         });
@@ -418,7 +418,7 @@
             if (d <= (loc.radius_m || 200)) {
               const ico = createLocIcon(loc.icon || 'pin', loc.color, loc.icon_color);
               clusterGroup.addLayer(L.marker([loc.lat, loc.lon], { icon: ico })
-                .bindTooltip(loc.name, { permanent: false, direction: 'top' }));
+                .bindTooltip(esc(loc.name), { permanent: false, direction: 'top' }));
               shownLocs.add(loc.id);
             }
           }
@@ -437,10 +437,10 @@
           if (cl.shape === 'rect' && cl.lat2 && cl.lon2) { clat = (cl.lat+cl.lat2)/2; clon = (cl.lon+cl.lon2)/2; }
           const color = cl.op_color || cl.color || TC.text2;
           const inner = cl.icon_url
-            ? `<img src="${cl.icon_url}" style="width:12px;height:12px;display:block;object-fit:contain">`
+            ? `<img src="${esc(cl.icon_url)}" style="width:12px;height:12px;display:block;object-fit:contain">`
             : `<svg viewBox="0 0 24 24" width="10" height="10"><path d="M11,21h-1l1-7H7.5c-0.88,0-0.33-0.75-0.31-0.78C8.48,10.94,10.42,7.54,13.01,3h1l-1,7h3.51c0.4,0,0.62,0.19,0.4,0.66C12.97,17.55,11,21,11,21z" fill="white"/></svg>`;
-          const ico = L.divIcon({ className: '', html: `<div class="map-icon-badge" style="background:${color};width:15px;height:15px;border-radius:4px">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
-          clusterGroup.addLayer(L.marker([clat, clon], { icon: ico }).bindTooltip(cl.op_name || cl.name, { permanent: false, direction: 'top' }));
+          const ico = L.divIcon({ className: '', html: `<div class="map-icon-badge" style="background:${esc(color)};width:15px;height:15px;border-radius:4px">${inner}</div>`, iconSize:[15,15], iconAnchor:[7,7] });
+          clusterGroup.addLayer(L.marker([clat, clon], { icon: ico }).bindTooltip(esc(cl.op_name || cl.name), { permanent: false, direction: 'top' }));
           shown.add(cl.id);
         }
       });
@@ -480,10 +480,6 @@
         }
       });
     });
-
-    function esc(s) {
-      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    }
 
     // ── Edit modal ──
     let _editTrigger = null;
@@ -528,7 +524,7 @@
       el.innerHTML = trips.map(t => `
         <label class="trip-item">
           <input type="checkbox" value="${t.id}" ${EXCLUDED_IDS.has(t.id) ? '' : 'checked'}>
-          <span class="trip-date">${t.start_time.slice(5,10)}</span>
+          <span class="trip-date">${esc(t.start_time.slice(5,10))}</span>
           <span class="trip-route">${esc(t.start_address || '?')} <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:middle;opacity:0.6"><path d="M3 6h6m-2.5-2.5L9 6 6.5 8.5"/></svg> ${esc(t.end_address || '?')}</span>
           <span class="trip-km">${Number.isFinite(t.distance_km) ? t.distance_km.toFixed(0) + 'km' : '--'}</span>
         </label>

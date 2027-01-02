@@ -432,7 +432,7 @@
         // and break/escape the JS string (XSS). Wire the handler via a closure over
         // the real value; use esc() only for the button text (HTML context).
         const qb = document.getElementById('quickButtons');
-        qb.innerHTML = `<button style="background:${col};border-color:${col}">${esc(mainPurpose.name)}</button>`;
+        qb.innerHTML = `<button style="background:${esc(col)};border-color:${esc(col)}">${esc(mainPurpose.name)}</button>`;
         qb.querySelector('button').addEventListener('click', () => quickBatch(mainPurpose.name));
       } else {
         document.getElementById('quickButtons').innerHTML = '';
@@ -444,7 +444,7 @@
         const o = document.createElement('option');
         o.value = p;
         o.textContent = p;
-        if ('{{ filter_mode }}' === p) o.selected = true;
+        if ({{ filter_mode|tojson }} === p) o.selected = true;
         filterSel.appendChild(o);
       });
 
@@ -640,10 +640,6 @@
     }
 
     // ── Helpers ──
-    function esc(s) {
-      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    }
-
     // ── Date picker ──
     // The range picker is shared across pages — see static/daterange.js and
     // templates/_daterange.html. It writes the range to the session and reloads.
