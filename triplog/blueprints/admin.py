@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import access
 import config
+import charge_guard
 import fahrzeugmodell as fm
 import detector
 import geocoder as geo
@@ -31,7 +32,7 @@ from app import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, _decrypt_setting, _encrypt
                  generate_password_hash, get_bat_kwh, get_db, get_language,
                  get_purpose_meta, haversine_m, import_job, log,
                  purpose_groups_follow, rebuild_charge_sessions)
-from input_checks import day, flux_str, hex_color
+from input_checks import BadValue, checked_timestamp, day, flag, flux_str, hex_color, id_list, integer, number
 from journey_sync import sync_journey_trips
 import login_state
 import tag_rights
@@ -420,8 +421,9 @@ def update_purpose_meta():
             return jsonify({"ok": True})
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["admin_err_only_own_tags"]}), 403
+    private = flag(data.get("is_private", 0))
     if current_user.is_admin:
-        is_main = int(data.get("is_main", 0))
+        is_main = flag(data.get("is_main", 0))
     else:
         is_main = before["is_main"] if before else 0
     if is_main:
@@ -437,8 +439,8 @@ def update_purpose_meta():
         """INSERT INTO purpose_meta (name, color, is_private, is_main, sort_order, created_by)
            VALUES (?, ?, ?, ?, (SELECT COALESCE(MAX(sort_order),0)+1 FROM purpose_meta), ?)
            ON CONFLICT(name) DO UPDATE SET color = ?, is_private = ?, is_main = ?""",
-        (name, color, int(data.get("is_private", 0)), is_main, creator,
-         color, int(data.get("is_private", 0)), is_main),
+        (name, color, private, is_main, creator,
+         color, private, is_main),
     )
     if is_new and uid is not None:
         db.execute("INSERT OR IGNORE INTO purpose_visibility (name, user_id) VALUES (?, ?)", (name, uid))
@@ -624,10 +626,7 @@ def admin_gaps():
         plate = v["plate"] if v else ""
     if not plate:
         return jsonify({"vehicle": "", "gaps": []})
-    try:
-        min_km = float(request.args.get("min_km", "2"))
-    except ValueError:
-        min_km = 2
+    min_km = number(request.args.get("min_km") or 2)
     date_from = day(request.args.get("from"))
     date_to = day(request.args.get("to"))
     db = get_db()
@@ -657,6 +656,10 @@ def admin_gaps_save():
     _t = _translations.get(get_language(), _translations["DE"])
     plate = (data.get("vehicle") or "").strip()
     splits = data.get("splits") or []
+    charges = data.get("charges") or []
+    for rows in (splits, charges):
+        if not isinstance(rows, list) or not all(isinstance(item, dict) for item in rows):
+            raise BadValue("gap rows")
     if not plate:
         return jsonify({"error": "vehicle required"}), 400
     if not splits or len(splits) > GAP_MAX_SPLITS:
@@ -672,14 +675,16 @@ def admin_gaps_save():
         def _num(val):
             if val in (None, ""):
                 return None
-            return float(str(val).replace(",", "."))
+            return number(str(val).replace(",", "."))
 
         def _neighbour(key):
             spec = data.get(key)
-            if not spec or not spec.get("id"):
+            if spec is not None and not isinstance(spec, dict):
+                raise BadValue(key)
+            if not spec or spec.get("id") in (None, ""):
                 return None, None
             row = db.execute("SELECT * FROM trips WHERE id = ? AND device = ? AND is_manual = 0",
-                             (spec["id"], device)).fetchone()
+                             (integer(spec["id"]), device)).fetchone()
             if not row:
                 raise ValueError(_t["admin_gaps_err_neighbour"])
             return spec, dict(row)
@@ -728,12 +733,17 @@ def admin_gaps_save():
             # wallbox reading) gives sessions new ids, so the id the editor
             # loaded may be gone by the time it saves.
             charge_updates = []
-            for c in data.get("charges") or []:
-                row = _charge_in_gap(db, plate, c.get("start_time"), c.get("id"))
+            for c in charges:
+                start = checked_timestamp(c["start_time"]) if c.get("start_time") not in (None, "") else None
+                sid = integer(c["id"]) if c.get("id") not in (None, "") else None
+                row = _charge_in_gap(db, plate, start, sid)
                 if row is None:
                     raise ValueError(_t["admin_gaps_err_charge"].replace("{0}", str(c.get("start_time") or c.get("id"))))
                 sets = {f: _num(c[f]) for f in ("odometer", "soc_start", "soc_end") if f in c}
                 if sets:
+                    if charge_guard.locked(db, row["start_time"]):
+                        return jsonify({"error": _t["charges_merge_billed"], "frozen": True,
+                                        "blocked": True, "billed_floor": charge_guard.floor(db)}), 409
                     charge_updates.append((row, sets))
         except (TypeError, ValueError) as e:
             return jsonify({"error": str(e) or "invalid input"}), 400
@@ -1327,8 +1337,8 @@ def admin_teslamate_charges_list():
     db = get_db()
     out = []
     for it in items:
-        dup_id = import_job.find_duplicate_charge(db, plate, it.get("start_time"))
-        out.append({**it, "duplicate_of": dup_id})
+        dup_id = import_job.find_duplicate_charge(db, plate, it.get("start_time"), it.get("end_time"))
+        out.append({**it, "duplicate_of": dup_id, "blocked": charge_guard.locked(db, it.get("start_time"))})
     db.close()
     return jsonify({"items": out, "count": len(out)})
 
@@ -1348,6 +1358,10 @@ def admin_teslamate_charges_import_start():
     date_to = day(data.get("to"))
     if not plate or not date_from or not date_to:
         return jsonify({"error": "plate + from + to required"}), 400
+    db = get_db()
+    if charge_guard.locked(db, date_from, date_to):
+        return charge_guard.conflict(db)
+    db.close()
     res = import_job.start_charges(car_id, date_from, date_to, plate)
     return jsonify(res), (200 if res.get("ok") else 409)
 
@@ -1403,6 +1417,10 @@ def admin_teslamate_charges_reassign():
     if from_plate == to_plate:
         return jsonify({"error": "from_plate == to_plate"}), 400
     db = get_db()
+    boundary = charge_guard.floor(db)
+    if boundary and db.execute("SELECT id FROM charge_sessions WHERE vehicle_plate=? AND session_number LIKE 'TM-%' "
+                               "AND datetime(start_time)<datetime(?)", (from_plate, boundary)).fetchone():
+        return charge_guard.conflict(db)
     cur = db.execute(
         "UPDATE charge_sessions SET vehicle_plate = ? "
         "WHERE vehicle_plate = ? AND session_number LIKE 'TM-%'",
@@ -1432,7 +1450,11 @@ def delete_charge_range():
         lang = get_language()
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"error": _t["admin_err_from_to_required"]}), 400
+    id_from, id_to = integer(id_from), integer(id_to)
     db = get_db()
+    ids = db.execute("SELECT id FROM charge_readings WHERE id BETWEEN ? AND ?", (id_from, id_to))
+    if charge_guard.readings_locked(db, (r[0] for r in ids)):
+        return charge_guard.conflict(db)
     # Capture the affected time range before deleting, so the rebuild stays scoped.
     rng = db.execute(
         "SELECT MIN(timestamp) AS m FROM charge_readings WHERE id >= ? AND id <= ?",
@@ -1445,7 +1467,8 @@ def delete_charge_range():
     )
     deleted = cur.rowcount
     db.commit()
-    rebuild_charge_sessions(db, since=since)
+    if deleted:
+        rebuild_charge_sessions(db, since=since)
     db.close()
     return jsonify({"ok": True, "deleted": deleted})
 
@@ -1455,8 +1478,11 @@ def delete_charge_range():
 def admin_scan_debug():
     """Show what the detector would see — without saving."""
     device = request.args.get("device") or active_device()
-    hours = int(request.args.get("hours", 24))
-    since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    hours = integer(request.args.get("hours", 24), low=0)
+    try:
+        since = datetime.now(timezone.utc) - timedelta(hours=hours)
+    except OverflowError:
+        raise BadValue("hours") from None
 
     db = detector.get_db()
 
@@ -1884,7 +1910,7 @@ def set_user_vehicles(user_id):
     see_all = data.get("all_vehicles") is True
     raw = data.get("vehicle_ids") or []
     try:
-        ids = [int(v) for v in raw]
+        ids = id_list(raw)
     except (TypeError, ValueError):
         lang = get_language()
         _t = _translations.get(lang, _translations["DE"])

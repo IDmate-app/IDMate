@@ -131,3 +131,15 @@ def test_backfill_period_is_configurable(monkeypatch):
     _trip(db, 2, (now - timedelta(days=200)).replace(tzinfo=None))
     trip_rain.run(db, UTC, now=now, fetch=lambda *a: {}, pause=0, days=60)
     assert [r[0] for r in db.execute("SELECT id FROM trips WHERE rain_checked IS NOT NULL")] == [1]
+
+
+def test_missing_archive_measurement_is_retried_but_dry_weather_is_final(monkeypatch):
+    monkeypatch.setattr(config, "WIND_SOURCE", "open-meteo")
+    db = _db()
+    now = datetime(2026, 11, 17, 12, tzinfo=UTC)
+    date = (now - timedelta(days=10)).replace(tzinfo=None)
+    _trip(db, 1, date)
+    for age, value in [(0, None), (7, 0), (15, 5)]:
+        data = {} if value is None else {date.strftime("%Y-%m-%dT%H"): value}
+        trip_rain.run(db, UTC, now=now + timedelta(days=age), fetch=lambda *a: data, pause=0)
+        assert db.execute("SELECT rain_mmh FROM trips").fetchone()[0] == (None if age == 0 else 0)

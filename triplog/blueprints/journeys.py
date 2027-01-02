@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 import config
 import detector
-from input_checks import day, flux_str
+from input_checks import checked_timestamp, day, flux_str, id_list, integer
 import fahrzeugmodell as fm
 import gpxexport
 import kartenbild
@@ -51,10 +51,10 @@ def _set_journey_trips(db, journey_id, excluded=None, included=None):
     in_range = {r["id"] for r in db.execute(
         f"SELECT t.id FROM journeys j JOIN trips t ON {IN_RANGE} WHERE j.id = ?", (journey_id,))}
     if excluded is None:
-        keep = {int(t) for t in (included or [])}
+        keep = set(id_list(included if included is not None else []))
         excluded = in_range - keep
     else:
-        excluded = {int(t) for t in excluded} & in_range
+        excluded = set(id_list(excluded)) & in_range
     db.execute("DELETE FROM journey_trip_excluded WHERE journey_id = ?", (journey_id,))
     db.executemany("INSERT INTO journey_trip_excluded (journey_id, trip_id) VALUES (?, ?)",
                    [(journey_id, t) for t in excluded])
@@ -318,12 +318,8 @@ def journey_detail(journey_id):
             (veh["plate"], journey["date_from"], journey["date_to"]),
         ).fetchall()
     else:
-        charges = db.execute(
-            """SELECT * FROM charge_sessions
-               WHERE date(start_time) >= date(?) AND date(start_time) <= date(?)
-               ORDER BY start_time""",
-            (journey["date_from"], journey["date_to"]),
-        ).fetchall()
+        # No vehicle to bind the plate to. Never mix in other cars.
+        charges = []
     vehicles = db.execute("SELECT plate, name FROM vehicles").fetchall()
     vehicle_names = {v["plate"]: v["name"] or v["plate"] for v in vehicles}
     op_icon_map = _operator_icon_map(db)
@@ -422,8 +418,8 @@ def preis_je_kwh(charges):
 def create_journey():
     data = request.get_json(force=True)
     title = (data.get("title") or "").strip()
-    date_from = (data.get("date_from") or "").strip()
-    date_to = (data.get("date_to") or "").strip()
+    date_from = checked_timestamp(data.get("date_from"))
+    date_to = checked_timestamp(data.get("date_to"))
     notes = (data.get("notes") or "").strip()
     if not title or not date_from or not date_to:
         lang = get_language()
@@ -459,6 +455,8 @@ def update_journey(journey_id):
             val = data[col]
             if col == "share_title":
                 val = str(val or "").strip()[:60] or None
+            elif col in ("date_from", "date_to"):
+                val = checked_timestamp(val)
             sets.append(f"{col} = ?")
             vals.append(val)
     if sets:
@@ -727,12 +725,12 @@ def journey_share_create(journey_id):
     data = request.get_json(silent=True) or {}
     name = str(data.get("name") or "").strip()[:40]
     try:
-        delay_min = int(data.get("delay_min") or 0)
+        delay_min = integer(data.get("delay_min") or 0)
     except (TypeError, ValueError):
         delay_min = -1
     from blueprints.share import GERAETE_WAHL, neuer_code, neuer_key
     try:
-        max_devices = int(data.get("max_devices") or 1)
+        max_devices = integer(data.get("max_devices") or 1)
     except (TypeError, ValueError):
         max_devices = -1
     # the name is the owner's label for the link ("Familie", "Bowling"), optional —

@@ -14,12 +14,16 @@ import io
 
 import access
 import beleg
+import charge_estimates
+import charge_guard
 import charge_parts
+import vehicle_trash
 import fahrzeugmodell as fm
 from datetime import datetime, timedelta, timezone
 
 import config
-from input_checks import day
+from input_checks import (BadValue, checked_timestamp, csv_text, day, id_list, integer,
+                          number, optional_number, picked_day)
 import vehicle_pick
 from detector import sanitize_soc as _sanitize_soc, valid_fix
 from flask import (Response, Blueprint, jsonify, redirect, render_template, request,
@@ -98,7 +102,9 @@ def charge_webhook():
         log.warning("charge_webhook: 400 — body is not JSON or empty")
         return jsonify({"error": "JSON expected"}), 400
 
-    vehicle = str(data.get("vehicle", "")).strip()
+    if not isinstance(data.get("vehicle", ""), str):
+        raise BadValue("vehicle")
+    vehicle = data.get("vehicle", "").strip()
     if not vehicle or vehicle == "free":
         log.info("charge_webhook: skipped — vehicle=%r (HA input_select appears to be 'free' or empty)",
                  vehicle)
@@ -113,12 +119,12 @@ def charge_webhook():
     #       intervals (e.g. close the old car at 10:07, open the next at 10:08)
     #       without HA having to track its own last_meter — the meter readings
     #       themselves guarantee no gap or double-count at the boundary.
-    meter_start = float(data.get("meter_start", 0) or 0)
-    meter_end = float(data.get("meter_end", 0) or 0)
+    meter_start = optional_number(data.get("meter_start")) or 0.0
+    meter_end = optional_number(data.get("meter_end")) or 0.0
     kwh_raw = data.get("kwh", None)
     _kwh_span_derived = False
     if kwh_raw not in ("", None):
-        kwh = float(kwh_raw)
+        kwh = number(kwh_raw)
     elif meter_start > 0 and meter_end >= meter_start:
         kwh = round(meter_end - meter_start, 3)
         # Span-derived energy gets a plausibility check (meter reset / stale
@@ -145,15 +151,14 @@ def charge_webhook():
     except (ValueError, OverflowError):
         return jsonify({"error": "A valid ISO timestamp with date and time is required",
                         "field": "timestamp"}), 400
-    odometer_raw = data.get("odometer", "")
-    odometer = float(odometer_raw) if odometer_raw not in ("", None) else None
-
-    tibber_price_raw = data.get("tibber_price")
-    tibber_grund_raw = data.get("tibber_grundgebuehr", 0)
-    soc_raw = data.get("soc", None)
-    soc = _sanitize_soc(soc_raw) if soc_raw not in ("", None) else None
+    odometer = optional_number(data.get("odometer"))
+    tibber_price = optional_number(data.get("tibber_price"))
+    tibber_grund = optional_number(data.get("tibber_grundgebuehr", 0))
+    soc = _sanitize_soc(optional_number(data.get("soc")))
 
     db = get_db()
+    if charge_guard.locked(db, timestamp):
+        return charge_guard.conflict(db)
 
     # HA may send the vehicle's name instead of its plate: map it, so the
     # rebuild never creates a second, device-less vehicle from it.
@@ -239,8 +244,8 @@ def charge_webhook():
         meter_start,
         meter_end,
         kwh,
-        float(tibber_price_raw) if tibber_price_raw not in ("", None) else None,
-        float(tibber_grund_raw) if tibber_grund_raw not in ("", None) else None,
+        tibber_price,
+        tibber_grund,
         odometer,
         soc,
     ))
@@ -271,8 +276,8 @@ def _overview_filters(stamp=True):
     # defaults to the last 30 days and auto-reverts after 60 min (perf: never
     # query 5y of full history as the steady state).
     if "from" in request.args or "to" in request.args:
-        date_from = day(request.args.get("from"))
-        date_to = day(request.args.get("to"))
+        date_from = picked_day(request.args.get("from"))
+        date_to = picked_day(request.args.get("to"))
         if not stamp:            # a download leaves the range of the lists alone
             return filter_vehicle or (active_vehicle() or {}).get("plate", ""), date_from, date_to
         session["date_from"] = date_from
@@ -564,8 +569,9 @@ def charge_detail(session_id):
         if lt_row:
             loc_type = lt_row['type'] or 'ac'
 
-    split_part = not sess['is_external'] and charge_parts.is_part(db, sess)
-    split_blocks = [] if sess['is_external'] or not readings else charge_parts.blocks(readings)
+    can_split = not sess['is_external'] and not charge_guard.locked(db, sess["start_time"])
+    split_part = can_split and charge_parts.is_part(db, sess)
+    split_blocks = charge_parts.blocks(readings) if can_split and readings else []
     db.close()
     return render_template("charge_detail.html",
                            split_part=split_part,
@@ -716,10 +722,20 @@ def insert_charge_reading():
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"error": _t["charge_reading_ts_plate_required"]}), 400
 
-    m_start = float(data["meter_start"]) if data.get("meter_start") not in ("", None) else None
-    m_end = float(data["meter_end"]) if data.get("meter_end") not in ("", None) else None
+    ts = checked_timestamp(ts)
+    if not isinstance(plate, str):
+        raise BadValue("vehicle_plate")
+    m_start = optional_number(data.get("meter_start"))
+    m_end = optional_number(data.get("meter_end"))
+    kwh = optional_number(data.get("kwh")) or 0.0
+    price = optional_number(data.get("tibber_price"))
+    fee = optional_number(data.get("tibber_grundgebuehr"))
+    odometer = optional_number(data.get("odometer"))
+    soc = _sanitize_soc(optional_number(data.get("soc")))
 
     db = get_db()
+    if charge_guard.locked(db, ts):
+        return charge_guard.conflict(db)
     # Idempotent: do NOT re-insert an identical reading (same timestamp +
     # vehicle + meter values). Otherwise every repeated backfill/paste click
     # creates duplicates -> overcount + slow rebuild.
@@ -754,12 +770,7 @@ def insert_charge_reading():
            (timestamp, vehicle_plate, meter_start, meter_end, kwh,
             tibber_price, tibber_grundgebuehr, odometer, soc)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (ts, plate, m_start, m_end,
-         float(data.get("kwh") or 0),
-         float(data["tibber_price"]) if data.get("tibber_price") not in ("", None) else None,
-         float(data["tibber_grundgebuehr"]) if data.get("tibber_grundgebuehr") not in ("", None) else None,
-         float(data["odometer"]) if data.get("odometer") not in ("", None) else None,
-         _sanitize_soc(data.get("soc")) if data.get("soc") not in ("", None) else None)
+        (ts, plate, m_start, m_end, kwh, price, fee, odometer, soc)
     )
     db.commit()
     rid = db.execute("SELECT last_insert_rowid()").fetchone()[0]
@@ -779,21 +790,19 @@ def charge_readings_dedup():
     Rebuild afterwards (respects the billing cutoff).
     """
     db = get_db()
-    before = db.execute("SELECT COUNT(*) AS n FROM charge_readings").fetchone()["n"]
-    db.execute(
-        "DELETE FROM charge_readings WHERE id NOT IN ("
+    duplicates = {r[0] for r in db.execute(
+        "SELECT id FROM charge_readings WHERE id NOT IN ("
         "  SELECT MIN(id) FROM charge_readings"
-        "  GROUP BY timestamp, vehicle_plate, meter_start, meter_end)"
-    )
-    # Also readings whose meter span earlier readings already cover (any
-    # vehicle): energy counted twice, e.g. a filled-in phantom gap.
-    covered = fm.covered_readings([dict(r) for r in db.execute(
-        "SELECT id, meter_start, meter_end FROM charge_readings")])
-    for i in range(0, len(covered), 500):
-        part = covered[i:i + 500]
-        db.execute(f"DELETE FROM charge_readings WHERE id IN ({','.join('?' * len(part))})", part)
-    db.commit()
-    removed = before - db.execute("SELECT COUNT(*) AS n FROM charge_readings").fetchone()["n"]
+        "  GROUP BY timestamp, vehicle_plate, meter_start, meter_end)")}
+    # Calculate both kinds of duplicates before writing. A mixed batch
+    # containing even one frozen reading must not be partially applied.
+    rows = db.execute("SELECT id, meter_start, meter_end FROM charge_readings")
+    duplicates.update(fm.covered_readings([dict(r) for r in rows if r["id"] not in duplicates]))
+    if charge_guard.readings_locked(db, duplicates):
+        return charge_guard.conflict(db)
+    with db:
+        db.executemany("DELETE FROM charge_readings WHERE id=?", [(rid,) for rid in duplicates])
+    removed = len(duplicates)
     if removed:
         rebuild_charge_sessions(db)   # fix session sums (with cutoff protection)
     db.close()
@@ -831,20 +840,16 @@ def charge_readings_relink():
     ).fetchall()
     n = len(orphans)
     earliest = orphans[0]["timestamp"] if orphans else None
-    if n:
-        db.execute(
-            "UPDATE charge_readings SET session_id = NULL WHERE id IN ("
-            "SELECT cr.id FROM charge_readings cr "
-            "LEFT JOIN charge_sessions cs ON cs.id = cr.session_id WHERE " + _bad + ")"
-        )
-        # Remove empty/broken shells: automatic sessions without readings.
-        db.execute(
-            "DELETE FROM charge_sessions WHERE is_external = 0 AND id NOT IN "
-            "(SELECT session_id FROM charge_readings WHERE session_id IS NOT NULL)"
-        )
-        db.commit()
     floor = _billed_floor(db)
-    blocked = bool(floor and earliest and charge_parts.time_key(earliest) < floor)
+    blocked = charge_guard.readings_locked(db, (r["id"] for r in orphans))
+    if n and not blocked:
+        with db:
+            db.executemany("UPDATE charge_readings SET session_id=NULL WHERE id=?",
+                           [(r["id"],) for r in orphans])
+            db.execute(
+                "DELETE FROM charge_sessions WHERE is_external = 0 AND id NOT IN "
+                "(SELECT session_id FROM charge_readings WHERE session_id IS NOT NULL) "
+                "AND (? IS NULL OR datetime(start_time)>=datetime(?))", (floor, floor))
     if earliest and not blocked:
         rebuild_charge_sessions(db, since=earliest)
     db.close()
@@ -878,6 +883,8 @@ def _reading_rebuild_response(db, since):
 def delete_charge_reading(reading_id):
     """Delete a single reading."""
     db = get_db()
+    if charge_guard.readings_locked(db, [reading_id]):
+        return charge_guard.conflict(db)
     row = db.execute("SELECT id, timestamp FROM charge_readings WHERE id = ?",
                      (reading_id,)).fetchone()
     if not row:
@@ -898,6 +905,8 @@ def delete_charge_reading(reading_id):
 def update_charge_reading(reading_id):
     data = request.get_json()
     db = get_db()
+    if charge_guard.readings_locked(db, [reading_id]) or charge_guard.locked(db, data.get("timestamp")):
+        return charge_guard.conflict(db)
 
     old = db.execute("SELECT timestamp FROM charge_readings WHERE id = ?",
                      (reading_id,)).fetchone()
@@ -911,7 +920,11 @@ def update_charge_reading(reading_id):
             val = data[field]
             if field in ("odometer", "meter_start", "meter_end", "kwh",
                          "tibber_price", "tibber_grundgebuehr", "soc"):
-                val = float(val) if val not in ("", None) else None
+                val = optional_number(val)
+            elif field == "timestamp":
+                val = checked_timestamp(val)
+            elif val is not None and not isinstance(val, str):
+                raise BadValue(field)
             sets.append(f"{field} = ?")
             params.append(val)
 
@@ -954,6 +967,8 @@ def update_charge_session(session_id):
     if not sess["is_external"] and not current_user.is_admin:
         db.close()
         return jsonify({"error": _t["charge_admin_rights_required"]}), 403
+    if charge_guard.locked(db, sess["start_time"], data.get("start_time")):
+        return charge_guard.conflict(db)
 
     allowed = ("start_time", "end_time", "total_kwh", "cost_total", "odometer", "note", "operator", "soc_start", "soc_end")
     sets = []
@@ -962,18 +977,29 @@ def update_charge_session(session_id):
         if field in data:
             val = data[field]
             if field in ("total_kwh", "cost_total", "odometer", "soc_start", "soc_end"):
-                val = float(val) if val not in ("", None) else None
+                val = optional_number(val)
+            elif field in ("start_time", "end_time"):
+                val = checked_timestamp(val)
+            elif val is not None and not isinstance(val, str):
+                raise BadValue(field)
             sets.append(f"{field} = ?")
             params.append(val)
 
-    # Mark manually corrected odometer/SoC so a later rebuild keeps them instead
+    # Mark manually corrected energy/odometer/SoC so a later rebuild keeps them instead
     # of reverting to NULL (the worker still backfills fields left empty). Clearing
     # a field drops its manual mark again.
     # Times entered by hand (from the invoice) are exact: the charging curve
     # uses exactly them and the stick refinement no longer moves them.
-    if any(f in data for f in ("odometer", "soc_start", "soc_end", "start_time", "end_time")):
+    if sets:
         existing = sess["manual_fields"] if "manual_fields" in sess.keys() else None
         manual = {f for f in (existing or "").split(",") if f}
+        if sess["is_external"]:
+            manual.add("edited")
+        if "total_kwh" in data:
+            if data["total_kwh"] in ("", None):
+                manual.discard("total_kwh")
+            elif float(data["total_kwh"]) != sess["total_kwh"]:
+                manual.add("total_kwh")
         for field in ("start_time", "end_time"):
             if field in data and data[field] not in ("", None) and data[field] != sess[field]:
                 manual.add(field)
@@ -994,14 +1020,11 @@ def update_charge_session(session_id):
     # the corrected energy. External sessions carry user-entered cost_total
     # instead, and reconstructed home charges deliberately keep
     # cost_pauschale = NULL (the print falls back to kwh × tariff).
-    if energy_changed and kwh is not None and not sess["is_external"] and sess["cost_pauschale"] is not None:
-        rate = fm.flat_rate(db, data.get("start_time") or sess["start_time"])
-        flat = round(kwh * rate, 4)
-        sets.append("cost_pauschale = ?")
-        params.append(flat)
-        if sess["cost_tibber"] is not None:
-            sets.append("cost_diff = ?")
-            params.append(round(flat - sess["cost_tibber"], 4))
+    if energy_changed and kwh is not None and not sess["is_external"]:
+        start = data.get("start_time") or sess["start_time"]
+        for field, value in charge_parts.corrected_totals(db, sess, kwh, start).items():
+            sets.append(f"{field} = ?")
+            params.append(value)
 
     # Keep measured duration when only metadata changes. Subtract UTC
     # instants, not local wall times, on daylight-saving transition days.
@@ -1039,6 +1062,8 @@ def update_charge_session_location(session_id):
     data = request.get_json()
     name = data.get("location_name", "").strip() or None
     db = get_db()
+    if charge_guard.sessions_locked(db, [session_id]):
+        return charge_guard.conflict(db)
     operator_name = None
     lat = None
     lon = None
@@ -1053,7 +1078,7 @@ def update_charge_session_location(session_id):
             operator_name = row["op_name"]
             lat = row["lat"]
             lon = row["lon"]
-    sets = ["location_name = ?"]
+    sets = ["location_name = ?", charge_estimates.MARK_EDITED]
     params = [name]
     if operator_name:
         sets.append("operator = ?")
@@ -1074,13 +1099,15 @@ def update_charge_session_location(session_id):
 def batch_update_charge_session_location():
     """Set location for multiple charge sessions at once."""
     data = request.get_json()
-    ids = data.get("ids", [])
+    ids = id_list(data.get("ids", []))
     name = data.get("location_name", "").strip() or None
     if not ids:
         lang = get_language()
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"ok": False, "error": _t["err_no_ids"]}), 400
     db = get_db()
+    if charge_guard.sessions_locked(db, ids):
+        return charge_guard.conflict(db)
     operator_name = None
     lat = None
     lon = None
@@ -1095,7 +1122,7 @@ def batch_update_charge_session_location():
             operator_name = row["op_name"]
             lat = row["lat"]
             lon = row["lon"]
-    sets = ["location_name = ?"]
+    sets = ["location_name = ?", charge_estimates.MARK_EDITED]
     base_params = [name]
     if operator_name:
         sets.append("operator = ?")
@@ -1136,7 +1163,7 @@ def merge_charge_sessions():
     the range of the old numbers ("246-249")."""
     import json as _json
     data = request.get_json(silent=True) or {}
-    ids = [int(i) for i in data.get("ids", []) if str(i).isdigit()]
+    ids = id_list(data.get("ids", []))
     if len(ids) < 2:
         return _fehler("charges_merge_need_two", 400)
     db = get_db()
@@ -1323,10 +1350,7 @@ def charge_gaps():
     """
     date_from = day(request.args.get("from"))
     date_to = day(request.args.get("to"))
-    try:
-        min_kwh = float(request.args.get("min_kwh", "0.05") or 0.05)
-    except (TypeError, ValueError):
-        min_kwh = 0.05
+    min_kwh = number(request.args.get("min_kwh") or 0.05)
     to_bound = (date_to + "T23:59:59") if date_to else ""
     db = get_db()
 
@@ -1403,9 +1427,11 @@ def charge_gaps():
     # the UI must say so clearly instead of failing silently.
     bu = db.execute("SELECT value FROM settings WHERE key = 'charge_billed_until'").fetchone()
     billed_until = (bu["value"] if bu and bu["value"] else "")
+    overlaps = charge_estimates.billed_overlaps(db, bfloor, date_from, date_to)
 
     db.close()
     return jsonify({
+        "billed_overlaps": overlaps,
         "gaps": gaps,
         "overcounts": overcounts,
         "total_kwh_missing": round(total_missing, 3),
@@ -1442,7 +1468,7 @@ def list_unassigned_readings():
 def batch_update_charge_session_vehicle():
     """Reassign vehicle_plate for multiple charge sessions."""
     data = request.get_json()
-    ids = data.get("ids", [])
+    ids = id_list(data.get("ids", []))
     plate = data.get("vehicle_plate", "").strip()
     lang = get_language()
     _t = _translations.get(lang, _translations["DE"])
@@ -1451,12 +1477,17 @@ def batch_update_charge_session_vehicle():
     if not plate:
         return jsonify({"ok": False, "error": _t["charge_no_plate"]}), 400
     db = get_db()
+    if charge_guard.sessions_locked(db, ids):
+        return charge_guard.conflict(db)
     veh = db.execute("SELECT plate FROM vehicles WHERE plate = ?", (plate,)).fetchone()
     if not veh:
         db.close()
         return jsonify({"ok": False, "error": _t["err_vehicle_not_found"]}), 404
     for sid in ids:
-        db.execute("UPDATE charge_sessions SET vehicle_plate = ? WHERE id = ?", (plate, sid))
+        db.execute(f"UPDATE charge_sessions SET vehicle_plate = ?, {charge_estimates.MARK_EDITED} WHERE id = ?",
+                   (plate, sid))
+        db.execute("UPDATE charge_readings SET vehicle_plate = ? WHERE session_id = ?", (plate, sid))
+    charge_estimates.reconcile(db)
     db.commit()
     db.close()
     return jsonify({"ok": True, "updated": len(ids)})
@@ -1467,6 +1498,8 @@ def batch_update_charge_session_vehicle():
 def delete_charge_session(session_id):
     """Delete charge session (external only)."""
     db = get_db()
+    if charge_guard.sessions_locked(db, [session_id]):
+        return charge_guard.conflict(db)
     sess = db.execute("SELECT * FROM charge_sessions WHERE id = ?", (session_id,)).fetchone()
     lang = get_language()
     _t = _translations.get(lang, _translations["DE"])
@@ -1489,7 +1522,7 @@ def delete_charge_session(session_id):
 @admin_required
 def charge_session_start():
     data = request.get_json()
-    val = int(data.get("value", 1))
+    val = integer(data.get("value"), low=1)
     db = get_db()
     db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('charge_session_start', ?)", (str(val),))
     db.commit()
@@ -1504,14 +1537,13 @@ def charge_billed_until():
     """Set (or clear) the 'billed until' cutoff date. Sessions on/before this
     date are frozen and never rebuilt. Strictly manual — never auto-set."""
     data = request.get_json() or {}
-    val = str(data.get("value", "")).strip()[:10]  # 'YYYY-MM-DD' or '' to clear
-    if val:
-        try:
-            datetime.fromisoformat(val)
-        except ValueError:
-            lang = get_language()
-            _t = _translations.get(lang, _translations["DE"])
-            return jsonify({"error": _t["err_invalid_date"]}), 400
+    # Only the explicit empty string from the Clear action may remove a lock.
+    # The next day's start must exist for the inclusive cutoff to work.
+    val = data.get("value")
+    if val != "" and (not isinstance(val, str) or day(val) != val or val == "9999-12-31"):
+        lang = get_language()
+        _t = _translations.get(lang, _translations["DE"])
+        return jsonify({"error": _t["err_invalid_date"]}), 400
     db = get_db()
     db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('charge_billed_until', ?)", (val,))
     db.commit()
@@ -1527,7 +1559,7 @@ def charge_rebuild():
     # because not every session of the whole period + its Influx SoC queries run
     # again. Used by gap-filling, which only backfills one specific charge.
     data = request.get_json(silent=True) or {}
-    since = (data.get("since") or "").strip() or None
+    since = checked_timestamp(data["since"]) if data.get("since") not in (None, "") else None
     db = get_db()
     # The rebuild itself never touches billed sessions — but the CALLER asked
     # for `since`; when part of that range lies before the freeze, say so
@@ -1568,7 +1600,7 @@ def charge_recalc():
     next_num = (maxn_row["m"] + 1) if (maxn_row and maxn_row["m"] is not None) else start_num
     for s in db.execute(
         "SELECT id FROM charge_sessions WHERE is_external = 0 AND session_number IS NULL "
-        "ORDER BY datetime(start_time)"
+        "AND (? IS NULL OR datetime(start_time)>=datetime(?)) ORDER BY datetime(start_time)", (floor, floor)
     ).fetchall():
         db.execute("UPDATE charge_sessions SET session_number = ? WHERE id = ?",
                    (str(next_num), s['id']))
@@ -1576,7 +1608,8 @@ def charge_recalc():
     # External sessions never carry a number — except the "TM-…" marker of a
     # TeslaMate import, which tells the energy model its kWh are battery side.
     db.execute("UPDATE charge_sessions SET session_number = NULL WHERE is_external = 1 "
-               "AND (session_number IS NULL OR session_number NOT LIKE 'TM-%')")
+               "AND session_number NOT LIKE 'TM-%' AND (? IS NULL OR datetime(start_time)>=datetime(?))",
+               (floor, floor))
 
     # Recalculate distances — read the full chain so each session sees its
     # successor, but never overwrite the distance of a frozen/billed session.
@@ -1621,7 +1654,7 @@ def charge_import():
         _t = _translations.get(lang, _translations["DE"])
         return jsonify({"error": _t["err_no_file"]}), 400
 
-    text = f.read().decode("utf-8-sig")
+    text = csv_text(f.read())
     reader = csv.DictReader(io.StringIO(text))
 
     db = get_db()
@@ -1629,13 +1662,24 @@ def charge_import():
     skipped = 0
     errors = []
     min_ts = None  # earliest imported reading → scope the rebuild
+    boundary = _billed_floor(db)
 
     for i, row in enumerate(reader, start=2):
-        timestamp = row.get("Datum", "").strip()
+        timestamp = (row.get("Datum") or "").strip()
         if not timestamp:
             continue
+        try:
+            checked_timestamp(timestamp)
+        except BadValue:
+            skipped += 1
+            errors.append(f"Row {i}: invalid timestamp")
+            continue
+        if charge_guard.before(boundary, timestamp):
+            skipped += 1
+            errors.append(f"Row {i}: within billed period")
+            continue
 
-        vehicle = row.get("Auto", "").strip()
+        vehicle = (row.get("Auto") or "").strip()
         if not vehicle or vehicle.lower() in ("free", "error"):
             skipped += 1
             continue
@@ -1645,17 +1689,23 @@ def charge_import():
             skipped += 1
             continue
 
-        # Duplicate check: same timestamp + vehicle
-        existing = db.execute(
-            "SELECT id FROM charge_readings WHERE timestamp = ? AND vehicle_plate = ?",
-            (timestamp, vehicle)
-        ).fetchone()
-        if existing:
+        meter_start = _parse_german_num(row.get("Zaehlerstand_Anfang", ""))
+        meter_end = _parse_german_num(row.get("Zaehlerstand_Ende", ""))
+        # Repeated local times on the autumn clock change can represent
+        # distinct intervals. A meter interval is shared across vehicles.
+        duplicate = db.execute(
+            """SELECT 1 FROM charge_readings WHERE timestamp = ? AND vehicle_plate = ?
+               AND (meter_start IS NULL OR meter_end IS NULL OR ? IS NULL OR ? IS NULL
+                    OR (meter_start = ? AND meter_end = ?))""",
+            (timestamp, vehicle, meter_start, meter_end, meter_start, meter_end)).fetchone()
+        if not duplicate and meter_start is not None and meter_end is not None and meter_end > meter_start:
+            duplicate = db.execute(
+                """SELECT 1 FROM charge_readings WHERE meter_end > ? + 0.000001
+                   AND meter_start < ? - 0.000001 LIMIT 1""", (meter_start, meter_end)).fetchone()
+        if duplicate:
             skipped += 1
             continue
 
-        meter_start = _parse_german_num(row.get("Zaehlerstand_Anfang", ""))
-        meter_end = _parse_german_num(row.get("Zaehlerstand_Ende", ""))
         tibber_price = _parse_german_num(row.get("Tibber_Preis_kWh", ""))
         tibber_grund = _parse_german_num(row.get("Tibber_Grundgebuehr_15m", ""))
         odometer = _parse_german_num(row.get("Odometer", ""))
@@ -1676,9 +1726,9 @@ def charge_import():
 
     db.commit()
 
-    # Rebuild sessions after import — scoped to the imported range (never touches
-    # billed/older sessions). Falls back to full when nothing usable was found.
-    rebuild_charge_sessions(db, since=min_ts)
+    # Only inserted readings require a rebuild. A rejected file must leave the ledger alone.
+    if min_ts is not None:
+        rebuild_charge_sessions(db, since=min_ts)
     db.close()
 
     return jsonify({
@@ -1796,8 +1846,15 @@ def charge_external_beleg():
 def _soc_oder_none(wert):
     if wert in ("", None):
         return None
-    soc = float(wert)
-    return soc if 0 <= soc <= 100 else None
+    # Optional text from a receipt may not be a number. Drop unreadable
+    # entries, but reject explicit non-finite numeric inputs.
+    try:
+        soc = float(wert)
+    except (TypeError, ValueError):
+        return None
+    except OverflowError:
+        raise BadValue("soc") from None
+    return soc if 0 <= number(soc) <= 100 else None
 
 
 @charges_bp.route("/api/charge/external", methods=["POST"])
@@ -1810,49 +1867,44 @@ def charge_external():
     if not data:
         return jsonify({"error": "JSON expected"}), 400
 
-    vehicle = str(data.get("vehicle_plate", "")).strip()
-    kwh = float(data.get("kwh", 0) or 0)
+    if not isinstance(data.get("vehicle_plate", ""), str):
+        raise BadValue("vehicle_plate")
+    vehicle = data.get("vehicle_plate", "").strip()
+    kwh = optional_number(data.get("kwh")) or 0.0
     if not vehicle or kwh <= 0:
         return jsonify({"error": _t["charge_vehicle_kwh_required"]}), 400
 
     timestamp = data.get("timestamp", "")
     end_time = data.get("end_time", "") or timestamp
-    odometer = float(data["odometer"]) if data.get("odometer") not in ("", None) else None
-    cost_total = float(data["cost_total"]) if data.get("cost_total") not in ("", None) else None
+    try:
+        if not all(isinstance(t, str) and len(t.strip()) >= 16 for t in (timestamp, end_time)):
+            raise ValueError
+        dt_start, dt_end = _parse_local(timestamp), _parse_local(end_time)
+    except (ValueError, OverflowError):
+        return jsonify({"error": _t["err_invalid_date"], "field": "timestamp"}), 400
+    odometer = optional_number(data.get("odometer"))
+    cost_total = optional_number(data.get("cost_total"))
     note = str(data.get("note", "")).strip() or None
     location_name = str(data.get("location_name") or "").strip()[:120] or None
-    try:
-        soc_start = _soc_oder_none(data.get("soc_start"))
-        soc_end = _soc_oder_none(data.get("soc_end"))
-    except (TypeError, ValueError):
-        soc_start = soc_end = None
+    soc_start = _soc_oder_none(data.get("soc_start"))
+    soc_end = _soc_oder_none(data.get("soc_end"))
 
     # Calculate duration and average power
-    duration_minutes = None
-    avg_kw = None
-    if timestamp and end_time:
-        from datetime import datetime
-        fmt = "%Y-%m-%d %H:%M"
-        try:
-            dt_start = datetime.strptime(timestamp[:16], fmt)
-            dt_end = datetime.strptime(end_time[:16], fmt)
-            duration_minutes = max(0, int((dt_end - dt_start).total_seconds() / 60))
-            if duration_minutes > 0:
-                avg_kw = round(kwh / (duration_minutes / 60), 2)
-        except ValueError:
-            log.warning("external charge: duration/avg_kw calc failed (start=%r end=%r) — left unset",
-                        timestamp, end_time)
-
+    duration_minutes = max(0, int((dt_end.timestamp() - dt_start.timestamp()) / 60))
+    avg_kw = round(kwh * 60 / duration_minutes, 2) if duration_minutes else None
     db = get_db()
+    if charge_guard.locked(db, timestamp):
+        return charge_guard.conflict(db)
     vehicle = resolve_vehicle_plate(db, vehicle) or vehicle
 
     # Derselbe Beleg zweimal eingefügt: gleiche Ladung (Fahrzeug, Start auf
     # zehn Minuten, kWh) legt keine zweite Sitzung an.
-    doppelt = db.execute(
-        """SELECT id FROM charge_sessions WHERE is_external = 1 AND vehicle_plate = ?
+    matches = db.execute(
+        """SELECT * FROM charge_sessions WHERE is_external = 1 AND vehicle_plate = ?
            AND abs(strftime('%s', start_time) - strftime('%s', ?)) < 600
            AND abs(total_kwh - ?) < 0.05""",
-        (vehicle, timestamp, round(kwh, 3))).fetchone() if timestamp else None
+        (vehicle, timestamp, round(kwh, 3))).fetchall()
+    doppelt = next((r for r in matches if not charge_estimates.estimated(r)), None)
     if doppelt:
         db.close()
         return jsonify({"ok": True, "duplicate": True, "id": doppelt["id"]})
@@ -1887,14 +1939,14 @@ def charge_external():
         INSERT INTO charge_sessions
         (session_number, is_external, vehicle_plate, start_time, end_time,
          total_kwh, duration_minutes, avg_kw, odometer, cost_total, note, soc_start, soc_end,
-         location_name)
-        VALUES (NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         location_name, manual_fields)
+        VALUES (NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'edited')
     """, (vehicle, timestamp, end_time,
           round(kwh, 3), duration_minutes, avg_kw, odometer, cost_total, note, soc_start, soc_end,
           location_name))
 
     # Auto-create vehicle only for a text that matches no plate and no name
-    if resolve_vehicle_plate(db, vehicle) is None:
+    if resolve_vehicle_plate(db, vehicle) is None and vehicle.casefold() not in vehicle_trash.reserved_plates(db):
         db.execute("INSERT OR IGNORE INTO vehicles (plate) VALUES (?)", (vehicle,))
 
     # Recalc distances — scoped to this charge's period (never touches billed ones)
@@ -1917,15 +1969,17 @@ def refine_external_times(db, plate, device, days=7):
     rows = db.execute(
         """SELECT id, start_time, end_time, soc_start, soc_end, total_kwh, manual_fields
            FROM charge_sessions
-           WHERE vehicle_plate = ? AND is_external = 1 AND cost_total IS NULL
+           WHERE vehicle_plate = ? AND is_external = 1 AND cost_total IS NULL AND session_number IS NULL
              AND start_time IS NOT NULL AND end_time IS NOT NULL
+             AND soc_start IS NOT NULL AND soc_end IS NOT NULL
              AND datetime(start_time) >= datetime('now', ?)
              AND datetime(end_time) <= datetime('now', 'localtime', '-1 hour')""",
         (plate, f"-{int(days)} days")).fetchall()
     changed = 0
+    boundary = _billed_floor(db)
     for r in rows:
         manual = {f for f in (r["manual_fields"] or "").split(",") if f}
-        if manual & {"start_time", "end_time", "refined"}:
+        if charge_guard.before(boundary, r["start_time"]) or manual - {"estimated"}:
             continue
         s, e = charge_profile._local(r["start_time"]), charge_profile._local(r["end_time"])
         if s is None or e is None or e <= s:
@@ -1961,6 +2015,7 @@ def detect_external_from_trips(db):
     """
     vehicles = db.execute("SELECT plate, device FROM vehicles WHERE device IS NOT NULL AND device != ''").fetchall()
     created = 0
+    boundary = _billed_floor(db)
 
     for vehicle in vehicles:
         plate = vehicle['plate']
@@ -1992,14 +2047,16 @@ def detect_external_from_trips(db):
 
             window_start = t_before['end_time']
             window_end   = t_after['start_time']
+            if charge_guard.before(boundary, window_start):
+                continue
 
             # Already a session in this time window? (datetime() normalizes T/Z formats)
             existing = db.execute("""
                 SELECT id FROM charge_sessions
                 WHERE vehicle_plate = ?
                   AND datetime(start_time) < datetime(?)
-                  AND (end_time IS NULL OR datetime(end_time) > datetime(?))
-            """, (plate, window_end, window_start)).fetchone()
+                  AND (datetime(end_time) > datetime(?) OR datetime(start_time) >= datetime(?))
+            """, (plate, window_end, window_start, window_start)).fetchone()
             if existing:
                 continue
 
@@ -2011,7 +2068,10 @@ def detect_external_from_trips(db):
 
             lat = t_before['end_lat']
             lon = t_before['end_lon']
-            loc = match_charge_location(db, lat, lon) or match_location(db, lat, lon)
+            station = match_charge_location(db, lat, lon)
+            if station and station["is_home"] and charge_estimates.pending_meter(db, window_start, window_end):
+                continue
+            loc = station or match_location(db, lat, lon)
             loc_name = loc['name'] if loc else None
             odometer = t_before['odo_end']
 
@@ -2037,8 +2097,8 @@ def detect_external_from_trips(db):
                 INSERT INTO charge_sessions
                 (session_number, is_external, vehicle_plate, start_time, end_time,
                  total_kwh, duration_minutes, avg_kw, odometer, lat, lon, location_name, note,
-                 soc_start, soc_end)
-                VALUES (NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 soc_start, soc_end, manual_fields)
+                VALUES (NULL, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'estimated')
             """, (plate, window_start, window_end, kwh, duration_min, avg_kw,
                   odometer, lat, lon, loc_name, note, soc_before, soc_after))
             created += 1
@@ -2053,21 +2113,8 @@ def detect_external_from_trips(db):
         except Exception:
             log.exception("refine external charge times failed for %s", vehicle['plate'])
 
-    # Clean up duplicates: external sessions with overlapping time windows (same plate)
-    # → delete the newer one (higher ID)
-    dupes = db.execute("""
-        SELECT a.id FROM charge_sessions a
-        JOIN charge_sessions b ON a.vehicle_plate = b.vehicle_plate
-          AND a.id > b.id
-          AND a.is_external = 1 AND b.is_external = 1
-          AND datetime(a.start_time) < datetime(b.end_time)
-          AND (a.end_time IS NULL OR datetime(a.end_time) > datetime(b.start_time))
-    """).fetchall()
-    if dupes:
-        ids = [r['id'] for r in dupes]
-        db.execute(f"DELETE FROM charge_sessions WHERE id IN ({','.join('?'*len(ids))})", ids)
-        db.commit()
-        log.info("detect_external: %d duplicates removed", len(ids))
+    with db:
+        charge_estimates.reconcile(db)
 
     return created
 

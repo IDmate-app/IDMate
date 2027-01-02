@@ -29,6 +29,7 @@ from flask import Blueprint, jsonify, render_template, request
 from flask_login import login_required
 
 from app import _vehicle_state, active_vehicle, get_db, log
+from input_checks import integer
 
 route_bp = Blueprint("route", __name__)
 
@@ -50,14 +51,16 @@ DEPART_MAX_S = 14 * 86400
 DB_LINE_POINTS = 1500
 
 _last_search = [0.0]
+_search_lock = threading.Lock()
 
 
 def _turn():
     """The public Nominatim takes at most one request a second (search and reverse share it)."""
-    wait = 1.1 - (time.time() - _last_search[0])
-    if wait > 0:
-        time.sleep(wait)
-    _last_search[0] = time.time()
+    with _search_lock:
+        wait = 1.1 - (time.monotonic() - _last_search[0])
+        if 0 < wait <= 1.1:
+            time.sleep(wait)
+        _last_search[0] = time.monotonic()
 
 
 def _now_iso():
@@ -452,7 +455,7 @@ def send():
         v = active_vehicle(db)
         if v is None:
             return jsonify({"error": "no_vehicle"}), 400
-        row = db.execute("SELECT id FROM route_plans WHERE id = ? AND vehicle_id = ?", (body.get("id"), v["id"])).fetchone()
+        row = db.execute("SELECT id FROM route_plans WHERE id = ? AND vehicle_id = ?", (integer(body.get("id")), v["id"])).fetchone()
         if row is None:
             return jsonify({"error": "not_found"}), 404
         n = body.get("way", 0)

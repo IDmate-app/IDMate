@@ -315,6 +315,7 @@ def coverage(now=None, dwd_map=None):
     base, _t = _frame_times(now)
     img = _dwd_frame(base, base, dwd_map or _dwd_map)
     if img is None:
+        _down_until["dwd"] = now + FAIL_S
         return _mask
     return _mask_from(img, _dwd_frame_box()[0], now)
 
@@ -496,6 +497,8 @@ def compute(lat, lon, radius_km, now=None, dwd_map=None, rv_frames=None, rv_tile
     with ThreadPoolExecutor(max_workers=6) as ex:
         if use_dwd and now >= _down_until["dwd"]:
             dwd_imgs = dict(zip(times, ex.map(lambda t: _dwd_frame(t, base, dwd_map), times)))
+            if dwd_imgs and all(img is None for img in dwd_imgs.values()):
+                _down_until["dwd"] = now + FAIL_S
         rv_imgs = dict(zip(rv_keys, ex.map(one_rv, list(rv_keys))))
 
     frames = []

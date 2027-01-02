@@ -102,7 +102,8 @@ def trip_mmh(hourlies, start, end):
 
 def run(db, tz, now=None, fetch=_fetch, pause=PAUSE_S, days=None):
     """Fill trips.rain_mmh / rain_level for trips old enough for the archive
-    and not looked at before. Returns the number of trips filled."""
+    and not looked at before. A missing measurement gets another chance
+    after a week, while a measured zero is final. Returns the number filled."""
     if not config.WIND_SOURCE:
         return 0
     now = now or datetime.now(timezone.utc)
@@ -110,7 +111,9 @@ def run(db, tz, now=None, fetch=_fetch, pause=PAUSE_S, days=None):
     newest, oldest = now - timedelta(days=MIN_AGE_DAYS), now - timedelta(days=days)
     trips, points = [], {}
     for r in db.execute("SELECT id, start_time, end_time, start_lat, start_lon, end_lat, end_lon FROM trips "
-                        "WHERE rain_checked IS NULL AND start_lat IS NOT NULL AND start_lon IS NOT NULL").fetchall():
+                        "WHERE (rain_checked IS NULL OR (rain_mmh IS NULL AND rain_checked <= ?)) "
+                        "AND start_lat IS NOT NULL AND start_lon IS NOT NULL",
+                        (int(now.timestamp()) - 7 * 86400,)).fetchall():
         t0, t1 = _utc(r["start_time"], tz), _utc(r["end_time"], tz)
         if not t0 or not oldest <= t0 <= newest:
             continue

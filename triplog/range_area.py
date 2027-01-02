@@ -167,7 +167,7 @@ def _no_long_ferries(gj, lat, lon, kms):
         return ferries.drop_long_ferry_parts(gj, lat, lon, kms)
     except Exception as e:
         log.warning("range area: long ferry filter failed: %s", e)
-        return gj
+        return None
 
 
 def render_if_due(db, device, lat, lon, kms, dirs=None, now=None, refine=None, field_fn=None):
@@ -222,7 +222,8 @@ def render_if_due(db, device, lat, lon, kms, dirs=None, now=None, refine=None, f
             field = field_fn()
         except Exception as e:
             log.warning("range area: routes to the edge failed: %s", e)
-            field = None
+            _fail_at[device] = now
+            return "failed"
     if field:
         dirs = field.get("dirs") or dirs
     elif refine and dirs:
@@ -245,14 +246,16 @@ def render_if_due(db, device, lat, lon, kms, dirs=None, now=None, refine=None, f
         # the inner contour (the shortest range of any bearing, by road)
         # stays whole — peninsulas and islands behind a bay
         safe = range_field.safe_km(field)
-        want = sorted({min(range_field.mask_km(field), MAX_KM)} | ({safe} if safe else set()))
+        want = sorted({min(range_field.mask_km(field), MAX_KM)} | ({min(safe, MAX_KM)} if safe else set()))
         mask, err = compute(lat, lon, want)
         if mask is not None:
             mask = _no_long_ferries(mask, lat, lon, want)
+        if mask is not None:
             gj = range_field.compose(mask, field["rim"], lat, lon, safe=safe, places=field.get("places"))
         if gj is None:
             log.info("range area: no area from the routes, falling back to contours")
     if gj is None:
+        req = sorted({min(k, MAX_KM) for k in req})
         gj, err = compute(lat, lon, req)
         if gj is not None:
             gj = _no_long_ferries(gj, lat, lon, req)

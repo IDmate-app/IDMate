@@ -153,3 +153,18 @@ def test_short_waitress_queue_is_no_finding(client):
     logging.getLogger("waitress.queue").warning("Task queue depth is %d", 12)
     assert diagnose.log_check()["level"] == "warn"
     diagnose.LOG_RING.clear()
+
+
+def test_failed_job_does_not_leave_the_export_running(client, monkeypatch):
+    from blueprints import diagnostics
+    monkeypatch.setattr(diagnostics, "_job", {})
+    path = "/api/admin/diagnostics/export"
+    assert client.post(path + "/start", json={"from": 20270101}).status_code == 400
+    assert client.get(path + "/status").json.get("state") != "running"
+
+    def unavailable(self):
+        raise RuntimeError("no worker available")
+
+    monkeypatch.setattr(diagnostics.threading.Thread, "start", unavailable)
+    assert client.post(path + "/start", json={}).status_code == 503
+    assert client.get(path + "/status").json["state"] == "error"

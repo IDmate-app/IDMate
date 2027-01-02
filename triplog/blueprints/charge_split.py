@@ -4,6 +4,7 @@ from flask import Blueprint, jsonify, request
 
 import charge_parts as cp
 import detector
+from input_checks import BadValue, checked_timestamp
 from app import _translations, admin_required, get_db, get_language, session_soc
 
 charge_split_bp = Blueprint("charge_split", __name__)
@@ -24,7 +25,10 @@ def _run(work):
 @charge_split_bp.route("/api/charge/sessions/<int:session_id>/split", methods=["POST"])
 @admin_required
 def split_charge(session_id):
-    at = [str(a) for a in (request.get_json(silent=True) or {}).get("at") or []]
+    at = (request.get_json(silent=True) or {}).get("at", [])
+    if not isinstance(at, list):
+        raise BadValue("at")
+    at = [checked_timestamp(a) for a in at]
 
     def work(db):
         v = db.execute("SELECT v.device FROM vehicles v JOIN charge_sessions cs ON cs.vehicle_plate = v.plate "

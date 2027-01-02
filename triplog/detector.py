@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import config
+import charge_guard
 
 LOCAL_TZ = config.LOCAL_TZ    # TIMEZONE / TZ, default Europe/Berlin
 
@@ -942,18 +943,29 @@ def save_trips(db, trips, *, insert_only=False, commit=True):
     locations = db.execute("SELECT * FROM locations").fetchall()
     new = 0
     for t in trips:
+        # Only an explicit administrator rescan may restore a deleted trip.
+        excluded = ("FROM deleted_trip_windows WHERE device = ? AND datetime(start_time) < datetime(?) "
+                    "AND datetime(end_time) > datetime(?)")
+        interval = (t["device"], t["end_time"], t["start_time"])
+        if not insert_only and db.execute("SELECT 1 " + excluded, interval).fetchone():
+            continue
         # Duplicate check: overlap with existing trip in same time window
         # (exact start_time match is not enough — timestamps may slightly differ)
-        existing = db.execute(
+        overlaps = db.execute(
             """SELECT id, start_time, end_time, odo_start, odo_end, soc_start, soc_end,
                       distance_km, is_manual, manual_fields
                FROM trips WHERE device = ?
                AND datetime(start_time) < datetime(?)
-               AND datetime(end_time)   > datetime(?)""",
+               AND datetime(end_time)   > datetime(?) LIMIT 2""",
             (t["device"], t["end_time"], t["start_time"]),
-        ).fetchone()
+        ).fetchall()
+        if len(overlaps) > 1:
+            continue  # never extend a trip through another one
+        existing = overlaps[0] if overlaps else None
         if existing and insert_only:
             continue
+        if insert_only:
+            db.execute("DELETE " + excluded, interval)
         if existing:
             # Start/end set by hand in the gap editor (or a trip filled in by
             # hand) is authoritative: the scan must not move that side again.
@@ -1045,6 +1057,11 @@ def save_trips(db, trips, *, insert_only=False, commit=True):
                ORDER BY end_time DESC LIMIT 1""",
             (t["device"], t["start_time"], cutoff, t["start_time"], config.MERGE_GAP_MIN),
         ).fetchone()
+        if split and db.execute(
+                """SELECT 1 FROM trips WHERE device = ? AND end_time > ? AND start_time < ?
+                   UNION ALL SELECT 1 FROM deleted_trip_windows WHERE device = ? AND end_time > ? AND start_time < ?""",
+                (t["device"], split["end_time"], t["start_time"]) * 2).fetchone():
+            split = None
         # A dead zone (tunnel) never raises the SoC: with a rise of
         # SOC_JUMP_MIN in between the car was charged — two trips, so the
         # charge between them can be found (detect_external_from_trips).
@@ -1203,8 +1220,8 @@ def auto_categorize(db):
     result = db.execute(
         """UPDATE trips SET purpose = ?
            WHERE (purpose IS NULL OR purpose = '')
-             AND start_time < datetime('now', '-7 days')""",
-        (priv_name,),
+             AND datetime(start_time) < datetime(?)""",
+        (priv_name, (datetime.now(LOCAL_TZ) - timedelta(days=7)).replace(tzinfo=None).isoformat()),
     )
     if result.rowcount > 0:
         db.commit()
@@ -1232,9 +1249,11 @@ def cleanup_db(db):
     # are user-paid energy data; losing them is a billing problem. Once unlinked
     # they surface in the readings editor's "unassigned" view so they can
     # be reassigned (and the next rebuild picks them up).
+    boundary = charge_guard.floor(db)
     r4 = db.execute(
         "UPDATE charge_readings SET session_id = NULL WHERE session_id IS NOT NULL "
-        "AND session_id NOT IN (SELECT id FROM charge_sessions)"
+        "AND session_id NOT IN (SELECT id FROM charge_sessions) "
+        "AND (? IS NULL OR datetime(timestamp)>=datetime(?))", (boundary, boundary)
     )
     total = r1.rowcount + r2.rowcount + r3.rowcount + r4.rowcount + r5.rowcount
     if total > 0:

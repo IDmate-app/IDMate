@@ -105,7 +105,7 @@ def ensure(db, lat, lon, radius_km, now=None):
     have = {r["key"]: r["fetched"] for r in db.execute(
         "SELECT key, fetched FROM wind_points WHERE fetched >= ?", (now - REFRESH_S,))}
     todo = [p for p in pts if _key(p) not in have]
-    done = 0
+    fetched = []
     for i in range(0, len(todo), BATCH):
         batch = todo[i:i + BATCH]
         try:
@@ -116,9 +116,11 @@ def ensure(db, lat, lon, radius_km, now=None):
             log.warning("wind: forecast fetch failed (%s) — next try in 30 min", e)
             break
         for p, d in zip(batch, rows):
-            db.execute("INSERT OR REPLACE INTO wind_points (key, lat, lon, fetched, data) "
-                       "VALUES (?, ?, ?, ?, ?)", (_key(p), p[0], p[1], now, json.dumps(d)))
-        done += len(batch)
+            fetched.append((_key(p), p[0], p[1], now, json.dumps(d)))
+    done = len(fetched)
+    db.executemany("INSERT INTO wind_points (key, lat, lon, fetched, data) VALUES (?, ?, ?, ?, ?) "
+                   "ON CONFLICT(key) DO UPDATE SET fetched=excluded.fetched, data=excluded.data "
+                   "WHERE excluded.fetched >= fetched", fetched)
     # forget points nobody has needed for two days
     db.execute("DELETE FROM wind_points WHERE fetched < ?", (now - 2 * 86400,))
     db.commit()

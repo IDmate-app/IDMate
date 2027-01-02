@@ -265,6 +265,10 @@ def _iso(dt):
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+class _ProfileRows(list):
+    complete = True
+
+
 def fetch_rows(device, windows, client=None):
     """Stick rows inside the windows, expanded (delta compression resolved)."""
     own = client is None
@@ -272,7 +276,7 @@ def fetch_rows(device, windows, client=None):
     if not client:
         return []
     fields = " or ".join(f'r._field == "{f}"' for f in QUERY_FIELDS)
-    out = []
+    out = _ProfileRows()
     try:
         for s, e in windows:
             q = (f'from(bucket: "{config.INFLUX_BUCKET}")\n'
@@ -289,6 +293,7 @@ def fetch_rows(device, windows, client=None):
                         row["_time"] = rec.get_time()
                         raw.append(row)
             except Exception:
+                out.complete = False
                 log.warning("charge profile: window %s..%s failed", s, e, exc_info=True)
                 continue
             # each window on its own: a value must not carry over from a far earlier charge
@@ -519,8 +524,9 @@ def _built(db, device, plate):
     for kind in ("dc", "ac"):
         result[kind] = build_profile(rows, kind)
         result[kind]["windows"] = len(windows)
-    with _cache_lock:
-        _cache[device] = (time.time(), sig, result)
+    if rows and getattr(rows, "complete", True):
+        with _cache_lock:
+            _cache[device] = (time.time(), sig, result)
     return result
 
 

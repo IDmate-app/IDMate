@@ -1472,6 +1472,7 @@
       cgaps_ref_before: {{ t.admin_cgaps_ref_before | tojson }},
       cgaps_ref_after: {{ t.admin_cgaps_ref_after | tojson }},
       cgaps_missing: {{ t.admin_cgaps_missing | tojson }},
+      cgaps_billed_overlaps: {{ t.admin_cgaps_billed_overlaps | tojson }},
       cgaps_overcount: {{ t.admin_cgaps_overcount | tojson }},
       cgaps_unassigned: {{ t.admin_cgaps_unassigned | tojson }},
       cgaps_cutoff_label: {{ t.admin_cgaps_cutoff_label | tojson }},
@@ -2257,7 +2258,7 @@
       if (field && prefill.keep_address) {
         const name = prefill[TAG_COL[field]];
         const dir = prefill[DIR_COL[field]] || DIR_ARRIVAL;
-        if (!await confirmModal(T.pick_assign_confirm.replace('{0}', l.name).replace('{1}', name))) return;
+        if (!await confirmModal(T.pick_assign_confirm.replace('{0}', () => l.name).replace('{1}', () => name))) return;
         const cur = tagValue(l, field) === name ? tagDirs(l, field) : 0;
         const res = await fetch(`/api/locations/${l.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ [TAG_COL[field]]: name, [DIR_COL[field]]: cur | dir }) });
@@ -2266,7 +2267,7 @@
         load();
         return;
       }
-      if (!await confirmModal(T.pick_open_confirm.replace('{0}', l.name))) return;
+      if (!await confirmModal(T.pick_open_confirm.replace('{0}', () => l.name))) return;
       closeLocDetail();
       showLocation(l.id);
     }
@@ -2985,7 +2986,7 @@
       const detail = document.getElementById('locDetail');
       detail.innerHTML = `
         <div class="loc-detail">
-          <h4>${prefill && prefill.alias_of ? T.alias_new_title.replace('{0}', esc(prefill.name || '')) : (prefill && prefill.keep_address ? simpleGeofenceTitle(prefill) : T.new_location_title)}</h4>
+          <h4>${prefill && prefill.alias_of ? T.alias_new_title.replace('{0}', () => esc(prefill.name || '')) : (prefill && prefill.keep_address ? simpleGeofenceTitle(prefill) : T.new_location_title)}</h4>
           <div class="loc-mapbox"><div class="loc-map" id="locMap"></div>
           ${locShapeControls(false)}</div>
           <input type="hidden" id="locPolyCoords" value="">
@@ -3540,7 +3541,7 @@
       function devInput(vid, cur) {
         const missing = cur && !influxDevices.has(cur) && influxDevices.size > 0;
         const border = missing ? '1px solid var(--danger)' : '1px solid var(--border)';
-        const title = missing ? T.device_not_in_influx.replace('{0}', cur).replace('{1}', [...influxDevices].join(', ')) : T.influx_device_tag;
+        const title = missing ? T.device_not_in_influx.replace('{0}', () => cur).replace('{1}', () => [...influxDevices].join(', ')) : T.influx_device_tag;
         return `<input list="devHints" value="${esc(cur || '')}" placeholder="device tag" title="${esc(title)}" aria-label="${T.influx_device_tag}" style="width:100px;padding:0.25rem 0.4rem;border-radius:4px;border:${border};background:var(--bg);color:var(--text-1);font-size:0.8rem" data-onchange="updateVehicleEv" data-args='[${vid}, "device"]'>`;
       }
       function plateOpts(cur) {
@@ -3615,7 +3616,7 @@
     async function deleteVehicle(id, name) {
       // Server-built text: name, plate, device and the trips/charges count,
       // so two vehicles with the same label can't be mixed up.
-      let msg = T.confirm_delete_vehicle.replace('{0}', name);
+      let msg = T.confirm_delete_vehicle.replace('{0}', () => name);
       try {
         const p = await fetch(`/api/vehicles/${id}/delete-preview`);
         if (p.ok) msg = (await p.json()).message || msg;
@@ -3774,7 +3775,7 @@
     }
 
     async function deleteUser(id, name) {
-      if (!await confirmModal(T.confirm_delete_user.replace('{0}', name))) return;
+      if (!await confirmModal(T.confirm_delete_user.replace('{0}', () => name))) return;
       const res = await fetch(`/api/admin/users/${id}`, { method: 'DELETE' });
       const data = await res.json();
       if (data.error) return toast(data.error, 'error');
@@ -3807,7 +3808,7 @@
     let _resetPwTarget = null;
     function resetPw(id, name) {
       _resetPwTarget = { id, name };
-      document.getElementById('resetPwTitle').textContent = T.prompt_new_password.replace('{0}', name);
+      document.getElementById('resetPwTitle').textContent = T.prompt_new_password.replace('{0}', () => name);
       const inp = document.getElementById('resetPwInput');
       inp.value = '';
       document.getElementById('resetPwModal').classList.add('open');
@@ -6182,6 +6183,11 @@
         const items = oc.map(o => `#${esc(String(o.num || o.id))} (+${o.excess.toFixed(2)} kWh)`).join(', ');
         head += `${head ? '<br>' : ''}<span style="color:var(--warn)">${T.cgaps_overcount}: ${items}</span>`;
       }
+      const billed = d.billed_overlaps || [];
+      if (billed.length) {
+        const items = billed.map(o => esc(`${o.plate} · ${o.time} · #${o.id} / #${o.other_id} (${o.kwh ?? '?'} / ${o.other_kwh ?? '?'} kWh)`));
+        head += `${head ? '<br>' : ''}<span style="color:var(--warn)">${T.cgaps_billed_overlaps}</span><br>${items.join('<br>')}`;
+      }
       msg.innerHTML = head;
       if (!_chargeGaps.length) {
         list.innerHTML = `<div style="padding:1rem;color:var(--text-2);font-size:0.85rem;text-align:center">${T.cgaps_none}</div>`;
@@ -7329,7 +7335,7 @@
       if (!from_plate || !to_plate || from_plate === to_plate) {
         msg.style.color = TC.danger; msg.textContent = '{{ t.admin_teslamate_reassign_invalid }}'; return;
       }
-      if (!await confirmModal('{{ t.admin_teslamate_reassign_confirm }}'.replace('{0}', from_plate).replace('{1}', to_plate))) return;
+      if (!await confirmModal('{{ t.admin_teslamate_reassign_confirm }}'.replace('{0}', () => from_plate).replace('{1}', () => to_plate))) return;
       const r = await fetch('/api/admin/teslamate/charges-reassign', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ from_plate, to_plate })

@@ -34,7 +34,7 @@ try:
 except ImportError:
     _TOTP_AVAILABLE = False
 
-from flask import Flask, render_template, request, jsonify, Response, redirect, url_for, session, send_from_directory, abort, g
+from flask import Flask, Request, render_template, request, jsonify, Response, redirect, url_for, session, send_from_directory, abort, g
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from flask_wtf.csrf import CSRFProtect, generate_csrf
 from werkzeug.security import generate_password_hash as _werkzeug_hash, check_password_hash as _werkzeug_check
@@ -55,9 +55,13 @@ import import_job
 import geocoder as geo
 import fahrzeugmodell as fm
 import charge_parts
+import charge_estimates
+import charge_guard
+import vehicle_plate
 import vehicle_trash
 from access import NO_DEVICE, allowed_vehicle_ids
-from input_checks import BadValue, day, device_tag, flux_str, hex_color, latitude, longitude, radius
+from input_checks import (BadValue, CsvEncodingError, day, device_tag, flux_str, hex_color, integer,
+                          latitude, longitude, optional_id, optional_number, picked_day, radius)
 from live_filter import LiveFilter
 from plmn import PLMN_INFO, plmn_info, plmn_color
 from settings_crypto import (ENCRYPTED_SETTINGS, SECRET_SETTINGS, NoEncryption, _decrypt_setting,
@@ -116,7 +120,21 @@ def _consume_recovery_code(db, user_id, code):
     return False
 
 
+class ObjectRequest(Request):
+    """JSON endpoints consume objects. Check at read time, after each endpoint's authorization."""
+
+    def get_json(self, force=False, silent=False, cache=True):
+        data = super().get_json(force=force, silent=silent, cache=cache)
+        # Some POST actions have optional parameters and allow no body.
+        if data is None and silent and not self.get_data(cache=cache):
+            return None
+        if not isinstance(data, dict):
+            raise BadValue("JSON object")
+        return data
+
+
 app = Flask(__name__)
+app.request_class = ObjectRequest
 
 # ProxyFix: honours X-Forwarded-For/-Proto/-Host from the reverse proxy
 # (Nginx/Caddy/Traefik in front of the container). Without this wrapper Flask
@@ -643,7 +661,8 @@ def debug_required(f):
 @app.errorhandler(BadValue)
 def bad_value(e):
     _t = _translations.get(get_language(), _translations["DE"])
-    return jsonify({"error": _t["err_invalid_value"]}), 400
+    key = "err_csv_encoding" if isinstance(e, CsvEncodingError) else "err_invalid_value"
+    return jsonify({"error": _t[key]}), 400
 
 
 @app.errorhandler(NoEncryption)
@@ -800,7 +819,10 @@ def effective_date_range(default_days=DATE_RANGE_DEFAULT_DAYS):
         except (TypeError, ValueError):
             fresh = False
     if fresh:
-        return day(session.get("date_from")), day(session.get("date_to"))
+        try:
+            return picked_day(session.get("date_from")), picked_day(session.get("date_to"))
+        except BadValue:
+            pass  # Discard an unusable range left by an older version.
     # Nothing set, or the picked range expired → fall back to the default and
     # clear the stale selection so the picker label snaps back to "Letzte 30 Tage".
     if set_at is not None:
@@ -816,9 +838,7 @@ def set_daterange():
     """Store date range in session (global for all pages). Stamped with the
     selection time so effective_date_range() can expire it after 60 min."""
     data = request.get_json()
-    picked = {k: day(data.get(k)) for k in ("from", "to")}
-    if any(data.get(k) and not picked[k] for k in picked):
-        raise BadValue("date")
+    picked = {k: picked_day(data.get(k)) for k in ("from", "to")}
     session["date_from"], session["date_to"] = picked["from"], picked["to"]
     session["date_set_at"] = datetime.now().isoformat()
     return jsonify({"ok": True})
@@ -1113,10 +1133,10 @@ def inject_device_info():
 def set_default_vehicle():
     """Set default vehicle for the user."""
     data = request.get_json()
-    vehicle_id = data.get("vehicle_id")
+    vehicle_id = optional_id(data.get("vehicle_id"))
     db = get_db()
     db.execute("UPDATE users SET default_vehicle_id = ? WHERE id = ?",
-               (int(vehicle_id) if vehicle_id else None, current_user.id))
+               (vehicle_id, current_user.id))
     db.commit()
     db.close()
     return jsonify({"ok": True})
@@ -1208,16 +1228,16 @@ def delete_note(nid):
 def set_active_vehicle():
     """Save active vehicle persistently in DB (survives browser reload)."""
     data = request.get_json()
-    vehicle_id = data.get("vehicle_id")
+    vehicle_id = optional_id(data.get("vehicle_id"))
     db = get_db()
     # Don't set a disallowed vehicle as active (per-user visibility).
     allowed = allowed_vehicle_ids(db, current_user)
-    if vehicle_id and allowed is not None and int(vehicle_id) not in allowed:
+    if vehicle_id and allowed is not None and vehicle_id not in allowed:
         db.close()
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_no_vehicle_access"]}), 403
     db.execute("UPDATE users SET active_vehicle_id = ? WHERE id = ?",
-               (int(vehicle_id) if vehicle_id else None, current_user.id))
+               (vehicle_id, current_user.id))
     db.commit()
     db.close()
     return jsonify({"ok": True})
@@ -1761,7 +1781,7 @@ def range_area_api():
     except (KeyError, ValueError):
         return jsonify({"status": "error", "error": "bad request"}), 400
     if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not 1 <= len(kms) <= 2 \
-            or not all(5 <= k <= 1000 for k in kms):
+            or not all(5 <= k <= range_area.MAX_KM for k in kms):
         return jsonify({"status": "error", "error": "bad request"}), 400
     return jsonify(range_area.area(lat, lon, kms))
 
@@ -1803,10 +1823,10 @@ def range_check():
     try:
         v = db.execute("SELECT * FROM vehicles WHERE device = ?", (active_device(),)).fetchone()
         inp = _range_inputs(db, v) if v and v["device"] else None
-        cruise = getattr(_range_inputs, "cruise", None) if inp else None
+        cruise = inp[3] if inp else None
         if not inp or not cruise or not cruise.get("model"):
             return jsonify({"status": "error", "error": "no_model"})
-        lat0, lon0, kms = inp
+        lat0, lon0, kms, _ = inp
         pts_w = []
         if config.WIND_SOURCE:
             import wind
@@ -1814,8 +1834,11 @@ def range_check():
     finally:
         db.close()
     v_fix = cruise["v_eval"] if cruise.get("mode") == "drive" else None
-    a = range_field.arrival(cruise["left"], cruise["model"], cruise.get("temp"), lat0, lon0, lat1, lon1,
-                            pts_w, time.time(), v_fixed=v_fix)
+    try:
+        a = range_field.arrival(cruise["left"], cruise["model"], cruise.get("temp"), lat0, lon0, lat1, lon1,
+                                pts_w, time.time(), v_fixed=v_fix)
+    except RuntimeError:
+        return jsonify({"status": "error", "error": "routing_unavailable"}), 503
     if a is None:
         return jsonify({"status": "noroute"})
     import ferries
@@ -1885,7 +1908,7 @@ def ferries_start():
     try:
         v = db.execute("SELECT * FROM vehicles WHERE device = ?", (active_device(),)).fetchone()
         inp = _range_inputs(db, v) if v and v["device"] else None
-        cruise = getattr(_range_inputs, "cruise", None) if inp else None
+        cruise = inp[3] if inp else None
         if not inp or not cruise or not cruise.get("model"):
             return jsonify({"status": "error", "error": "no_model"})
         points = []
@@ -1931,11 +1954,11 @@ def _range_inputs(db, v):
         hi = fb if fb and fb > 0 else None
     if lat is None or lon is None or hi is None:
         return None
-    kms = [k for k in ([lo, hi] if lo is not None else [hi]) if 5 <= k <= 1000]
+    import range_area
+    kms = [k for k in ([lo, hi] if lo is not None else [hi]) if 5 <= k <= range_area.MAX_KM]
     if not kms:
         return None
-    _range_inputs.cruise = cruise if (cruise.get("km") or 0) > 0 else None
-    return (lat, lon, kms)
+    return (lat, lon, kms, cruise if (cruise.get("km") or 0) > 0 else None)
 
 
 def _range_area_vehicle(db, v):
@@ -1946,8 +1969,7 @@ def _range_area_vehicle(db, v):
     inp = _range_inputs(db, v)
     if not inp:
         return None
-    lat, lon, kms = inp
-    cruise = getattr(_range_inputs, "cruise", None)
+    lat, lon, kms, cruise = inp
     dirs, pts_w, field_fn = None, [], None
     if config.WIND_SOURCE:
         import wind
@@ -2166,11 +2188,8 @@ def _vehicle_state(device):
             influx_dt = _parse_local(influx_soc_ts) if influx_soc_ts else None
             if cr_dt is not None and (influx_dt is None or cr_dt > influx_dt):
                 state["soc"] = round(cr["soc"], 1)
-                # Update field_times so dashboard shows fresh timestamp
-                now_iso = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-                if "field_times" not in state:
-                    state["field_times"] = {}
-                state["field_times"]["soc"] = now_iso
+                # A wallbox reading must never refresh the shared CAN timestamp.
+                state["field_times"] = {**ft, "soc": cr_dt.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
 
     if avg_cons:
         state["avg_consumption"] = round(avg_cons, 1)
@@ -3835,9 +3854,10 @@ def dismiss_location_suggestion():
     if lat is None or lon is None:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_lat_lon_required"]}), 400
+    lat, lon = latitude(lat), longitude(lon)
     db = get_db()
     dismissed = _load_dismissed_suggestions(db)
-    dismissed.append([float(lat), float(lon)])
+    dismissed.append([lat, lon])
     _save_dismissed_suggestions(db, dismissed)
     db.close()
     return jsonify({"ok": True})
@@ -3851,10 +3871,11 @@ def restore_location_suggestion():
     if lat is None or lon is None:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_lat_lon_required"]}), 400
+    lat, lon = latitude(lat), longitude(lon)
     db = get_db()
     dismissed = _load_dismissed_suggestions(db)
     kept = [d for d in dismissed
-            if detector.haversine_m(float(lat), float(lon), d[0], d[1]) > _SUGGEST_CLUSTER_M]
+            if detector.haversine_m(lat, lon, d[0], d[1]) > _SUGGEST_CLUSTER_M]
     _save_dismissed_suggestions(db, kept)
     db.close()
     return jsonify({"ok": True})
@@ -3881,8 +3902,8 @@ def list_route_rules():
 @admin_required
 def create_route_rule():
     data = request.get_json()
-    from_id = data.get("from_location_id") or None
-    to_id = data.get("to_location_id") or None
+    from_id = optional_id(data.get("from_location_id"))
+    to_id = optional_id(data.get("to_location_id"))
     purpose = data.get("purpose", "").strip()
     _t = _translations.get(get_language(), _translations["DE"])
     if not from_id and not to_id:
@@ -4112,24 +4133,20 @@ def _annotate_gaps(db, plate, device, gaps):
 
 # ── CSV-Import ──────────────────────────────────────────────
 
-def _parse_coord(s):
+def _parse_coord(s, validate):
     """'53,546541' or '53.546541' -> 53.546541 or None"""
-    s = s.strip().strip('"')
-    if not s:
-        return None
-    return float(s.replace(",", "."))
+    value = _parse_num(s)
+    return validate(value) if value is not None else None
 
 
 def _parse_num(s):
     """Parse number with comma or dot decimal, return None if empty."""
-    s = s.strip().strip('"')
-    if not s:
-        return None
-    return float(s.replace(",", "."))
+    s = (s or "").strip().strip('"')
+    return optional_number(s.replace(",", "."))
 
 
 def _parse_german_num(s):
-    """Parse German number: dot=thousands, comma=decimal. '156.449' -> 156449, '0,1234' -> 0.1234."""
+    """Charge CSV accepts a decimal comma or decimal point, including Wh precision."""
     if s is None:
         return None
     s = str(s).strip().strip('"')
@@ -4140,26 +4157,13 @@ def _parse_german_num(s):
     s = re.sub(r'\s*[a-zA-Z€£$/%°]+$', '', s)
     if not s:
         return None
-    # If both dot and comma present: dot=thousands, comma=decimal
-    if ',' in s and '.' in s:
+    # Only a dot before a decimal comma is a thousands separator.
+    if ',' in s:
         s = s.replace('.', '').replace(',', '.')
-    elif ',' in s:
-        # Only comma: could be decimal separator
-        # If comma separates 3+ digits at end -> thousands sep (rare for single comma)
-        parts = s.split(',')
-        if len(parts) == 2 and len(parts[1]) == 3 and len(parts[0]) > 0:
-            s = s.replace(',', '')  # thousands separator
-        else:
-            s = s.replace(',', '.')  # decimal separator
-    elif '.' in s:
-        # Only dot: could be decimal or thousands separator
-        # "156.449" (1 dot, exactly 3 digits after, non-zero integer part) -> thousands
-        parts = s.split('.')
-        if len(parts) == 2 and len(parts[1]) == 3 and len(parts[0]) > 0 and parts[0].lstrip('-') != '0':
-            s = s.replace('.', '')  # thousands separator
-    # else: no separator -> standard float
     try:
-        return float(s)
+        from math import isfinite
+        value = float(s)
+        return value if isfinite(value) else None
     except ValueError:
         return None
 
@@ -4412,16 +4416,16 @@ def debug_page():
     device = request.args.get("device") or active_device()
     date_from = request.args.get("from", "")
     date_to = request.args.get("to", "")
-    hours = int(request.args.get("hours", 48))
+    hours = integer(request.args.get("hours", 48), low=0)
 
-    if date_from:
-        since = datetime.fromisoformat(date_from).replace(tzinfo=detector.LOCAL_TZ).astimezone(timezone.utc)
-    else:
-        since = datetime.now(timezone.utc) - timedelta(hours=hours)
-    if date_to:
-        until = datetime.fromisoformat(date_to).replace(tzinfo=detector.LOCAL_TZ).astimezone(timezone.utc)
-    else:
-        until = None
+    def as_utc(value):
+        return datetime.fromisoformat(value).replace(tzinfo=detector.LOCAL_TZ).astimezone(timezone.utc)
+
+    try:
+        since = as_utc(date_from) if date_from else datetime.now(timezone.utc) - timedelta(hours=hours)
+        until = as_utc(date_to) if date_to else None
+    except (ValueError, OverflowError):
+        raise BadValue("date range") from None
 
     db = detector.get_db()
 
@@ -5116,6 +5120,7 @@ def background_geocoder():
 # ── Ladetracker ──────────────────────────────────────────────
 
 
+_charge_soc_lock = threading.Lock()
 _charge_soc_cache = {}  # (device, start_local, end_local) -> (soc_start, soc_end)
 
 
@@ -5132,8 +5137,9 @@ def _influx_soc_for_session(device, start_local, end_local, client=None):
     if not device or not start_local or not end_local:
         return (None, None)
     key = (device, start_local, end_local)
-    if key in _charge_soc_cache:
-        return _charge_soc_cache[key]
+    with _charge_soc_lock:
+        if key in _charge_soc_cache:
+            return _charge_soc_cache[key]
     result = (None, None)
     try:
         from zoneinfo import ZoneInfo
@@ -5141,7 +5147,6 @@ def _influx_soc_for_session(device, start_local, end_local, client=None):
         s = datetime.fromisoformat(start_local).replace(tzinfo=tz)
         e = datetime.fromisoformat(end_local).replace(tzinfo=tz)
         if (datetime.now(tz) - s).days > 730:  # outside typical retention
-            _charge_soc_cache[key] = result
             return result
         # Short timeout so a slow/unreachable Influx can't hang the rebuild (and
         # with it the SQLite write lock). Reuse a shared client when the caller
@@ -5180,11 +5185,15 @@ def _influx_soc_for_session(device, start_local, end_local, client=None):
                     client.close()
     except Exception as e:
         log.debug("influx soc lookup failed: %s", e)
-    _charge_soc_cache[key] = result
+    if None not in result:
+        with _charge_soc_lock:
+            if len(_charge_soc_cache) >= 4096:
+                _charge_soc_cache.pop(next(iter(_charge_soc_cache)))
+            _charge_soc_cache[key] = result
     return result
 
 
-def session_soc(db, device, main_reads, start_time, end_time, odo, client=None):
+def session_soc(db, device, main_reads, start_time, end_time, odo, client=None, *, telemetry=None):
     """(odometer, soc_start, soc_end) of a charge; ``main_reads``: its visible window."""
     # SOC: first and last non-null soc value from the webhook readings…
     soc_vals = [r['soc'] for r in main_reads if r.get('soc') is not None]
@@ -5194,9 +5203,9 @@ def session_soc(db, device, main_reads, start_time, end_time, odo, client=None):
     # charge) when the vehicle has a device tag — catches charge starts the
     # webhook missed. Only soc_start/soc_end change; readings stay intact.
     if device:
-        inf_start, inf_end = _influx_soc_for_session(
+        inf_start, inf_end = telemetry if telemetry is not None else _influx_soc_for_session(
             device, main_reads[0]['timestamp'], main_reads[-1]['timestamp'],
-            client=client)
+            client=False if db.in_transaction else client)
         if inf_start is not None:
             soc_start = inf_start
         if inf_end is not None:
@@ -5237,18 +5246,7 @@ def session_soc(db, device, main_reads, start_time, end_time, odo, client=None):
 
 
 def _billed_floor(db):
-    """Inclusive lower bound for rebuilds: sessions whose start_time is before
-    this are billed (manually set 'charge_billed_until' date) and must NEVER be
-    rebuilt. Returns the first instant AFTER the billed day, or None when unset.
-    Set strictly manually — never auto-set (e.g. not on invoice/print)."""
-    row = db.execute("SELECT value FROM settings WHERE key = 'charge_billed_until'").fetchone()
-    if not row or not row["value"]:
-        return None
-    try:
-        d = datetime.fromisoformat(str(row["value"])[:10]).date() + timedelta(days=1)
-        return d.isoformat() + "T00:00:00"
-    except ValueError:
-        return None
+    return charge_guard.floor(db)
 
 
 def _charge_scope_floor(db, since):
@@ -5324,7 +5322,11 @@ def rebuild_charge_sessions(db, since=None):
         _rebuild_charge_sessions_impl(db, since)
 
 
-def _rebuild_charge_sessions_impl(db, since=None):
+def _rebuild_charge_sessions_impl(db, since=None, prepared=None):
+    # Collect telemetry before taking the write lock. If another connection
+    # commits while we wait, regroup once under the lock using only data
+    # already obtained for the exact same device and time window.
+    revision = db.execute("PRAGMA data_version").fetchone()[0]
     from collections import defaultdict
     from datetime import datetime
 
@@ -5347,7 +5349,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
     # fresh one. Without this every rebuild inside the range renumbered.
     for row in db.execute(
         "SELECT vehicle_plate, start_time, location_name, operator, note, cost_total, "
-        "manual_fields, odometer, soc_start, soc_end, session_number "
+        "manual_fields, odometer, soc_start, soc_end, session_number, total_kwh "
         "FROM charge_sessions WHERE is_external = 0" + _c, _p
     ).fetchall():
         if (row['location_name'] or row['operator'] or row['note']
@@ -5357,7 +5359,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
                 'note': row['note'], 'cost_total': row['cost_total'],
                 'manual_fields': row['manual_fields'], 'odometer': row['odometer'],
                 'soc_start': row['soc_start'], 'soc_end': row['soc_end'],
-                'session_number': row['session_number'],
+                'session_number': row['session_number'], 'total_kwh': row['total_kwh'],
             }
 
     # Ownership follows the session start, even across a billing boundary.
@@ -5374,9 +5376,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
     ).fetchall()
 
     _c, _p = _scope("start_time")
-    db.execute("UPDATE charge_readings SET session_id = NULL WHERE session_id IN "
-               "(SELECT id FROM charge_sessions WHERE is_external = 0" + _c + ")", _p)
-    db.execute("DELETE FROM charge_sessions WHERE is_external = 0" + _c, _p)
+    assignments = []
 
     # plate -> device for InfluxDB SoC refinement (CAN telemetry beats the
     # coarse HA webhook SoC)
@@ -5436,8 +5436,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
             if moved:
                 continue  # car drove between OFF reading and real one → keep separate
         r['vehicle_plate'] = real_plate
-        db.execute("UPDATE charge_readings SET vehicle_plate = ? WHERE id = ?",
-                   (real_plate, r['id']))
+        assignments.append((real_plate, r['id']))
 
     # Group into one charge per plug-in. A new charge starts only when the car
     # was DRIVEN between two readings — detected via a trip in the gap (≈ the
@@ -5513,12 +5512,37 @@ def _rebuild_charge_sessions_impl(db, since=None):
         charge_parts.rebalance_parts(db, {
             (plate, reads[0]["timestamp"]): row for (plate, reads), row in zip(groups, calculated)
         })
-    _soc_client = detector.get_influx(timeout_ms=2500)
-    for (plate, reads), row in zip(groups, calculated):
-        main_reads = row.pop("main")
-        row["odometer"], row["soc_start"], row["soc_end"] = session_soc(
-            db, plate_device.get(plate), main_reads, row["start_time"], row["end_time"], row["odometer"], _soc_client)
+    if prepared is None:
+        prepared = {}
+        client = detector.get_influx(timeout_ms=2500) if not db.in_transaction and groups else None
+        try:
+            for (plate, reads), row in zip(groups, calculated):
+                main = row["main"]
+                device = plate_device.get(plate)
+                key = (device, main[0]["timestamp"], main[-1]["timestamp"])
+                # Only external telemetry is safe to reuse. Meter values, odometer
+                # and fallback trips must come from the final database snapshot.
+                prepared[key] = _influx_soc_for_session(*key, client=client or False)
+        finally:
+            if client:
+                client.close()
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("PRAGMA data_version").fetchone()[0] != revision:
+                return _rebuild_charge_sessions_impl(db, since, prepared)
 
+    db.execute("UPDATE charge_readings SET session_id = NULL WHERE session_id IN "
+               "(SELECT id FROM charge_sessions WHERE is_external = 0" + _c + ")", _p)
+    db.execute("DELETE FROM charge_sessions WHERE is_external = 0" + _c, _p)
+
+    db.executemany("UPDATE charge_readings SET vehicle_plate = ? WHERE id = ?", assignments)
+    for (plate, reads), row in zip(groups, calculated):
+        main = row.pop("main")
+        device = plate_device.get(plate)
+        key = (device, main[0]["timestamp"], main[-1]["timestamp"])
+        row["odometer"], row["soc_start"], row["soc_end"] = session_soc(
+            db, device, main, row["start_time"], row["end_time"], row["odometer"],
+            telemetry=prepared.get(key, (None, None)))
         row = {"vehicle_plate": plate, **row}
         cur = db.execute(f"INSERT INTO charge_sessions ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
                          list(row.values()))
@@ -5531,8 +5555,6 @@ def _rebuild_charge_sessions_impl(db, since=None):
             [session_id] + reading_ids
         )
 
-    if _soc_client:
-        _soc_client.close()
 
     # Remove ghost/empty sessions: automatic sessions without any readings (they
     # arise e.g. when a session with a broken/NULL start_time escaped the DELETE
@@ -5566,7 +5588,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
         _TOL = timedelta(minutes=30)
         _c, _p = _scope("start_time")
         for row in db.execute(
-            "SELECT id, vehicle_plate, start_time FROM charge_sessions WHERE is_external = 0" + _c, _p
+            "SELECT * FROM charge_sessions WHERE is_external = 0" + _c, _p
         ).fetchall():
             plate = row['vehicle_plate']
             key = (plate, row['start_time'])
@@ -5608,6 +5630,15 @@ def _rebuild_charge_sessions_impl(db, since=None):
                     if field in manual and saved.get(field) is not None:
                         sets.append(f"{field} = ?")
                         params.append(saved[field])
+                if "total_kwh" in manual and saved["total_kwh"] is not None:
+                    kwh = saved["total_kwh"]
+                    values = charge_parts.corrected_totals(db, row, kwh, row["start_time"])
+                    values["total_kwh"] = kwh
+                    if row["duration_minutes"]:
+                        values["avg_kw"] = round(kwh * 60 / row["duration_minutes"], 2)
+                    for field, value in values.items():
+                        sets.append(f"{field} = ?")
+                        params.append(value)
                 if manual:
                     sets.append("manual_fields = ?")
                     params.append(saved['manual_fields'])
@@ -5618,6 +5649,10 @@ def _rebuild_charge_sessions_impl(db, since=None):
                     db.execute(f"UPDATE charge_sessions SET {', '.join(sets)} WHERE id = ?",
                                params + [row['id']])
 
+    # Late readings can supersede an estimate that started before the first
+    # reading of this rebuild. The billing cutoff still applies to its start.
+    charge_estimates.reconcile(db, since=since)
+
     # A merged charge wears its label ("246-249") — the numbers it absorbed stay
     # visible in the list and on the invoice instead of leaving a hole.
     for b in db.execute("SELECT vehicle_plate, from_ts, to_ts, label FROM charge_session_bridges").fetchall():
@@ -5625,7 +5660,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
             "SELECT DISTINCT cs.id FROM charge_sessions cs JOIN charge_readings cr ON cr.session_id = cs.id "
             "WHERE cs.vehicle_plate = ? AND cs.is_external = 0 AND cr.timestamp >= ? AND cr.timestamp <= ?",
             (b['vehicle_plate'], b['from_ts'], b['to_ts'])).fetchall()
-        if len(treffer) == 1:
+        if len(treffer) == 1 and not charge_guard.sessions_locked(db, [treffer[0]["id"]]):
             db.execute("UPDATE charge_sessions SET session_number = ? WHERE id = ?", (b['label'], treffer[0]['id']))
 
     # Assign session numbers — PERSISTENT: existing numbers stay fixed (stable
@@ -5641,7 +5676,7 @@ def _rebuild_charge_sessions_impl(db, since=None):
     next_num = (maxn_row["m"] + 1) if (maxn_row and maxn_row["m"] is not None) else start_num
     for s in db.execute(
         "SELECT id FROM charge_sessions WHERE is_external = 0 AND session_number IS NULL "
-        "ORDER BY datetime(start_time)"
+        "AND (? IS NULL OR datetime(start_time)>=datetime(?)) ORDER BY datetime(start_time)", (floor, floor)
     ).fetchall():
         db.execute("UPDATE charge_sessions SET session_number = ? WHERE id = ?",
                    (str(next_num), s['id']))
@@ -5728,13 +5763,12 @@ def _rebuild_charge_sessions_impl(db, since=None):
             db.execute("UPDATE charge_sessions SET lat = ?, lon = ?, location_name = ? WHERE id = ?",
                        (lat, lon, loc_name, s['id']))
 
-    # Auto-create vehicles
-    plates = db.execute("""
-        SELECT DISTINCT vehicle_plate FROM charge_readings
-        WHERE UPPER(COALESCE(vehicle_plate, '')) NOT IN ('FREE', 'ERROR', 'UNKNOWN', 'OFF', '')
-    """).fetchall()
-    for p in plates:
-        text = p['vehicle_plate']
+    # Only readings processed here can create a vehicle. A retained plate
+    # in the trash has a 14-day restore window and must stay available.
+    reserved = vehicle_trash.reserved_plates(db)
+    for text in by_plate:
+        if text.upper() in ("FREE", "ERROR", "UNKNOWN", "OFF", "") or text.casefold() in reserved:
+            continue
         known = resolve_vehicle_plate(db, text)
         if known is None:
             db.execute("INSERT OR IGNORE INTO vehicles (plate) VALUES (?)", (text,))
@@ -6511,6 +6545,7 @@ def create_vehicle():
         return jsonify({"error": _t["err_plate_required"]}), 400
 
     device = device_tag(data.get("device"))
+    capacity = optional_number(data.get("battery_capacity_kwh"))
     db = get_db()
     try:
         db.execute(
@@ -6519,7 +6554,7 @@ def create_vehicle():
              data.get("model", "").strip() or None,
              device,
              data.get("vin", "").strip() or None,
-             data.get("battery_capacity_kwh") or None)
+             capacity or None)
         )
         db.commit()
         if device:
@@ -6560,6 +6595,12 @@ def kartenauto_fuer(vehicle):
 def update_vehicle(vehicle_id):
     data = request.get_json()
     db = get_db()
+    if "plate" in data:
+        plate = data["plate"]
+        if not isinstance(plate, str) or not plate.strip():
+            db.close()
+            return jsonify({"error": _translations.get(get_language(), _translations["DE"])["err_plate_required"]}), 400
+        data["plate"] = plate.strip()
     allowed = ("plate", "name", "model", "device", "vin", "battery_capacity_kwh", "body_style", "color",
                "bms_learn")
     sets = []
@@ -6567,7 +6608,9 @@ def update_vehicle(vehicle_id):
     for field in allowed:
         if field in data:
             val = data[field]
-            if field == "body_style":
+            if field == "battery_capacity_kwh":
+                val = optional_number(val)
+            elif field == "body_style":
                 val = _kartenauto_body(val)
             elif field == "color":
                 val = _kartenauto_color(val)
@@ -6583,8 +6626,23 @@ def update_vehicle(vehicle_id):
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_no_fields"]}), 400
     params.append(vehicle_id)
-    db.execute(f"UPDATE vehicles SET {', '.join(sets)} WHERE id = ?", params)
-    db.commit()
+    try:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT plate FROM vehicles WHERE id=?", (vehicle_id,)).fetchone()
+            error = None
+            if row and "plate" in data and row["plate"] != data["plate"]:
+                error = vehicle_plate.rename(db, vehicle_id, row["plate"], data["plate"])
+            if not error:
+                db.execute(f"UPDATE vehicles SET {', '.join(sets)} WHERE id = ?", params)
+    except db.IntegrityError:
+        error = "err_plate_exists"
+    if error == "charges_merge_billed":
+        return charge_guard.conflict(db)
+    if error or not row:
+        db.close()
+        _t = _translations.get(get_language(), _translations["DE"])
+        return jsonify({"error": _t[error or "err_vehicle_not_found"]}), 409 if error else 404
     new_device = (data.get("device") or "").strip()
     if new_device:
         # Journeys created before this vehicle had its device tag were stored
@@ -6743,8 +6801,8 @@ def _change_tariffs(db, sql, args):
 @admin_required  # FIXES 15.2: tariffs are system config (cost calculation) -- admin only
 def create_tariff():
     data = request.get_json()
-    valid_from = data.get("valid_from", "").strip()
-    pauschale = data.get("pauschale_kwh")
+    valid_from = day(data.get("valid_from"))
+    pauschale = optional_number(data.get("pauschale_kwh"))
     if not valid_from or pauschale is None:
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_tariff_fields_required"]}), 400
@@ -6752,7 +6810,7 @@ def create_tariff():
     _change_tariffs(
         get_db(), """INSERT INTO charge_tariffs (valid_from, pauschale_kwh) VALUES (?, ?)
            ON CONFLICT(valid_from) DO UPDATE SET pauschale_kwh = ?""",
-        (valid_from, float(pauschale), float(pauschale))
+        (valid_from, pauschale, pauschale)
     )
     return jsonify({"ok": True})
 
@@ -6894,8 +6952,10 @@ def _relabel_charge_fences(db, names):
         return b["name"] if b else None
 
     out = {"charges": 0, "trips_start": 0, "trips_end": 0}
+    boundary = _billed_floor(db)
     for r in db.execute("SELECT id, lat, lon, location_name FROM charge_sessions "
-                        "WHERE lat IS NOT NULL AND lon IS NOT NULL").fetchall():
+                        "WHERE lat IS NOT NULL AND lon IS NOT NULL "
+                        "AND (? IS NULL OR datetime(start_time)>=datetime(?))", (boundary, boundary)).fetchall():
         if not concerned(r["lat"], r["lon"], r["location_name"]):
             continue
         w = winner(r["lat"], r["lon"])
@@ -6953,7 +7013,7 @@ def create_charge_location():
          hex_color(data.get("color"), "#8b949e"),
          data.get("note", ""),
          (data.get("country_code", "DE") or "DE").upper()[:2],
-         int(data["operator_id"]) if data.get("operator_id") else None),
+         optional_id(data.get("operator_id"))),
     )
     db.commit()
     loc_id = cur.lastrowid
@@ -6982,7 +7042,7 @@ def update_charge_location(loc_id):
             elif field == "color":
                 val = hex_color(val, "#8b949e")
             elif field == "operator_id":
-                val = int(val) if val else None
+                val = optional_id(val)
             elif field == "is_home":
                 val = 1 if val else 0
             sets.append(f"{field} = ?")
@@ -6991,7 +7051,12 @@ def update_charge_location(loc_id):
         _t = _translations.get(get_language(), _translations["DE"])
         return jsonify({"error": _t["err_no_fields"]}), 400
     params.append(loc_id)
-    before = db.execute("SELECT name FROM charge_locations WHERE id = ?", (loc_id,)).fetchone()
+    before = db.execute("SELECT name, is_home FROM charge_locations WHERE id = ?", (loc_id,)).fetchone()
+    if before:
+        new_name = data.get("name", before["name"])
+        if ((before["name"] != new_name or bool(before["is_home"]) != bool(data.get("is_home", before["is_home"])))
+                and charge_guard.location_locked(db, before["name"], new_name)):
+            return charge_guard.conflict(db)
     db.execute(f"UPDATE charge_locations SET {', '.join(sets)} WHERE id = ?", params)
     db.commit()
     after = db.execute("SELECT name FROM charge_locations WHERE id = ?", (loc_id,)).fetchone()
@@ -7010,6 +7075,8 @@ def delete_charge_location(loc_id):
            FROM charge_locations WHERE id = ?""",
         (loc_id,),
     ).fetchone()
+    if loc and charge_guard.location_locked(db, loc["name"]):
+        return charge_guard.conflict(db)
     if loc and loc["icon_filename"]:
         _delete_charge_icon_file(loc["icon_filename"])
     db.execute("DELETE FROM charge_locations WHERE id = ?", (loc_id,))

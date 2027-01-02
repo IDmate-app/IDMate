@@ -176,7 +176,9 @@ def test_reads_the_hours_of_each_point():
     assert weather.parse(pts, json.dumps(one(3.0, 6.0, 270.0, 0.0))) is None
 
 
-def test_weather_asked_once_and_failures_said():
+def test_weather_asked_once_and_failures_said(monkeypatch):
+    monkeypatch.setattr(weather, "_now_ms", lambda: T0 * 1000)
+    weather.clear()
     line = [(50.0, 10.0 + k / 70.0) for k in range(301)]
     n = len(weather.points(line))
     calls = []
@@ -192,6 +194,9 @@ def test_weather_asked_once_and_failures_said():
     later = weather.along(line, http, lambda: (T0 + 3600) * 1000)
     assert later.celsius is w.celsius and len(calls) == 1
     assert w.now_ms() == T0 * 1000 and later.now_ms() == (T0 + 3600) * 1000
+    # Crossing the forecast horizon must get a longer answer.
+    assert weather.along(line, http, lambda: (T0 + 3601) * 1000) is not None
+    assert len(calls) == 2 and calls[0] != calls[1]
     weather.clear()
 
     def down(url, body, timeout):
@@ -236,3 +241,21 @@ def test_networks_and_the_grid():
     assert idx.near((0.1, 0.1), 100.0, 100) == [a]
     assert idx.near((0.1, 0.1), 5.0, 0) == []
     assert charger_name(a) == "IONITY · 150 kW" and charger_name(b) == "Stadtwerke Irgendwo · 50 kW"
+
+
+def test_alternate_lines_with_the_same_endpoints_keep_separate_heights():
+    from routeplan import heights
+    heights.clear()
+    calls = []
+
+    def terrain(url, body, timeout):
+        points = json.loads(body)["shape"]
+        calls.append(points)
+        return json.dumps({"height": [n + 10 + round(1000 * (p["lat"] - 50)) for n, p in enumerate(points)]})
+
+    north = [(50, 9), (50.2, 9.1), (50, 9.2)]
+    south = [(50, 9), (49.8, 9.1), (50, 9.2)]
+    for line in (north, south, south, north):
+        heights.for_line(terrain, "http://local", line)
+    assert len(calls) == 2
+    heights.clear()

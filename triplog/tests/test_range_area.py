@@ -166,7 +166,7 @@ def test_range_inputs_bms_or_fallback(app_module, db, monkeypatch):
     v = db.execute("SELECT * FROM vehicles WHERE id = 1").fetchone()
     monkeypatch.setattr(app_module, "_vehicle_state",
                         lambda dev: {"lat": 52.5, "lon": 13.4, "calc_range": 240})
-    assert app_module._range_inputs(db, v) == (52.5, 13.4, [240])
+    assert app_module._range_inputs(db, v) == (52.5, 13.4, [240], None)
     monkeypatch.setattr(app_module, "_vehicle_state", lambda dev: {"calc_range": 240})
     assert app_module._range_inputs(db, v) is None
 
